@@ -1,13 +1,31 @@
-# FM-1 Crate
+# FM-1 Crate — fork with backup, m-flasher and library
+
+> **This is a fork of [toonvank/fm1-crate](https://github.com/toonvank/fm1-crate).**
+> The original is a great app; this fork adds the features I missed, mostly borrowed in spirit from
+> [android-fm1-flasher](https://github.com/ekim-pl/android-fm1-flasher) and tuned for a unit used as a firmware library.
+
+## What is different in this fork
+
+- **USB backups on *My FM-1*.** *Make backup* reads the current firmware off a connected FM-1 into a `.fwsc` image on the phone. *My backups* lists the saved images (name, date, size, no cover — to save space) and writes a chosen one back.
+- **m-flasher (m-bootloader) management.** *Write / Update m-flasher* reads the bootloader version from the unit and offers the newest `jvitkauskas/m-bootloader` release when the installed one is older (never downgrades).
+- **Optional V15 step.** Going custom → custom can go directly once m-bootloader is present; the app remembers it was installed and skips the official V15 hop (a switch in Settings forces the old two-step route, and returning to stock V15 clears the flag).
+- **Several catalog sources.** Besides The Firmware Hub, catalogs from Awesome FM-1, Mutant Cloud, Awesome third-party and user-added GitHub repositories can be enabled in *Sources*. Any newer version from another source is offered on the firmware card and in updates.
+- **Discover stays clean.** Discover and Dig show only Firmware Hub cards that have a description, so extra sources never inject bare entries there.
+- **Library instead of Queue.** The old *Queue* tab is a real **Library**: identical-size list or full-height cover cards, your own tags (`good 303`, `live`, `watch_later`, …) with filtering, and a confirmation dialog before removing a firmware. **Installing a firmware no longer removes it from the library** — it stays on the phone, with its tags, for as many times as you flash it.
+- **Duplicate firmwares are merged.** Names with diacritics/spacing/case differences (e.g. `Anemoïa` vs `anemoia`) and identical SHA-256 are deduplicated; the Firmware Hub stays the canonical card, other spellings/sources become offers.
+- **Small non-blocking loaders.** Inline progress lines and chips while checking updates, refreshing a source or updating a library item.
+- **Full GitHub README viewer.** The README button opens a full-screen WebView with a bundled offline GFM renderer (marked + DOMPurify, no CDN): tables, `details`, task lists, HTML, inline and relative images, GitHub `user-attachments` videos and YouTube/Vimeo embeds with fullscreen playback. READMEs are fetched and cached when a firmware is downloaded, so the text opens offline.
+- **Auto-updates and prefetch** for library items, with a background check, plus all the upstream fixes up to the fork point.
+
+APKs are built by GitHub Actions on every tag and attached to
+[the Releases page](https://github.com/stepinus/fm1-crate/releases). The APK is a debug-signed build with application id
+`com.toonvank.crate.debug` (it installs alongside the original app).
+
+## Upstream FM-1 Crate
 
 <p>
-<a href="https://github.com/toonvank/fm1-crate/releases/latest"><img src="docs/badges/apk.png" height="56" alt="Download the APK"></a>
-<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/toonvank/fm1-crate"><img src="docs/badges/obtainium.png" height="56" alt="Add to Obtainium"></a>
-<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/toonvank/fm1-crate"><img src="docs/badges/obtainx.png" height="56" alt="Add to ObtainX"></a>
-<a href="https://toonvank.github.io/fm1-crate/"><img src="docs/badges/fdroid.png" height="56" alt="Add to F-Droid"></a>
+<a href="https://github.com/stepinus/fm1-crate/releases/latest"><img src="docs/badges/apk.png" height="56" alt="Download the APK"></a>
 </p>
-
-**[Open it in your browser](https://toonvank.github.io/fm1-crate/app/)**, or get it for Android, Windows, Mac or Linux.
 
 An app for finding, trying and installing community firmwares on the **M-VAVE FM-1**, and for keeping track of the ones you like.
 
