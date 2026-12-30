@@ -11,8 +11,8 @@ data class Cell(val v: String, val at: Long)
 @Serializable
 data class InstallRecord(val entryId: String?, val name: String, val version: String?, val product: String, val sha256: String, val at: Long)
 
-/** What the user thinks of one firmware. */
-data class Mark(val wish: Boolean, val fav: Boolean, val tried: Boolean, val rating: Int, val note: String, val queue: Double?, val skipped: Boolean) {
+/** What the user thinks of one firmware. [tags] are the user's own labels for a firmware kept in the library. */
+data class Mark(val wish: Boolean, val fav: Boolean, val tried: Boolean, val rating: Int, val note: String, val queue: Double?, val skipped: Boolean, val tags: List<String> = emptyList()) {
     val any get() = wish || fav || tried || rating > 0 || note.isNotEmpty() || queue != null
 }
 
@@ -21,7 +21,7 @@ data class Mark(val wish: Boolean, val fav: Boolean, val tried: Boolean, val rat
 data class Library(val format: Int = 1, val cells: Map<String, Map<String, Cell>> = emptyMap(), val history: List<InstallRecord> = emptyList()) {
     private fun s(id: String, f: String) = cells[id]?.get(f)?.v ?: ""
     fun mark(id: String) = Mark(s(id, "wish") == "1", s(id, "fav") == "1", s(id, "tried") == "1", s(id, "rating").toIntOrNull() ?: 0,
-        s(id, "note"), s(id, "queue").toDoubleOrNull(), s(id, "skip") == "1")
+        s(id, "note"), s(id, "queue").toDoubleOrNull(), s(id, "skip") == "1", parseTags(s(id, "tags")))
 
     fun set(id: String, field: String, value: String, now: Long): Library {
         val old = cells[id]?.get(field)
@@ -40,6 +40,12 @@ data class Library(val format: Int = 1, val cells: Map<String, Map<String, Cell>
         return set(id, "queue", (if (first) (pos.minOrNull() ?: 1.0) - 1 else (pos.maxOrNull() ?: 0.0) + 1).toString(), now)
     }
     fun dequeue(id: String, now: Long) = set(id, "queue", "", now)
+    /** Set the user's tags for [id], normalized: trimmed, no empties, no commas or line breaks, case-insensitively unique, at most [MAX_TAG_LENGTH] chars and [MAX_TAGS] tags. */
+    fun setTags(id: String, tags: List<String>, now: Long): Library = set(id, "tags", normalizeTags(tags).joinToString(","), now)
+    /** Remove [id] from the library: no longer kept offline, and its tags go with it. Wish, favourite and other marks stay. */
+    fun drop(id: String, now: Long): Library = dequeue(id, now).set(id, "tags", "", now)
+    /** Every distinct tag used by a firmware in the library. */
+    fun allTags(): List<String> = queue.flatMap { mark(it).tags }.distinctBy { it.lowercase() }.sortedBy { it.lowercase() }
     /** Put [id] at [index] of the queue. Only that firmware's position changes, so a merge keeps the rest. */
     fun move(id: String, index: Int, now: Long): Library {
         val rest = (queue - id).map { mark(it).queue!! }
@@ -83,9 +89,24 @@ data class Library(val format: Int = 1, val cells: Map<String, Map<String, Cell>
     companion object {
         const val STOCK_ID = "stock-v15"
         const val MAX_HISTORY = 500
+        const val MAX_TAG_LENGTH = 24
+        const val MAX_TAGS = 12
         private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
         /** Throws when [text] is not a library: a sync must never replace a file it cannot read. */
         fun fromJson(text: String): Library = json.decodeFromString<Library>(text).also { require(it.format == 1) { "made by a newer version of the app" } }
+        private fun parseTags(text: String): List<String> = text.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        /** Same rules as [setTags]: safe to split into cells, at most [MAX_TAGS] distinct tags. */
+        fun normalizeTags(tags: List<String>): List<String> {
+            val out = ArrayList<String>()
+            val seen = HashSet<String>()
+            for (raw in tags) {
+                val cleaned = raw.replace(Regex("[,\\r\\n]"), " ").replace(Regex("\\s+"), " ").trim().take(MAX_TAG_LENGTH).trim()
+                if (cleaned.isEmpty() || !seen.add(cleaned.lowercase())) continue
+                out += cleaned
+                if (out.size >= MAX_TAGS) break
+            }
+            return out
+        }
     }
 }
 
@@ -184,8 +205,13 @@ fun Library.applyQueueUpdates(updates: List<FirmwareUpdate>, now: Long): Library
         val old = u.currentId; val neu = u.entry.id
         if (neu == old) continue
         val pos = l.mark(old).queue ?: continue
+        val oldTags = l.mark(old).tags
         l = if (l.mark(neu).queue != null) l.dequeue(old, now)
             else l.set(old, "queue", "", now).set(neu, "queue", pos.toString(), now)
+        if (oldTags.isNotEmpty()) {
+            if (l.mark(neu).tags.isEmpty()) l = l.set(neu, "tags", oldTags.joinToString(","), now)
+            l = l.set(old, "tags", "", now)
+        }
     }
     return l
 }

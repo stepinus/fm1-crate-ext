@@ -104,8 +104,8 @@ class DailyWorker(private val c: Context, p: WorkerParameters) : CoroutineWorker
         if (all.isNotEmpty()) {
             val title = when {
                 autoNews.isNotEmpty() && news.isEmpty() ->
-                    if (autoNews.size == 1) "Queue: ${autoNews[0].entry.name} ${autoNews[0].entry.version ?: ""} downloaded".trim()
-                    else "${autoNews.size} queued firmwares updated"
+                    if (autoNews.size == 1) "Library: ${autoNews[0].entry.name} ${autoNews[0].entry.version ?: ""} downloaded".trim()
+                    else "${autoNews.size} firmwares in your library updated"
                 all.size == 1 -> "${all[0].entry.name} ${all[0].entry.version ?: ""} is out".trim()
                 else -> "${all.size} of your firmwares have a new version"
             }

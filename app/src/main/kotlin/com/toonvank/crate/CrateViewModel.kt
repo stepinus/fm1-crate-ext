@@ -33,7 +33,10 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.time.LocalDate
 
-enum class Tab(val label: String) { DISCOVER("Discover"), QUEUE("Queue"), SHELF("Collection"), UNIT("My FM-1") }
+enum class Tab(val label: String) { DISCOVER("Discover"), QUEUE("Library"), SHELF("Collection"), UNIT("My FM-1") }
+
+/** How the library shows its firmwares: even List rows or Covers in a horizontal row. */
+enum class LibraryView { LIST, COVERS }
 
 sealed interface Screen {
     data class Detail(val id: String) : Screen
@@ -191,20 +194,23 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     var queueUpdating by mutableStateOf<Map<String, CatalogEntry>>(emptyMap()); private set
     var autoUpdated by mutableStateOf(0); private set
     var updateBannerHidden by mutableStateOf(false)
-    /** One soft line for the startup banner: "2 updates: Queue updated, 1 new for wishlist". */
+    /** Library layout chosen in the Library header, kept across starts. */
+    var libraryView by mutableStateOf(if (prefs.getString("library_view", null) == "covers") LibraryView.COVERS else LibraryView.LIST); private set
+    fun useLibraryView(v: LibraryView) { libraryView = v; prefs.edit().putString("library_view", if (v == LibraryView.COVERS) "covers" else "list").apply() }
+    /** One soft line for the startup banner: "2 updates: Library updated, 1 new for wishlist". */
     val updateSummary by derivedStateOf {
         val us = updates
         val total = us.size + autoUpdated
         if (total == 0) return@derivedStateOf null
         val parts = ArrayList<String>()
-        if (autoUpdated > 0) parts += "Queue updated ($autoUpdated)"
+        if (autoUpdated > 0) parts += "Library updated ($autoUpdated)"
         val wish = us.count { UpdateReason.WISH in it.reasons }
         val fav = us.count { UpdateReason.FAVOURITE in it.reasons && UpdateReason.WISH !in it.reasons }
         val queue = us.count { UpdateReason.QUEUE in it.reasons }
         val installed = us.count { UpdateReason.INSTALLED in it.reasons && UpdateReason.WISH !in it.reasons && UpdateReason.FAVOURITE !in it.reasons && UpdateReason.QUEUE !in it.reasons }
         if (wish > 0) parts += "$wish new for wishlist"
         if (fav > 0) parts += "$fav new for favourites"
-        if (queue > 0) parts += "$queue for queue"
+        if (queue > 0) parts += "$queue for library"
         if (installed > 0) parts += "$installed for installed"
         "$total ${if (total == 1) "update" else "updates"}: " + parts.joinToString(", ")
     }
@@ -228,6 +234,21 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     fun note(id: String, text: String) = edit { it.set(id, "note", text.trim(), now()) }
     fun move(id: String, to: Int) = edit { it.move(id, to, now()) }
     fun dequeue(id: String) = edit { it.dequeue(id, now()) }
+    /** The user's own tags for a firmware in the library; normalized in the core. */
+    fun setTags(id: String, tags: List<String>) = edit { it.setTags(id, tags, now()) }
+    /** Remove a firmware from the library: drop its place and tags, and delete the downloaded file when nothing else uses it. */
+    fun removeFromLibrary(e: CatalogEntry) {
+        edit { it.drop(e.id, now()) }
+        val sha = e.sha256 ?: return
+        viewModelScope.launch {
+            val c = catalog ?: return@launch
+            val keep = lib.referencedShas(c) + STOCK_SHA + setOfNotNull(installer.interrupted()?.sha256)
+            if (sha !in keep) {
+                withContext(Dispatchers.IO) { packages.delete(sha) }
+                stored = stored - sha
+            }
+        }
+    }
     fun toggleQueue(e: CatalogEntry) { if (lib.mark(e.id).queue != null) dequeue(e.id) else { edit { it.enqueue(e.id, now()) }; fetch(e) } }
     /** Update button in New versions: move a queued item to the newer record, then install the new file. */
     fun updateNow(u: FirmwareUpdate) {
@@ -423,7 +444,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         val told = prefs.getStringSet("queue_auto", emptySet())?.toSet() ?: emptySet()
         if (key !in told) {
             prefs.edit().putStringSet("queue_auto", told + key).apply()
-            message = "Queue: ${u.entry.name} $label downloaded"
+            message = "Library: ${u.entry.name} $label downloaded"
         }
     }
     val storedBytes get() = packages.all().sumOf { it.length() }

@@ -78,7 +78,7 @@ fun DetailScreen(vm: CrateViewModel, id: String) {
             } else Button({ c.web(e.makerPage) }, Modifier.fillMaxWidth().height(56.dp)) { Label(Icons.AutoMirrored.Rounded.OpenInNew, "Install from the maker's page") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ToggleButton(m.wish, { vm.toggleWish(canon.id) }, Modifier.weight(1f)) { Label(if (m.wish) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, "Wishlist") }
-                if (e.installable) ToggleButton(m.queue != null, { vm.toggleQueue(e) }, Modifier.weight(1f)) { Label(if (m.queue != null) Icons.AutoMirrored.Rounded.PlaylistAddCheck else Icons.AutoMirrored.Rounded.PlaylistAdd, "Queue") }
+                if (e.installable) ToggleButton(m.queue != null, { vm.toggleQueue(e) }, Modifier.weight(1f)) { Label(if (m.queue != null) Icons.AutoMirrored.Rounded.PlaylistAddCheck else Icons.AutoMirrored.Rounded.PlaylistAdd, "Download") }
             }
             if (versions.size > 1) {
                 Section("Versions", "${versions.size} versions from ${versions.map { it.sourceId }.distinct().size} sources")
@@ -127,6 +127,15 @@ fun DetailScreen(vm: CrateViewModel, id: String) {
                 Text("Your verdict", style = MaterialTheme.typography.titleMedium)
                 Stars(m.rating) { vm.rate(canon.id, it) }
                 HubRating(vm, e)
+                if (m.queue != null) {
+                    val canonTags = vm.lib.mark(canon.id).tags
+                    var editTags by remember(canon.id) { mutableStateOf(false) }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (t in canonTags) Tag(t)
+                        AssistChip({ editTags = true }, { Text(if (canonTags.isEmpty()) "Add tags" else "Edit tags") }, leadingIcon = { Icon(Icons.Rounded.Label, null, Modifier.size(18.dp)) })
+                    }
+                    if (editTags) TagEditorDialog(vm, vm.entry(canon.id) ?: canon, { editTags = false })
+                }
                 var note by remember(canon.id, m.note) { mutableStateOf(m.note) }
                 OutlinedTextField(
                     note, { note = it.take(2000) }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), placeholder = { Text("Notes, favourite patches, what to try next") },

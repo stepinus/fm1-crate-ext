@@ -78,7 +78,7 @@ fun Root(vm: CrateViewModel) {
                     Box(Modifier.padding(bottom = pad.calculateBottomPadding())) {
                         when (vm.tab) {
                             Tab.DISCOVER -> DiscoverScreen(vm, grid)
-                            Tab.QUEUE -> QueueScreen(vm)
+                            Tab.QUEUE -> LibraryScreen(vm)
                             Tab.SHELF -> ShelfScreen(vm)
                             Tab.UNIT -> UnitScreen(vm)
                         }

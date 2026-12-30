@@ -203,7 +203,7 @@ fun DigScreen(vm: CrateViewModel) {
                 val p = vm.downloads[e.id]
                 if (p != null) CircularWavyProgressIndicator({ p }, Modifier.size(28.dp)) else Icon(Icons.Rounded.PlayArrow, "Try it")
             }
-            if (e.installable) FilledTonalIconButton({ if (vm.lib.mark(e.id).queue == null) vm.toggleQueue(e); next() }, Modifier.size(64.dp)) { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, "Queue") }
+            if (e.installable) FilledTonalIconButton({ if (vm.lib.mark(e.id).queue == null) vm.toggleQueue(e); next() }, Modifier.size(64.dp)) { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, "Download") }
             FilledIconButton({ if (!vm.lib.mark(e.id).wish) vm.toggleWish(e.id); next() }, Modifier.size(80.dp)) { Icon(Icons.Rounded.Bookmark, "Wishlist", Modifier.size(32.dp)) }
         }
     }

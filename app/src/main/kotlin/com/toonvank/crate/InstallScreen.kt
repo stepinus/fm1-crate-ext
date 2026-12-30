@@ -99,7 +99,7 @@ private fun Success(vm: CrateViewModel, e: CatalogEntry?, f: Flow.Finished, r: U
         }
     }
     Button(vm.installer::dismiss, Modifier.fillMaxWidth().height(56.dp)) { Text("Done") }
-    vm.queue.firstOrNull()?.let { Text("Next in your queue: ${it.name}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    vm.queue.firstOrNull()?.let { Text("Next in your library: ${it.name}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
 }
 
 @Composable

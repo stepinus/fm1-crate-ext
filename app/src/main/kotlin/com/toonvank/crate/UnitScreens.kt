@@ -66,7 +66,7 @@ fun UnitScreen(vm: CrateViewModel) {
         Title("My FM-1", status) {
             FilledTonalIconButton(vm::check, enabled = !vm.probing) { if (vm.probing) LoadingIndicator(Modifier.size(24.dp)) else Icon(Icons.Rounded.Refresh, "Check again") }
         }
-        if (vm.queueUpdating.isNotEmpty()) BusyLine("Updating preloaded queue…")
+        if (vm.queueUpdating.isNotEmpty()) BusyLine("Updating preloaded library firmwares…")
         else if (vm.checkingUpdates) BusyLine("Checking for new versions…")
         if (left != null && p !is Probe.Running) Panel(color = MaterialTheme.colorScheme.errorContainer) {
             Text("${left.title} was not finished", style = MaterialTheme.typography.titleLarge)
@@ -98,14 +98,14 @@ fun UnitScreen(vm: CrateViewModel) {
             Text("Keep the FM-1 switched on and the cable connected.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onTertiaryContainer)
         }
         if (vm.updates.isNotEmpty()) {
-            Section("New versions", "From your favourites, wishlist, queue and what is on your FM-1")
+            Section("New versions", "From your favourites, wishlist, library and what is on your FM-1")
             for (u in vm.updates) {
                 val why = u.reasons.joinToString(" · ") { r ->
                     when (r) {
                         UpdateReason.INSTALLED -> "installed"
                         UpdateReason.FAVOURITE -> "favourite"
                         UpdateReason.WISH -> "wishlist"
-                        UpdateReason.QUEUE -> "queue"
+                        UpdateReason.QUEUE -> "library"
                     }
                 }
                 val sub = listOfNotNull("${u.from ?: "?"} → ${u.entry.version ?: "?"}", vm.badge(u.entry) ?: "Hub", why.ifEmpty { null }).joinToString(" · ")
@@ -288,7 +288,7 @@ fun SettingsScreen(vm: CrateViewModel) {
         SourcesPanel(vm)
         Panel {
             Text("Sync between devices", style = MaterialTheme.typography.titleLarge)
-            Text("Wishlist, queue, ratings, notes and history are kept in one file you own. Put it in Drive, Nextcloud or a Syncthing folder, then open the same file on your other devices.", style = MaterialTheme.typography.bodyMedium)
+            Text("Wishlist, library, ratings, notes and history are kept in one file you own. Put it in Drive, Nextcloud or a Syncthing folder, then open the same file on your other devices.", style = MaterialTheme.typography.bodyMedium)
             if (vm.syncOn) {
                 Text(vm.syncState ?: "Syncing…", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Button(vm::syncNow, enabled = !vm.syncing) { Text("Sync now") }; OutlinedButton(vm::disconnectSync) { Text("Stop syncing") } }
@@ -307,7 +307,7 @@ fun SettingsScreen(vm: CrateViewModel) {
             val mb = remember(vm.stored) { vm.storedBytes / 1_000_000f }
             Text("On this phone", style = MaterialTheme.typography.titleMedium)
             Text("${vm.stored.size} firmwares, %.1f MB".format(mb))
-            OutlinedButton(vm::clearPackages) { Text("Remove all but the queue") }
+            OutlinedButton(vm::clearPackages) { Text("Remove all but the library") }
         }
         Panel {
             Text("About", style = MaterialTheme.typography.titleMedium)

@@ -103,7 +103,7 @@ fun FirmwareCard(vm: CrateViewModel, e: CatalogEntry, modifier: Modifier = Modif
                 if (vm.newChip == true && e.chip == "old") Tag("no save", c.errorContainer, c.onErrorContainer)
             }
             Row(Modifier.align(Alignment.TopEnd).padding(8.dp), Arrangement.spacedBy(4.dp)) {
-                if (m.queue != null) Badge(Icons.AutoMirrored.Rounded.PlaylistAddCheck, "In the queue")
+                if (m.queue != null) Badge(Icons.AutoMirrored.Rounded.PlaylistAddCheck, "In library")
                 if (m.wish) Badge(Icons.Rounded.Bookmark, "On the wishlist")
                 if (m.fav) Badge(Icons.Rounded.Favorite, "Favourite") else if (m.tried) Badge(Icons.Rounded.Check, "Tried")
             }

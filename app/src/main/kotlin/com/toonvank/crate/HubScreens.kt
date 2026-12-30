@@ -23,7 +23,7 @@ fun HubPanel(vm: CrateViewModel) = Panel {
     val email = hub.email
     if (email != null) {
         Text("Signed in as $email", style = MaterialTheme.typography.titleMedium)
-        Text("Your favourites are the same here and on the website. Ratings go to the hub only when you send one yourself. Wishlist, queue and notes stay in Crate.", style = MaterialTheme.typography.bodyMedium)
+        Text("Your favourites are the same here and on the website. Ratings go to the hub only when you send one yourself. Wishlist, library and notes stay in Crate.", style = MaterialTheme.typography.bodyMedium)
         hub.state?.let { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(vm::hubSync, enabled = !hub.busy) { Text("Sync now") }
