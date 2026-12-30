@@ -383,6 +383,93 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- m-flasher (m-bootloader) install / update ----
+    private val bootFeed by lazy { BootloaderFeed(File(app.filesDir, "mboot-release-cache.json")) }
+    var mbootTarget by mutableStateOf<BootTarget?>(null); private set
+    var mbootInstalled by mutableStateOf<BootFlash.BootIdentity?>(null); private set
+    var mbootChecked by mutableStateOf(false); private set
+    var showMboot by mutableStateOf(false)
+    var mbootPending by mutableStateOf<MbootPending?>(null); private set
+    private fun refreshMbootTarget() = viewModelScope.launch {
+        val t = withContext(Dispatchers.IO) { runCatching { bootFeed.load() }.getOrNull() }
+        if (t != null) mbootTarget = t
+    }
+    fun openMboot() {
+        showMboot = true; mbootPending = null
+        if (mbootTarget == null) refreshMbootTarget()
+    }
+    fun closeMboot() { showMboot = false; mbootPending = null }
+    fun cancelMbootConfirm() { mbootPending = null }
+
+    /** Enters ROM mode, reads the installed bootloader identity, then asks to install/update or reports up to date. */
+    fun checkMboot() {
+        if (romBusy || installer.busy) return
+        romBusy = true; romStatus = "Checking m-flasher version"; romProgress = null
+        AppScope.scope.launch {
+            val wake = romWake(); runCatching { wake.acquire(16 * 60_000L) }
+            val target = mbootTarget ?: withContext(Dispatchers.IO) { runCatching { bootFeed.load() }.getOrNull() }.also { if (it != null) mbootTarget = it }
+            val result = runCatching { romManager.inspectBootloader(::setRomProgress) }
+            val returned = if (result.isSuccess) { romStatus = "Restarting FM-1"; romProgress = null; awaitUnitReturn() } else false
+            result.onSuccess { info ->
+                mbootInstalled = info.installed; mbootChecked = true
+                if (target == null) {
+                    message = "Could not determine the latest m-flasher version. Check the connection and try again."
+                } else {
+                    val cmp = info.installed?.let { Bootloader.compareVersions(it.version, target.version) }
+                    when {
+                        cmp == null -> mbootPending = MbootPending(null, target)
+                        cmp > 0 -> message = "m-flasher v${info.installed.shortVersion} is installed; the offered version is v${target.version} (not downgraded)."
+                        cmp == 0 -> message = "m-flasher v${target.version} is already up to date."
+                        else -> mbootPending = MbootPending(info.installed, target)
+                    }
+                }
+                if (!returned && mbootPending == null) {
+                    message = ((message ?: "") + " If the FM-1 stays dark, switch it off and on.").trim()
+                }
+            }.onFailure { message = it.message ?: "Could not check the bootloader" }
+            runCatching { if (wake.isHeld) wake.release() }
+            romBusy = false; romStatus = null; romProgress = null
+            if (result.isSuccess) check()
+        }
+    }
+
+    /** Writes the confirmed m-flasher build, saving a full backup first. */
+    fun confirmMboot() {
+        val pending = mbootPending ?: return
+        if (romBusy || installer.busy) return
+        mbootPending = null
+        romBusy = true; romStatus = "Preparing m-flasher"; romProgress = null
+        val target = pending.target
+        val name = unitName(); val product = unitProduct()
+        AppScope.scope.launch {
+            val wake = romWake(); runCatching { wake.acquire(16 * 60_000L) }
+            val result = runCatching {
+                val bytes = withContext(Dispatchers.IO) {
+                    resolveBootBytes(target, app.assets, File(app.filesDir, "mboot-artifacts"))
+                }
+                setRomProgress("Writing m-flasher v${target.version}", 0f)
+                romManager.writeBootloader(bytes, target.version, pending.installed, name, product, ::setRomProgress)
+            }
+            result.onSuccess { r ->
+                backups = withContext(Dispatchers.IO) { runCatching { backupStore.list() }.getOrDefault(emptyList()) }
+                mbootInstalled = r.installedAfter; mbootChecked = true
+                romStatus = "Restarting FM-1"; romProgress = null
+                val returned = awaitUnitReturn()
+                val v = r.installedAfter.shortVersion
+                val saved = if (r.backup != null) " A backup of the previous flash was saved." else ""
+                message = when {
+                    r.alreadyCurrent -> "m-flasher v$v is already up to date."
+                    returned -> "m-flasher v$v written and verified.$saved"
+                    else -> "m-flasher v$v written and verified.$saved Switch the FM-1 off and on to return to MIDI mode."
+                }
+                showMboot = false
+            }.onFailure { message = it.message ?: "Writing m-flasher failed" }
+            runCatching { if (wake.isHeld) wake.release() }
+            romBusy = false; romStatus = null; romProgress = null
+            if (result.isSuccess) check()
+        }
+    }
+
     var probe by mutableStateOf<Probe?>(null); private set
     var probing by mutableStateOf(false); private set
     fun check() {
@@ -392,6 +479,11 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
             try {
                 val p = probeDevice(installer.transport); probe = p
                 if (p is Probe.Running) { edit { it.reconcile(p.identity.text, catalog, now()) }; if (!installer.busy) installer.forgetInterrupted() }
+                if (p is Probe.InUpdateMode) p.mboot?.let { mboot ->
+                    // Quick MIDI hint; the ROM read remains authoritative when writing.
+                    val known = BootFlash.BootIdentity("fm1", mboot.version)
+                    mbootInstalled = known; mbootChecked = true
+                }
             } finally { probing = false }
         }
     }
@@ -423,7 +515,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     fun back() { stack.removeLastOrNull() }
 
     init {
-        loadCatalog(); rescan(); syncNow(); hubSync()
+        loadCatalog(); rescan(); syncNow(); hubSync(); refreshMbootTarget()
         viewModelScope.launch { backups = withContext(Dispatchers.IO) { runCatching { backupStore.list() }.getOrDefault(emptyList()) } }
         viewModelScope.launch { midi.devices.map { l -> l.map { it.second }.filter { it.looksLikeFm1() }.map { it.id } }.distinctUntilChanged().collect { ids ->
             if (flow is Flow.Running || sim != null) return@collect

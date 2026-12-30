@@ -27,6 +27,33 @@ class BootloaderTest {
 
     @Test fun notAListGivesNothing() { assertTrue(Bootloader.parse("{}").isEmpty()); assertNull(Bootloader.latestStable(emptyList())) }
 
+    @Test fun bootArtifactParsingAcceptsBothRepoOwnersAndComparesVersions() {
+        val boot = Bootloader.BOOT_ASSET
+        val redirect = "https://github.com/tidelands/m-bootloader/releases/download/v3.1/$boot"
+        val text = "[" + listOf(
+            rel("v3.1", asset = boot, url = redirect),
+            rel("v3.2-rc1", pre = true, asset = boot),
+            rel("v3.0", asset = boot),
+            rel("v2.4", asset = boot, digest = null),
+            rel("v2.3", asset = "fm1-uboot.fwsc"),
+            rel("v2.2", asset = boot, url = "https://evil.example/$boot"),
+        ).joinToString(",") + "]"
+        val list = Bootloader.parseBootArtifacts(text)
+        assertEquals(listOf("v3.1", "v3.2-rc1", "v3.0"), list.map { it.tag })
+        assertEquals("v3.1", Bootloader.latestStableArtifact(list)?.tag)
+        assertEquals("3.1", Bootloader.latestStableArtifact(list)?.version)
+        assertEquals(Bootloader.parse(text).first().sha256, list.first().sha256)
+    }
+
+    @Test fun versionsCompareNumericallyNotAsStrings() {
+        assertTrue(Bootloader.compareVersions("3.1", "3.0") > 0)
+        assertTrue(Bootloader.compareVersions("3.1-f71b87f", "v3.1") == 0)
+        assertTrue(Bootloader.compareVersions("2.4-395e6cc", "3.0") < 0)
+        assertTrue(Bootloader.compareVersions("3.10", "3.9") > 0)
+        assertTrue(Bootloader.compareVersions("3.1", "3.1.1") < 0)
+        assertTrue(Bootloader.compareVersions("v3.1", "3.1-abc") == 0)
+    }
+
     @Test fun preflightNeedsAStockUnit() {
         val pkg = makePackage("FM-1_099")
         assertFalse(Preflight.blocked(Preflight.checkBootloader(Identity("FM-1_015"), pkg)))

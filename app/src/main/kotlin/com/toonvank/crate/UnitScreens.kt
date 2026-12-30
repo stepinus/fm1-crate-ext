@@ -26,6 +26,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import fm1.core.BackupMeta
+import fm1.core.BootFlash
+import fm1.core.Bootloader
 import fm1.core.HUB_URL
 import fm1.core.Probe
 import fm1.core.Recovery
@@ -58,6 +60,7 @@ fun UnitScreen(vm: CrateViewModel) {
     }
     RecordingsSheet(vm)
     BackupsSheet(vm)
+    MbootSheet(vm)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), Arrangement.spacedBy(14.dp)) {
         Title("My FM-1", status) {
             FilledTonalIconButton(vm::check, enabled = !vm.probing) { if (vm.probing) LoadingIndicator(Modifier.size(24.dp)) else Icon(Icons.Rounded.Refresh, "Check again") }
@@ -99,6 +102,7 @@ fun UnitScreen(vm: CrateViewModel) {
         if (vm.recordings.isNotEmpty()) Action(Icons.Rounded.GraphicEq, "Recordings", "${vm.recordings.size} from your previews, to play and share") { vm.showRecordings = true }
         Action(Icons.Rounded.Save, "Make backup", if (vm.romBusy) "Working…" else "Full 1 MiB image of the connected FM-1", enabled = !vm.romBusy && !vm.installer.busy) { vm.makeBackup() }
         Action(Icons.Rounded.FolderOpen, "My backups", if (vm.backups.isEmpty()) "Saved images of your FM-1" else "${vm.backups.size} saved on this phone", enabled = !vm.romBusy) { vm.showBackups = true }
+        Action(Icons.Rounded.Memory, "Write / Update m-flasher", mbootStatus(vm), enabled = !vm.romBusy && !vm.installer.busy) { vm.openMboot() }
         Action(Icons.Rounded.Restore, "Back to the official V15", "M-VAVE's own file, checked byte for byte") { vm.installer.prepareStock() }
         Action(Icons.Rounded.UploadFile, "Install a .fwsc file", "Your own build, or one that is not on the hub") { preview = false; pick.launch(arrayOf("*/*")) }
         if (Emulator.available) Action(Icons.Rounded.PlayArrow, "Try a .fwsc file", "Runs on this phone, without an FM-1") { preview = true; pick.launch(arrayOf("*/*")) }
@@ -136,6 +140,72 @@ private fun BackupsSheet(vm: CrateViewModel) {
             },
             confirmButton = { TextButton({ confirm = null; vm.showBackups = false; vm.restoreBackup(b) }) { Text("Restore") } },
             dismissButton = { TextButton({ confirm = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+private fun mbootStatus(vm: CrateViewModel): String {
+    val t = vm.mbootTarget
+    val i = vm.mbootInstalled
+    return when {
+        t == null -> "Install or update m-bootloader (m-flasher) over USB ROM mode"
+        i == null && vm.mbootChecked -> "Missing — install m-flasher v${t.version}"
+        i != null && Bootloader.compareVersions(i.version, t.version) == 0 -> "Up to date — v${t.version}"
+        i != null && Bootloader.compareVersions(i.version, t.version) < 0 -> "v${i.shortVersion} → v${t.version} available"
+        i != null -> "Installed v${i.shortVersion} (offered v${t.version})"
+        t.offline -> "Offline — bundled v${t.version}"
+        else -> "Install or update m-bootloader (v${t.version})"
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MbootSheet(vm: CrateViewModel) {
+    if (!vm.showMboot) return
+    val t = vm.mbootTarget
+    val i = vm.mbootInstalled
+    ModalBottomSheet(onDismissRequest = vm::closeMboot) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 32.dp), Arrangement.spacedBy(10.dp)) {
+            Text("m-flasher (m-bootloader)", style = MaterialTheme.typography.headlineSmall)
+            Text("m-flasher is the small bootloader by Julius Vitkauskas that adds USB ROM mode to the FM-1. It stays on the unit until an official M-VAVE update or Back to the official V15 replaces it.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (t == null) {
+                LoadingIndicator(Modifier.size(28.dp))
+                Text("Looking up the latest release…", style = MaterialTheme.typography.bodyMedium)
+            } else {
+                Text("Latest offered: v${t.version}", style = MaterialTheme.typography.titleMedium)
+                Text(t.source, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                t.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            }
+            Text(
+                if (!vm.mbootChecked) "Installed: not checked yet"
+                else "Installed: ${bootLabel(i)}" + (if (i != null) " (${i.version})" else ""),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text("Writing reads the whole 1 MiB flash, saves a backup on this phone, then writes only the boot area [0x000000, 0x004000) with readback verification. Firmware, settings and factory data are not touched. If it ever fails, the unit can only be recovered from a computer with M-Flasher or a USB_KEY dongle.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (vm.romBusy) {
+                Text(vm.romStatus ?: "Working…", style = MaterialTheme.typography.titleSmall)
+                val frac = vm.romProgress
+                if (frac != null) LinearWavyProgressIndicator({ frac }, Modifier.fillMaxWidth()) else LoadingIndicator(Modifier.size(28.dp))
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(vm::checkMboot, enabled = !vm.installer.busy) { Text(if (vm.mbootChecked) "Check again" else "Check installed version") }
+                }
+            }
+        }
+    }
+    vm.mbootPending?.let { pending ->
+        AlertDialog(
+            onDismissRequest = vm::cancelMbootConfirm,
+            title = { Text(if (pending.installed == null) "Install m-flasher v${pending.target.version}?" else "Update m-flasher?") },
+            text = {
+                Text("Installed: ${bootLabel(pending.installed)} → Target: m-flasher v${pending.target.version} (${pending.target.source}).\n\n" +
+                    "A full 1 MiB backup of the current flash is saved on this phone first. Only the boot area [0x000000, 0x004000) is written; firmware, settings and factory data are not touched.\n\n" +
+                    "Official M-VAVE updates and Back to the official V15 replace m-flasher again.")
+            },
+            confirmButton = { TextButton({ vm.confirmMboot() }) { Text(if (pending.installed == null) "Write" else "Update") } },
+            dismissButton = { TextButton(vm::cancelMbootConfirm) { Text("Cancel") } },
         )
     }
 }
@@ -229,6 +299,7 @@ fun SettingsScreen(vm: CrateViewModel) {
                 "List licence: CC BY 4.0, filtered and sorted by this app" to "https://creativecommons.org/licenses/by/4.0/",
                 "Install protocol: FM-1 Conduit (GPL-3.0)" to "https://github.com/shatteredeagle/fm1-conduit",
                 "ROM flash protocol: FM-1 Flasher by ekim (MIT) and M-Flasher by Julius Vitkauskas (MIT)" to "https://github.com/ekim-pl/android-fm1-flasher",
+                "m-bootloader (m-flasher): Julius Vitkauskas (MIT)" to "https://github.com/jvitkauskas/m-bootloader",
                 "Previews: fm1-emu by Joakim Eriksson (MIT)" to "https://github.com/joakimeriksson/fm1-emu",
             )
             for ((n, u) in credits) TextButton({ c.web(u) }, contentPadding = PaddingValues(0.dp)) { Text(n) }
