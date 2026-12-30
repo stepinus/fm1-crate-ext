@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import fm1.core.CatalogEntry
+import fm1.core.UpdateReason
 import fm1.core.shareText
 
 @Composable
@@ -107,9 +108,13 @@ fun QueueScreen(vm: CrateViewModel) {
         }
         itemsIndexed(q.drop(1), key = { _, e -> e.id }) { n, e ->
             val i = n + 1
-            val state = vm.downloads[e.id]?.let { "Downloading ${(it * 100).toInt()}%" } ?: if (e.sha256 in vm.stored) "Ready offline" else "Downloads when you install"
+            val pending = vm.updates.firstOrNull { UpdateReason.QUEUE in it.reasons && it.currentId == e.id }
+            val state = vm.downloads[e.id]?.let { "Downloading ${(it * 100).toInt()}%" }
+                ?: vm.queueUpdated[e.id]?.let { "Updated $it" }
+                ?: pending?.let { "Update ${version(it.entry.version)} available" }
+                ?: if (e.sha256 in vm.stored) "Ready offline" else "Downloads when you install"
             Line(
-                vm, e, state,
+                vm, e, listOfNotNull(version(e.version), state).joinToString(" · "),
                 (if (drag == e.id) Modifier.zIndex(1f).offset { IntOffset(0, dy.toInt()) } else Modifier.animateItem()).semantics {
                     customActions = listOf(CustomAccessibilityAction("Move up") { vm.move(e.id, i - 1); true }, CustomAccessibilityAction("Move down") { vm.move(e.id, i + 1); true })
                 },

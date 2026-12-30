@@ -82,10 +82,24 @@ fun DiscoverScreen(vm: CrateViewModel, grid: LazyGridState) {
             }
             return@LazyVerticalGrid
         }
+        val summary = vm.updateSummary
+        if (plain && summary != null && !vm.updateBannerHidden) {
+            item(span = full, key = "updates-banner") {
+                Surface(Modifier.fillMaxWidth(), RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+                    Row(Modifier.padding(start = 18.dp, top = 12.dp, bottom = 12.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.Notifications, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                        Text(summary, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                        TextButton({ vm.tab = Tab.UNIT }) { Text("My FM-1") }
+                        IconButton({ vm.updateBannerHidden = true }) { Icon(Icons.Rounded.Close, "Dismiss") }
+                    }
+                }
+            }
+        }
         if (plain) {
-            shelf(vm, "Updates for you", "Newer than what you installed", vm.updates.map { it.entry }) {
-                val badge = vm.badge(it) ?: "Hub"
-                "${vm.lib.lastInstall(it.id)?.version ?: "?"} → ${it.version ?: "?"} · $badge"
+            shelf(vm, "Updates for you", "Newer than what you installed or keep", vm.updates.map { it.entry }) { e ->
+                val badge = vm.badge(e) ?: "Hub"
+                val u = vm.updates.firstOrNull { it.entry.id == e.id }
+                "${u?.from ?: "?"} → ${e.version ?: "?"} · $badge"
             }
             shelf(vm, "Trending", "Growing fastest this week", trending, { vm.sortBy(Sort.TRENDING); scope.launch { grid.animateScrollToItem(if (vm.updates.isEmpty()) 6 else 7) } }) { "↑ ${it.installs7} this week" }
             shelf(vm, "New on the hub", null, fresh) { "Added ${ago(it.added)}" }

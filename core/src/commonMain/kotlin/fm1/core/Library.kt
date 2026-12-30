@@ -89,11 +89,52 @@ data class Library(val format: Int = 1, val cells: Map<String, Map<String, Cell>
     }
 }
 
-data class FirmwareUpdate(val entry: CatalogEntry, val from: String?)
+/** Why a newer version was found. One firmware can be kept in several ways at once. */
+enum class UpdateReason { INSTALLED, FAVOURITE, WISH, QUEUE }
 
-/** Newer packages for what is on the unit, favourites and wishes, from any source, as far as this library has installed them before. */
+data class FirmwareUpdate(
+    val entry: CatalogEntry,
+    val from: String?,
+    /** The id the library uses now; [entry]'s id differs when the newer version comes from another source. */
+    val currentId: String = entry.id,
+    val reasons: Set<UpdateReason> = emptySet(),
+    /** The SHA-256 of the version in use now, for finding the old preloaded package. */
+    val currentSha: String? = null,
+)
+
+private fun versionCompare(a: String?, b: String?): Int? =
+    if (a == null || b == null) null else Bootloader.compareVersions(a, b)
+
+/** A different file is only an update when it is not older: later date, or same date and not an older version. */
+private fun isNewerOffer(candidate: CatalogEntry, ref: CatalogEntry): Boolean {
+    if (candidate.sha256 == null || candidate.sha256 == ref.sha256) return false
+    val c = candidate.sortDate; val r = ref.sortDate
+    if (c.isNotEmpty() && r.isNotEmpty()) {
+        if (c < r) return false
+        if (c == r) versionCompare(candidate.version, ref.version)?.let { if (it < 0) return false }
+        return true
+    }
+    // No usable dates: an explicitly older version is still not an update.
+    versionCompare(candidate.version, ref.version)?.let { if (it < 0) return false }
+    return true
+}
+
+/** Newer packages for what is on the unit, favourites, wishlist and the queue, from any source. */
 fun Library.updates(c: Catalog): List<FirmwareUpdate> {
     val out = LinkedHashMap<String, FirmwareUpdate>()
+    fun add(base: CatalogEntry, currentSha: String, from: String?, reasons: Set<UpdateReason>) {
+        if (currentSha.isEmpty()) return
+        val offers = c.offersOf(base.id).ifEmpty { listOf(base) }
+        val prev = out[base.id]
+        if (prev != null) { out[base.id] = prev.copy(reasons = prev.reasons + reasons); return }
+        val ref = offers.firstOrNull { it.sha256 == currentSha } ?: base
+        val best = offers.filter { it.sha256 != null && it.sha256 != currentSha && isNewerOffer(it, ref) }
+            .maxWithOrNull(compareBy<CatalogEntry> { it.sortDate }.thenBy { if (it.sourceId == HUB_SOURCE_ID) 0 else 1 })
+            ?: return
+        out[base.id] = FirmwareUpdate(best, from, base.id, reasons, currentSha)
+    }
+
+    // Installed history, as before: what is on the unit, or a favourite that was installed once.
     for (id in history.mapNotNull { it.entryId }.distinct()) {
         val last = lastInstall(id)?.takeIf { it.sha256.isNotEmpty() } ?: continue
         val base = c.allEntries.firstOrNull { it.id == id }
@@ -102,13 +143,49 @@ fun Library.updates(c: Catalog): List<FirmwareUpdate> {
         val offers = c.offersOf(base.id)
         val kept = offers.any { mark(it.id).fav } || current?.entryId == id || current?.entryId in offers.map { it.id }
         if (!kept) continue
-        val best = offers.filter { it.sha256 != null && it.sha256 != last.sha256 }
-            .maxWithOrNull(compareBy<CatalogEntry> { it.sortDate }.thenBy { if (it.sourceId == HUB_SOURCE_ID) 0 else 1 })
-            ?: continue
-        // A different file is only an update when it is newer; with no dates at all, any other file counts.
-        val installed = offers.firstOrNull { it.sha256 == last.sha256 }
-        if (installed != null && installed.sortDate.isNotEmpty() && best.sortDate.isNotEmpty() && best.sortDate < installed.sortDate) continue
-        out[base.id] = FirmwareUpdate(best, last.version)
+        add(base, last.sha256, last.version, setOf(UpdateReason.INSTALLED))
+    }
+
+    // Favourites, wishlist and the queue: whichever record the library points at is the current file.
+    for (id in cells.keys) {
+        val m = mark(id)
+        val reasons = buildSet {
+            if (m.fav) add(UpdateReason.FAVOURITE)
+            if (m.wish) add(UpdateReason.WISH)
+            if (m.queue != null) add(UpdateReason.QUEUE)
+        }
+        if (reasons.isEmpty()) continue
+        val base = c.allEntries.firstOrNull { it.id == id } ?: c.offersOf(id).firstOrNull() ?: continue
+        val sha = base.sha256 ?: continue
+        add(base, sha, base.version, reasons)
     }
     return out.values.toList()
+}
+
+/** Everything the library still points at: queued, wished, favourited and what was installed last. */
+fun Library.referencedShas(c: Catalog): Set<String> = buildSet {
+    current?.sha256?.takeIf { it.isNotEmpty() }?.let(::add)
+    for (id in cells.keys) {
+        val m = mark(id)
+        if (m.queue == null && !m.wish && !m.fav) continue
+        val base = c.allEntries.firstOrNull { it.id == id } ?: c.offersOf(id).firstOrNull() ?: continue
+        base.sha256?.let(::add)
+    }
+}
+
+/**
+ * Moves queued items to the newer record without changing their place in the queue.
+ * The old id's queue position is copied to the new id and cleared on the old one; other marks stay untouched.
+ * A newer record that is already queued is not added twice. Applying the same updates again changes nothing.
+ */
+fun Library.applyQueueUpdates(updates: List<FirmwareUpdate>, now: Long): Library {
+    var l = this
+    for (u in updates) {
+        val old = u.currentId; val neu = u.entry.id
+        if (neu == old) continue
+        val pos = l.mark(old).queue ?: continue
+        l = if (l.mark(neu).queue != null) l.dequeue(old, now)
+            else l.set(old, "queue", "", now).set(neu, "queue", pos.toString(), now)
+    }
+    return l
 }

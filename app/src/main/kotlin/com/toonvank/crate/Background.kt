@@ -16,8 +16,15 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import fm1.core.MultiCatalogRepository
+import fm1.core.FirmwareUpdate
+import fm1.core.InstallJournal
 import fm1.core.LibraryStore
+import fm1.core.MultiCatalogRepository
+import fm1.core.PackageStore
+import fm1.core.STOCK_SHA
+import fm1.core.UpdateReason
+import fm1.core.applyQueueUpdates
+import fm1.core.referencedShas
 import fm1.core.updates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -54,19 +61,60 @@ class InstallService : Service() {
     }
 }
 
-/** Once a day (the hub's limit for apps): read the list and say when something you use has a newer version. */
+/** Once a day (the hub's limit for apps): read the list, update preloaded queued firmwares and say what is new. */
 class DailyWorker(private val c: Context, p: WorkerParameters) : CoroutineWorker(c, p) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         if (!c.prefs().getBoolean("alerts", true)) return@withContext Result.success()
         val prefs = c.prefs()
         val sources = configuredSources(prefs)
         val catalog = runCatching { runBlocking { MultiCatalogRepository(c.filesDir).load(sources) } }.getOrNull() ?: return@withContext Result.retry()
-        val told = prefs.getStringSet("told", emptySet())!!
-        val news = LibraryStore(File(c.filesDir, "library.json")).load().updates(catalog).filter { it.entry.sha256 !in told }
-        if (news.isNotEmpty()) {
-            Notifications.show(c, 20, Notifications.build(c, Notifications.UPDATES, if (news.size == 1) "${news[0].entry.name} ${news[0].entry.version ?: ""} is out" else "${news.size} of your firmwares have a new version",
-                news.joinToString(", ") { "${it.entry.name} ${it.entry.version ?: ""}".trim() }).build())
-            c.prefs().edit().putStringSet("told", told + news.mapNotNull { it.entry.sha256 }).apply()
+        val store = PackageStore(File(c.filesDir, "packages"))
+        val libStore = LibraryStore(File(c.filesDir, "library.json"))
+        val before = libStore.load()
+
+        // Download the new files first; only then touch the library, so being offline never breaks a queue.
+        val autoDone = ArrayList<FirmwareUpdate>()
+        for (u in before.updates(catalog)) {
+            if (UpdateReason.QUEUE !in u.reasons || u.currentId == u.entry.id) continue
+            val oldSha = u.currentSha ?: continue
+            val newSha = u.entry.sha256 ?: continue
+            val src = u.entry.packageSource ?: continue
+            if (newSha == oldSha || !store.has(oldSha)) continue      // only already preloaded queue items
+            if (!store.has(newSha) && runCatching { store.download(src, newSha, u.entry.size) }.isFailure) continue
+            if (store.has(newSha)) autoDone += u
+        }
+        val lib = if (autoDone.isEmpty()) before else {
+            // Reload right before changing: the app may have edited the library while files downloaded.
+            val fresh = libStore.load()
+            val next = fresh.applyQueueUpdates(autoDone, System.currentTimeMillis())
+            if (next != fresh) {
+                libStore.save(next)
+                val keep = next.referencedShas(catalog) + STOCK_SHA +
+                    setOfNotNull(InstallJournal(File(c.filesDir, "install.json")).pending()?.sha256)
+                for (u in autoDone) u.currentSha?.takeIf { it !in keep }?.let { store.delete(it) }
+            }
+            next
+        }
+
+        val told = prefs.getStringSet("told", emptySet())?.toSet() ?: emptySet()
+        val autoNews = autoDone.filter { it.entry.sha256 !in told }
+        val autoShas = autoNews.mapNotNull { it.entry.sha256 }.toSet()
+        val news = lib.updates(catalog).filter { it.entry.sha256 !in told && it.entry.sha256 !in autoShas }
+        val all = autoNews + news
+        if (all.isNotEmpty()) {
+            val title = when {
+                autoNews.isNotEmpty() && news.isEmpty() ->
+                    if (autoNews.size == 1) "Queue: ${autoNews[0].entry.name} ${autoNews[0].entry.version ?: ""} downloaded".trim()
+                    else "${autoNews.size} queued firmwares updated"
+                all.size == 1 -> "${all[0].entry.name} ${all[0].entry.version ?: ""} is out".trim()
+                else -> "${all.size} of your firmwares have a new version"
+            }
+            val text = all.joinToString(", ") { u ->
+                if (u in autoNews) "${u.entry.name} ${u.from ?: "?"} → ${u.entry.version ?: ""}".trim()
+                else "${u.entry.name} ${u.entry.version ?: ""}".trim()
+            }
+            Notifications.show(c, 20, Notifications.build(c, Notifications.UPDATES, title, text).build())
+            prefs.edit().putStringSet("told", told + all.mapNotNull { it.entry.sha256 }).apply()
         }
         Result.success()
     }

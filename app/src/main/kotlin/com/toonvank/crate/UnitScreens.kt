@@ -31,6 +31,7 @@ import fm1.core.Bootloader
 import fm1.core.HUB_URL
 import fm1.core.Probe
 import fm1.core.Recovery
+import fm1.core.UpdateReason
 import java.util.Locale
 
 @Composable
@@ -95,8 +96,19 @@ fun UnitScreen(vm: CrateViewModel) {
             Text("Keep the FM-1 switched on and the cable connected.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onTertiaryContainer)
         }
         if (vm.updates.isNotEmpty()) {
-            Section("New versions")
-            for (u in vm.updates) Line(vm, u.entry, "${u.from ?: "?"} → ${u.entry.version}") { Button({ vm.install(u.entry) }) { Text("Update") } }
+            Section("New versions", "From your favourites, wishlist, queue and what is on your FM-1")
+            for (u in vm.updates) {
+                val why = u.reasons.joinToString(" · ") { r ->
+                    when (r) {
+                        UpdateReason.INSTALLED -> "installed"
+                        UpdateReason.FAVOURITE -> "favourite"
+                        UpdateReason.WISH -> "wishlist"
+                        UpdateReason.QUEUE -> "queue"
+                    }
+                }
+                val sub = listOfNotNull("${u.from ?: "?"} → ${u.entry.version ?: "?"}", vm.badge(u.entry) ?: "Hub", why.ifEmpty { null }).joinToString(" · ")
+                Line(vm, u.entry, sub) { Button({ vm.updateNow(u) }) { Text("Update") } }
+            }
         }
         Section("More")
         if (vm.recordings.isNotEmpty()) Action(Icons.Rounded.GraphicEq, "Recordings", "${vm.recordings.size} from your previews, to play and share") { vm.showRecordings = true }
