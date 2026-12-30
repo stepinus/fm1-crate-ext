@@ -249,7 +249,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
             }
         }
     }
-    fun toggleQueue(e: CatalogEntry) { if (lib.mark(e.id).queue != null) dequeue(e.id) else { edit { it.enqueue(e.id, now()) }; fetch(e) } }
+    fun toggleQueue(e: CatalogEntry) { if (lib.mark(e.id).queue != null) dequeue(e.id) else { edit { it.enqueue(e.id, now()) }; prefetchReadme(e); fetch(e) } }
     /** Update button in New versions: move a queued item to the newer record, then install the new file. */
     fun updateNow(u: FirmwareUpdate) {
         if (UpdateReason.QUEUE in u.reasons && u.currentId != u.entry.id) edit { it.applyQueueUpdates(listOf(u), now()) }
@@ -369,7 +369,106 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     private val autoQueueLock = Mutex()
     private fun rescan() { viewModelScope.launch { stored = withContext(Dispatchers.IO) { packages.all().map { it.name.removeSuffix(".fwsc") }.toSet() } } }
 
+    // ---- firmware READMEs ----
+    val readmeStore = ReadmeStore(File(app.filesDir, "readmes"))
+    /** README text already on hand, keyed by [Readme.cacheKey] (normalized repo) or [Readme.entryKey]. */
+    private val readmes = mutableStateMapOf<String, String>()
+    /** Repositories whose README is being prefetched right now (main thread only). */
+    private val readmeFetching = HashSet<String>()
+    private var readmeSeq = 0
+    /** Entry whose README the modal shows; null when the modal is closed. */
+    var readmeEntry by mutableStateOf<CatalogEntry?>(null); private set
+    var readmeText by mutableStateOf<String?>(null); private set
+    var readmeLoading by mutableStateOf(false); private set
+    var readmeError by mutableStateOf<String?>(null); private set
+
+    private fun readmeKey(e: CatalogEntry): String = Readme.cacheKey(e.repo) ?: Readme.entryKey(e.id)
+
+    /** README on hand for [e] (loaded from disk by [prepareReadme] or fetched); null when none is cached yet. */
+    fun readmeFor(e: CatalogEntry): String? {
+        Readme.cacheKey(e.repo)?.let { k -> readmes[k]?.let { return it } }
+        return readmes[Readme.entryKey(e.id)]
+    }
+
+    /** Puts a README cached on disk into memory so Detail can offer it offline. */
+    fun prepareReadme(e: CatalogEntry) {
+        val key = readmeKey(e)
+        if (key in readmes) return
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) { runCatching { readmeStore.read(e.repo, e.id) }.getOrNull() }
+            if (text != null && key !in readmes) readmes[key] = text
+        }
+    }
+
+    /**
+     * Fetches the README in the background while the firmware package is downloaded, so it opens offline later.
+     * Best effort: failures are silent, nothing blocks, and the package download never depends on it.
+     */
+    fun prefetchReadme(e: CatalogEntry) {
+        val repo = Readme.normalizeRepo(e.repo) ?: return
+        val key = Readme.cacheKey(repo) ?: return
+        if (key in readmes || !readmeFetching.add(key)) return
+        viewModelScope.launch {
+            try {
+                val text = withContext(Dispatchers.IO) {
+                    runCatching { readmeStore.read(repo, null) }.getOrNull() ?: runCatching {
+                        readmeStore.fetch(repo).also { readmeStore.write(repo, it, null) }
+                    }.getOrNull()
+                }
+                if (text != null) readmes[key] = text
+            } catch (_: Throwable) {
+                // Best effort only: a missing README must never affect the firmware download.
+            } finally { readmeFetching.remove(key) }
+        }
+    }
+
+    /** Opens the full-screen README for [e]: cached text at once (even offline), else fetched from GitHub. */
+    fun openReadme(e: CatalogEntry) {
+        readmeEntry = e
+        readmeError = null
+        val cached = readmeFor(e)
+        if (cached != null) { readmeText = cached; readmeLoading = false; return }
+        readmeText = null
+        startReadmeLoad(e)
+    }
+
+    /** "Try again" in the README modal. */
+    fun retryReadme() { val e = readmeEntry ?: return; readmeError = null; startReadmeLoad(e) }
+
+    fun closeReadme() {
+        readmeSeq++
+        readmeEntry = null; readmeText = null; readmeLoading = false; readmeError = null
+    }
+
+    private fun startReadmeLoad(e: CatalogEntry) {
+        val repo = Readme.normalizeRepo(e.repo)
+        if (repo == null) { readmeLoading = false; readmeError = "No GitHub repository is listed for this firmware."; return }
+        val key = Readme.cacheKey(repo) ?: return
+        val seq = ++readmeSeq
+        readmeLoading = true
+        viewModelScope.launch {
+            val cached = withContext(Dispatchers.IO) { runCatching { readmeStore.read(e.repo, e.id) }.getOrNull() }
+            if (seq != readmeSeq || readmeEntry?.id != e.id) {
+                if (cached != null && key !in readmes) readmes[key] = cached
+                return@launch
+            }
+            if (cached != null) { readmes[key] = cached; readmeText = cached; readmeLoading = false; return@launch }
+            val r = withContext(Dispatchers.IO) {
+                runCatching { readmeStore.fetch(repo).also { readmeStore.write(repo, it, e.id) } }
+            }
+            r.onSuccess { text ->
+                readmes[key] = text
+                if (seq == readmeSeq && readmeEntry?.id == e.id) { readmeText = text; readmeLoading = false; readmeError = null }
+            }.onFailure { err ->
+                if (seq == readmeSeq && readmeEntry?.id == e.id) {
+                    readmeError = err.message ?: "Could not load the README"; readmeLoading = false
+                }
+            }
+        }
+    }
+
     private suspend fun downloadNow(e: CatalogEntry, quiet: Boolean = false): Boolean {
+        prefetchReadme(e)
         val sha = e.sha256 ?: return false
         val src = e.packageSource ?: return false
         if (sha in stored) return true
@@ -388,7 +487,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun fetch(e: CatalogEntry, then: (() -> Unit)? = null) {
         val sha = e.sha256 ?: return; val src = e.packageSource ?: return
-        if (sha in stored) { then?.invoke(); return }
+        if (sha in stored) { prefetchReadme(e); then?.invoke(); return }
         if (e.id in downloads) return
         downloads[e.id] = 0f
         viewModelScope.launch { if (downloadNow(e)) then?.invoke() }
@@ -429,6 +528,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         if (newSha !in stored && !withContext(Dispatchers.IO) { packages.has(newSha) }) {
             if (!downloadNow(u.entry, quiet = true)) return   // keep the old one working offline
         }
+        prefetchReadme(u.entry)
         val moved = lib.applyQueueUpdates(listOf(u), now())
         if (moved == lib) return
         keep(moved); syncSoon()                           // saved atomically and synced when sync is set up
@@ -646,6 +746,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun install(e: CatalogEntry) {
         val src = e.packageSource ?: return
+        prefetchReadme(e)
         installer.prepare(Target(e.name, e.id, e.version, e.chip, true)) { p -> withContext(Dispatchers.IO) { packages.download(src, e.sha256!!, e.size, p).readBytes() } }
     }
     fun openFile(u: Uri, preview: Boolean) = viewModelScope.launch {
