@@ -1,4 +1,4 @@
-# FM-1 Crate — fork with backup, m-flasher and library
+# FM-1 Crate Ext — fork with backup, m-flasher and library
 
 > **This is a fork of [toonvank/fm1-crate](https://github.com/toonvank/fm1-crate).**
 > The original is a great app; this fork adds the features I missed, mostly borrowed in spirit from
@@ -18,13 +18,13 @@
 - **Auto-updates and prefetch** for library items, with a background check, plus all the upstream fixes up to the fork point.
 
 APKs are built by GitHub Actions on every tag and attached to
-[the Releases page](https://github.com/stepinus/fm1-crate/releases). The APK is a debug-signed build with application id
+[the Releases page](https://github.com/stepinus/fm1-crate-ext/releases). The APK is a debug-signed build with application id
 `com.toonvank.crate.debug` (it installs alongside the original app).
 
 ## Upstream FM-1 Crate
 
 <p>
-<a href="https://github.com/stepinus/fm1-crate/releases/latest"><img src="docs/badges/apk.png" height="56" alt="Download the APK"></a>
+<a href="https://github.com/stepinus/fm1-crate-ext/releases/latest"><img src="docs/badges/apk.png" height="56" alt="Download the APK"></a>
 </p>
 
 An app for finding, trying and installing community firmwares on the **M-VAVE FM-1**, and for keeping track of the ones you like.
