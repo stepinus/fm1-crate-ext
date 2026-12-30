@@ -182,7 +182,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     fun saveFilter(name: String) = store(saved.filter { it.name != name } + SavedFilter(name, sort.name, filter.kind, filter.traits.map { it.name }))
     fun deleteFilter(f: SavedFilter) = store(saved - f)
     fun applyFilter(f: SavedFilter) { sortBy(Sort.parse(f.sort)); filter = Filter(filter.query, f.kind, f.traits.mapNotNull { n -> Trait.entries.firstOrNull { it.name == n } }.toSet()) }
-    val shown by derivedStateOf { catalog?.fm1?.let { sort.apply(filter.apply(it, lib, LocalDate.now(), stored)).nameFirst(filter.query) } ?: emptyList() }
+    val shown by derivedStateOf { catalog?.discover?.let { sort.apply(filter.apply(it, lib, LocalDate.now(), stored)).nameFirst(filter.query) } ?: emptyList() }
 
     // ---- the collection ----
     var lib by mutableStateOf(libStore.load()); private set

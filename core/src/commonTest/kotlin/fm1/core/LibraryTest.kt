@@ -28,10 +28,18 @@ class LibraryTest {
     }
     @Test fun installingMovesItFromWaitingToTried() {
         val l = Library().flag("x", "wish", true, 1).enqueue("x", 2).installed(InstallRecord("x", "X", "1", "FM-1_910", "s", 3))
-        val m = l.mark("x"); assertTrue(m.tried && !m.wish && m.queue == null); assertEquals("x", l.current?.entryId)
+        val m = l.mark("x"); assertTrue(m.tried && !m.wish && m.queue != null); assertEquals("x", l.current?.entryId)
         assertSame(l, l.reconcile("FM-1_910", null, 4))
         assertEquals(Library.STOCK_ID, l.reconcile("FM-1_015", null, 4).current?.entryId)
         assertNull(l.reconcile("FM-1_777", null, 4).current?.entryId)
+    }
+    @Test fun installingNeverRemovesItFromTheLibrary() {
+        var l = Library().enqueue("x", 1).setTags("x", listOf("good 303"), 2)
+        val pos = l.mark("x").queue
+        l = l.installed(InstallRecord("x", "X", "1", "FM-1_910", "s", 3))
+        l = l.installed(InstallRecord("x", "X", "1", "FM-1_910", "s", 4))
+        assertEquals(listOf("x"), l.queue); assertEquals(pos, l.mark("x").queue)
+        assertEquals(listOf("good 303"), l.mark("x").tags)
     }
     @Test fun aForeignFileIsRefused() { assertFails { Library.fromJson("hello") }; assertFails { Library.fromJson("{\"format\":9}") } }
 

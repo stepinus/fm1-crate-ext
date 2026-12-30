@@ -58,11 +58,11 @@ data class Library(val format: Int = 1, val cells: Map<String, Map<String, Cell>
     val current: InstallRecord? get() = history.lastOrNull()
     fun lastInstall(id: String) = history.lastOrNull { it.entryId == id }
 
-    /** A verified install: it is tried now, and no longer waiting. */
+    /** A verified install: it is tried now, and the firmware stays in the library (with its place and tags). */
     fun installed(r: InstallRecord): Library {
         val h = copy(history = (history + r).sortedBy { it.at }.takeLast(MAX_HISTORY))
         val id = r.entryId?.takeIf { it != STOCK_ID } ?: return h
-        return h.flag(id, "tried", true, r.at).flag(id, "wish", false, r.at).dequeue(id, r.at)
+        return h.flag(id, "tried", true, r.at).flag(id, "wish", false, r.at)
     }
 
     /** The unit reports [identity]. If that is not what was installed last, another tool changed it: record what can be known. */

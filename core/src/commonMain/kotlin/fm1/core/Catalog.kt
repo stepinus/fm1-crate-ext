@@ -81,6 +81,8 @@ data class Catalog(
     /** Firmwares installable on the FM-1 by this app. */
     val fm1: List<CatalogEntry> get() = entries.filter { "m-vave-fm-1" in it.devices && (it.pkgPath != null || it.makerPage != null) }
         .sortedWith(compareBy({ it.name.lowercase() }))
+    /** Firmwares shown in Discover: only the hub's entries that have a description, so other sources never add bare cards there. */
+    val discover: List<CatalogEntry> get() = fm1.filter { it.sourceId == HUB_SOURCE_ID && it.what.isNotBlank() }
     /** The offers of the firmware [id] belongs to: the canonical one first, then newer versions. */
     fun offersOf(id: String): List<CatalogEntry> = offers[id] ?: entries.firstOrNull { it.id == id || it.sha256 == id }?.let { listOf(it) } ?: emptyList()
     /** A badge for firmwares that did not come from the hub; null for the hub itself. */

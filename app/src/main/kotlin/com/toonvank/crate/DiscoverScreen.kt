@@ -34,7 +34,7 @@ private val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxL
 @Composable
 fun DiscoverScreen(vm: CrateViewModel, grid: LazyGridState) {
     var tune by remember { mutableStateOf(false) }
-    val all = vm.catalog?.fm1 ?: emptyList()
+    val all = vm.catalog?.discover ?: emptyList()
     val plain = vm.filter.query.isBlank() && vm.filter.active == 0
     val scope = rememberCoroutineScope()
     val c = LocalContext.current
@@ -166,7 +166,7 @@ private fun FilterSheet(vm: CrateViewModel, close: () -> Unit) {
 @Composable
 fun DigScreen(vm: CrateViewModel) {
     val pile = remember(vm.catalog) {
-        (vm.catalog?.fm1 ?: emptyList()).filter { e -> val m = vm.lib.mark(e.id); !m.any && !m.skipped && !(vm.newChip == true && e.chip == "old") }.shuffled()
+        (vm.catalog?.discover ?: emptyList()).filter { e -> val m = vm.lib.mark(e.id); !m.any && !m.skipped && !(vm.newChip == true && e.chip == "old") }.shuffled()
     }
     val pager = rememberPagerState { pile.size }
     val scope = rememberCoroutineScope()
