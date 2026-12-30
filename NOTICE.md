@@ -9,6 +9,13 @@ It is not affiliated with M-VAVE, The Firmware Hub or any firmware maker.
   makers' releases, more catalogue fields, app texts. `Discover.kt` and `Library.kt` are new.
 - **fm1-emu** (c) 2026 Joakim Eriksson, MIT, https://github.com/joakimeriksson/fm1-emu, commit `e8efd2a`.
   Compiled into the app for the previews (`third_party/MIT-fm1-emu.txt`).
+- **FM-1 Flasher** (c) 2026 ekim.pl@gmail.com, MIT, https://github.com/ekim-pl/android-fm1-flasher, commit `8ce6bda` (`third_party/MIT-fm1-flasher.txt`).
+  Ported for ROM-mode backup and restore: bulk-only SCSI USB ROM transport, M-Flasher RAM loader 1.5,
+  the ROM mode switch and restart commands, verified double read, same-device restore plan, factory-area protection
+  and atomic backup storage (`RomFlash.kt`, `RomBackup.kt`, `BackupStore.kt`, `UsbRom.kt`, `RomBackupManager.kt`).
+- **M-Flasher** (c) 2026 Julius Vitkauskas, MIT, https://github.com/jvitkauskas/m-flasher (`third_party/MIT-m-flasher.txt`, `third_party/m-flasher-NOTICE.txt`).
+  Its loader images `mflr-loader-a.bin`, `mflr-loader-b.bin` and JieLi CDB/CRC/scramble primitives are included;
+  the `fm1-uboot-*.boot` images are bundled unchanged for future use.
 - **Space Grotesk** (c) 2020 The Space Grotesk Project Authors, SIL OFL 1.1 (`third_party/OFL-SpaceGrotesk.txt`).
   The web and desktop versions contain its WebAssembly build and its `worklet.js`, unchanged.
 - **Libraries:** AndroidX, Material 3, Kotlin, kotlinx, Compose (JetBrains), Coil and OkHttp, Apache-2.0. The jni crate, MIT / Apache-2.0.

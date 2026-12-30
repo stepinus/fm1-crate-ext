@@ -71,6 +71,7 @@ fun ago(date: String?): String? {
 }
 
 fun date(ms: Long): String = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(ms))
+fun dateTime(ms: Long): String = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(ms))
 fun short(n: Int) = if (n < 1000) "$n" else if (n < 10_000) "%.1fk".format(java.util.Locale.US, n / 1000f) else "${n / 1000}k"
 fun version(v: String?) = v?.let { "v" + it.removePrefix("v") }
 fun kindName(e: CatalogEntry) = e.kinds.joinToString(" · ") { k -> if (k == "groove") "Groovebox" else KINDS[k]?.removeSuffix("s") ?: k }

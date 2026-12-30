@@ -4,7 +4,10 @@ package com.toonvank.crate
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -16,18 +19,22 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import fm1.core.BackupMeta
 import fm1.core.HUB_URL
 import fm1.core.Probe
 import fm1.core.Recovery
+import java.util.Locale
 
 @Composable
-private fun Action(icon: ImageVector, title: String, sub: String, onClick: () -> Unit) =
-    Surface(onClick, Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+private fun Action(icon: ImageVector, title: String, sub: String, enabled: Boolean = true, onClick: () -> Unit) =
+    Surface(onClick, Modifier.fillMaxWidth(), enabled = enabled, shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
         Row(Modifier.padding(20.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
-            Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+            Icon(icon, null, tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .38f))
             Column { Text(title, style = MaterialTheme.typography.titleMedium); Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
@@ -49,6 +56,7 @@ fun UnitScreen(vm: CrateViewModel) {
         else -> "Not connected"
     }
     RecordingsSheet(vm)
+    BackupsSheet(vm)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), Arrangement.spacedBy(14.dp)) {
         Title("My FM-1", status) {
             FilledTonalIconButton(vm::check, enabled = !vm.probing) { if (vm.probing) LoadingIndicator(Modifier.size(24.dp)) else Icon(Icons.Rounded.Refresh, "Check again") }
@@ -75,15 +83,59 @@ fun UnitScreen(vm: CrateViewModel) {
             for (l in Recovery.forProbe(p, false, left != null)) Text(l, style = MaterialTheme.typography.bodyMedium)
             TextButton({ c.web("$HUB_URL/tools/rescue/") }) { Text("Rescue guide") }
         }
+        if (vm.romBusy) Panel(color = MaterialTheme.colorScheme.tertiaryContainer) {
+            Text(vm.romStatus ?: "Working…", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onTertiaryContainer)
+            val frac = vm.romProgress
+            if (frac != null) LinearWavyProgressIndicator({ frac }, Modifier.fillMaxWidth())
+            else LoadingIndicator(Modifier.size(32.dp))
+            Text("Keep the FM-1 switched on and the cable connected.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onTertiaryContainer)
+        }
         if (vm.updates.isNotEmpty()) {
             Section("New versions")
             for (u in vm.updates) Line(vm, u.entry, "${u.from ?: "?"} → ${u.entry.version}") { Button({ vm.install(u.entry) }) { Text("Update") } }
         }
         Section("More")
         if (vm.recordings.isNotEmpty()) Action(Icons.Rounded.GraphicEq, "Recordings", "${vm.recordings.size} from your previews, to play and share") { vm.showRecordings = true }
+        Action(Icons.Rounded.Save, "Make backup", if (vm.romBusy) "Working…" else "Full 1 MiB image of the connected FM-1", enabled = !vm.romBusy && !vm.installer.busy) { vm.makeBackup() }
+        Action(Icons.Rounded.FolderOpen, "My backups", if (vm.backups.isEmpty()) "Saved images of your FM-1" else "${vm.backups.size} saved on this phone", enabled = !vm.romBusy) { vm.showBackups = true }
         Action(Icons.Rounded.Restore, "Back to the official V15", "M-VAVE's own file, checked byte for byte") { vm.installer.prepareStock() }
         Action(Icons.Rounded.UploadFile, "Install a .fwsc file", "Your own build, or one that is not on the hub") { preview = false; pick.launch(arrayOf("*/*")) }
         if (Emulator.available) Action(Icons.Rounded.PlayArrow, "Try a .fwsc file", "Runs on this phone, without an FM-1") { preview = true; pick.launch(arrayOf("*/*")) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BackupsSheet(vm: CrateViewModel) {
+    if (!vm.showBackups) return
+    var confirm by remember { mutableStateOf<BackupMeta?>(null) }
+    ModalBottomSheet(onDismissRequest = { vm.showBackups = false; confirm = null }) {
+        Text("My backups", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.headlineSmall)
+        if (vm.backups.isEmpty()) {
+            Text("No backups yet. Make a backup of your FM-1 first.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+                items(vm.backups, key = { it.id }) { b ->
+                    ListItem(
+                        headlineContent = { Text(b.firmwareName.ifBlank { b.product.ifBlank { "FM-1 firmware" } }, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = { Text("${dateTime(b.createdAt)} · %.1f MB".format(Locale.US, b.size / 1e6f)) },
+                        colors = ListItemDefaults.colors(Color.Transparent),
+                        modifier = Modifier.clickable(enabled = !vm.romBusy) { confirm = b },
+                    )
+                }
+            }
+        }
+    }
+    confirm?.let { b ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text("Restore this firmware?") },
+            text = {
+                Text("The firmware on the connected FM-1 will be overwritten with “${b.firmwareName}” from ${dateTime(b.createdAt)}. This only works on the same FM-1 that made the backup. A fresh backup of the current flash is saved first.")
+            },
+            confirmButton = { TextButton({ confirm = null; vm.showBackups = false; vm.restoreBackup(b) }) { Text("Restore") } },
+            dismissButton = { TextButton({ confirm = null }) { Text("Cancel") } },
+        )
     }
 }
 
@@ -135,6 +187,7 @@ fun SettingsScreen(vm: CrateViewModel) {
                 "Firmware list: The Firmware Hub – thefirmwarehub.com" to HUB_URL,
                 "List licence: CC BY 4.0, filtered and sorted by this app" to "https://creativecommons.org/licenses/by/4.0/",
                 "Install protocol: FM-1 Conduit (GPL-3.0)" to "https://github.com/shatteredeagle/fm1-conduit",
+                "ROM flash protocol: FM-1 Flasher by ekim (MIT) and M-Flasher by Julius Vitkauskas (MIT)" to "https://github.com/ekim-pl/android-fm1-flasher",
                 "Previews: fm1-emu by Joakim Eriksson (MIT)" to "https://github.com/joakimeriksson/fm1-emu",
             )
             for ((n, u) in credits) TextButton({ c.web(u) }, contentPadding = PaddingValues(0.dp)) { Text(n) }

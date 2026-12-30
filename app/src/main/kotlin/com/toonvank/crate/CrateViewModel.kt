@@ -1,7 +1,11 @@
 package com.toonvank.crate
 
 import android.app.Application
+import android.hardware.usb.UsbManager
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -237,6 +241,70 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     private val host = PhoneHost(app, packages, { catalog }, { Simulated.expect(it) }) { r -> edit { it.installed(r) }; rescan() }
     val installer = Installer(AppScope.scope, sim ?: midi, phoneJournal(app), host, { catalog }, { newChip }, ::now)
     val flow get() = host.flow
+
+    // ---- flash backups (USB ROM mode) ----
+    val backupStore = BackupStore(File(app.filesDir, "backups"))
+    var backups by mutableStateOf(emptyList<BackupMeta>()); private set
+    var showBackups by mutableStateOf(false)
+    var romBusy by mutableStateOf(false); private set
+    var romStatus by mutableStateOf<String?>(null); private set
+    var romProgress by mutableStateOf<Float?>(null); private set
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val romManager by lazy { RomBackupManager(app, midi, backupStore) { probe } }
+    private fun setRomProgress(text: String, frac: Float?) {
+        mainHandler.post { if (romBusy) { romStatus = text; romProgress = frac } }
+    }
+    private fun unitName(): String = onUnit?.name ?: (probe as? Probe.Running)?.identity?.text ?: "FM-1 firmware"
+    private fun unitProduct(): String = onUnit?.product ?: (probe as? Probe.Running)?.identity?.text ?: ""
+    private suspend fun awaitUnitReturn(timeoutMs: Long = 15_000): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val midiThere = midi.devices.value.any { it.second.looksLikeFm1() && !it.second.isLoader && !it.second.name.contains("Update", true) }
+            val romThere = app.getSystemService(UsbManager::class.java).deviceList.values.any(ChipDetector::supports)
+            if (midiThere && !romThere) { delay(600); return true }
+            delay(250)
+        }
+        return false
+    }
+    private fun romWake() = app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "crate:rom")
+    fun makeBackup() {
+        if (romBusy || installer.busy) return
+        romBusy = true; romStatus = "Preparing backup"; romProgress = null
+        val name = unitName(); val product = unitProduct()
+        AppScope.scope.launch {
+            val wake = romWake(); runCatching { wake.acquire(16 * 60_000L) }
+            val result = runCatching { romManager.backup(name, product, ::setRomProgress) }
+            result.onSuccess {
+                backups = withContext(Dispatchers.IO) { runCatching { backupStore.list() }.getOrDefault(emptyList()) }
+                romStatus = "Restarting FM-1"; romProgress = null
+                val returned = awaitUnitReturn()
+                message = if (returned) "Backup saved" else "Backup saved. If the FM-1 stays dark, switch it off and on."
+            }.onFailure { message = it.message ?: "Backup failed" }
+            runCatching { if (wake.isHeld) wake.release() }
+            romBusy = false; romStatus = null; romProgress = null
+            if (result.isSuccess) check()
+        }
+    }
+    fun restoreBackup(meta: BackupMeta) {
+        if (romBusy || installer.busy) return
+        romBusy = true; romStatus = "Preparing restore"; romProgress = null
+        val name = unitName(); val product = unitProduct()
+        AppScope.scope.launch {
+            val wake = romWake(); runCatching { wake.acquire(16 * 60_000L) }
+            val result = runCatching { romManager.restore(meta, name, product, ::setRomProgress) }
+            result.onSuccess {
+                backups = withContext(Dispatchers.IO) { runCatching { backupStore.list() }.getOrDefault(emptyList()) }
+                romStatus = "Restarting FM-1"; romProgress = null
+                val returned = awaitUnitReturn()
+                message = if (returned) "Firmware restored and verified"
+                    else "Firmware restored and verified. Switch the FM-1 off and on to return to MIDI mode."
+            }.onFailure { message = it.message ?: "Restore failed" }
+            runCatching { if (wake.isHeld) wake.release() }
+            romBusy = false; romStatus = null; romProgress = null
+            if (result.isSuccess) check()
+        }
+    }
+
     var probe by mutableStateOf<Probe?>(null); private set
     var probing by mutableStateOf(false); private set
     fun check() {
@@ -278,6 +346,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
 
     init {
         loadCatalog(); rescan(); syncNow(); hubSync()
+        viewModelScope.launch { backups = withContext(Dispatchers.IO) { runCatching { backupStore.list() }.getOrDefault(emptyList()) } }
         viewModelScope.launch { midi.devices.map { l -> l.map { it.second }.filter { it.looksLikeFm1() }.map { it.id } }.distinctUntilChanged().collect { ids ->
             if (flow is Flow.Running || sim != null) return@collect
             if (ids.isEmpty()) probe = null else { delay(700); check() }
