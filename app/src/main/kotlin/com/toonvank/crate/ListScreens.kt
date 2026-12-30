@@ -216,7 +216,7 @@ private fun LibraryCover(vm: CrateViewModel, e: CatalogEntry, state: String, onE
                     Text(e.name, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text("by ${e.author}" + (version(e.version)?.let { " · $it" } ?: ""), style = MaterialTheme.typography.labelMedium, color = c.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (badge != null) Tag(badge)
-                    Text(e.what, style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                    Text(e.what, style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant, maxLines = 12, overflow = TextOverflow.Ellipsis)
                     Text("Tags", style = MaterialTheme.typography.labelMedium, color = c.onSurfaceVariant)
                     if (tags.isNotEmpty()) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
