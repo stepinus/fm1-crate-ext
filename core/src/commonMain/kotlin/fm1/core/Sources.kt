@@ -273,11 +273,85 @@ object SourceParsers {
     }
 }
 
-/** Two records are the same firmware when they come from the same repository and carry the same name. */
+/**
+ * Folds a name for comparison: lower case, Latin diacritics and a few lookalike Cyrillic
+ * letters to ASCII, combining marks dropped, punctuation and spacing to single spaces.
+ * So "Anemoïa", "anemoiа" (Cyrillic а), "Anemoia" and "ANEMOIA!" all become "anemoia".
+ */
+fun normalizeFirmwareName(s: String): String {
+    val out = StringBuilder(s.length)
+    for (raw in s.lowercase()) {
+        var c = raw
+        // full-width ASCII to plain ASCII
+        if (c in '\uFF01'..'\uFF5E') c = (c.code - 0xFEE0).toChar()
+        // zero-width characters and soft hyphen vanish
+        if (c == '\u00AD' || c in '\u200B'..'\u200D' || c == '\u2060' || c == '\uFEFF') continue
+        // combining marks and variation selectors vanish
+        if (c in '\u0300'..'\u036F' || c in '\u1AB0'..'\u1AFF' || c in '\u1DC0'..'\u1DFF' ||
+            c in '\u20D0'..'\u20FF' || c in '\uFE00'..'\uFE0F' || c in '\uFE20'..'\uFE2F') continue
+        if (c.isWhitespace() || c == '\u00A0' || c == '\u202F' || c == '\u2007') {
+            if (out.isNotEmpty() && out.last() != ' ') out.append(' ')
+            continue
+        }
+        val folded = LATIN_FOLD[c]
+        if (folded != null) {
+            out.append(folded)
+        } else if (c.isLetterOrDigit()) {
+            out.append(c)
+        } else {
+            // punctuation, symbols and separators become spaces
+            if (out.isNotEmpty() && out.last() != ' ') out.append(' ')
+        }
+    }
+    return out.toString().trim()
+}
+
+/** Normalized version: "V1.2" and "v1.2 " are the same version. */
+fun normalizeFirmwareVersion(v: String?): String {
+    val s = (v ?: "").trim().lowercase()
+    val noV = if (s.length > 1 && s[0] == 'v' && s[1].isDigit()) s.substring(1) else s
+    return noV.replace(Regex("[\\s_]+"), " ").trim()
+}
+
+private val LATIN_FOLD: Map<Char, String> = buildMap {
+    fun putAll(s: String, base: Char) { for (c in s) put(c, base.toString()) }
+    putAll("àáâãäåāăą", 'a')
+    putAll("çćĉċč", 'c')
+    putAll("ďđð", 'd')
+    putAll("èéêëēĕėęě", 'e')
+    putAll("ĝğġģ", 'g')
+    putAll("ĥħ", 'h')
+    putAll("ìíîïĩīĭįı", 'i')
+    putAll("ĵ", 'j')
+    putAll("ķ", 'k')
+    putAll("ĺļľŀł", 'l')
+    putAll("ñńņňŉŋ", 'n')
+    putAll("òóôõöøōŏő", 'o')
+    putAll("ŕŗř", 'r')
+    putAll("śŝşš", 's')
+    putAll("ţťŧ", 't')
+    putAll("ùúûüũūŭůűų", 'u')
+    putAll("ŵ", 'w')
+    putAll("ýÿŷ", 'y')
+    putAll("źżž", 'z')
+    putAll("ƒ", 'f')
+    put('æ', "ae"); put('œ', "oe"); put('ß', "ss"); put('þ', "th")
+    // Cyrillic letters that are commonly typed instead of lookalike Latin ones.
+    put('а', "a"); put('е', "e"); put('о', "o"); put('с', "c"); put('р', "p")
+    put('х', "x"); put('у', "y"); put('і', "i"); put('ї', "i"); put('ё', "e")
+}
+
+private fun normalizeRepo(repo: String?): String =
+    (repo ?: "").trim().trimEnd('/').lowercase().removeSuffix(".git").trim()
+
+/**
+ * Two records are the same firmware when they come from the same repository and carry the same
+ * folded name; without a repository the folded name alone decides (author spellings vary by source).
+ */
 fun CatalogEntry.groupKey(): String {
-    val r = (repo ?: "").trim().trimEnd('/').lowercase().removeSuffix(".git")
-    val n = name.trim().lowercase().replace(Regex("\\s+"), " ")
-    return if (r.isNotEmpty()) "r:$r|$n" else "n:$n|${author.trim().lowercase()}"
+    val r = normalizeRepo(repo)
+    val n = normalizeFirmwareName(name)
+    return if (r.isNotEmpty()) "r:$r|$n" else "n:$n"
 }
 
 /** The date a version sorts by: yyyy-mm-dd of when it was published. */
@@ -305,29 +379,94 @@ fun mergeCatalog(snapshots: List<Pair<FirmwareSource, ParsedCatalog>>, sources: 
         }
     }
     // Group by firmware; the same file (same sha256) from another source is one offer, hub's record kept.
-    val groups = LinkedHashMap<String, MutableList<CatalogEntry>>()
-    for (e in ordered) {
-        val list = groups.getOrPut(e.groupKey()) { ArrayList() }
-        if (list.none { it.sha256 == e.sha256 }) list += e
+    // Records are joined when they share a folded group key, a sha256, or the same folded version and name
+    // (with the same repository or author), so spelling and source differences do not split a firmware.
+    val n = ordered.size
+    val parent = IntArray(n) { it }
+    fun find(x: Int): Int {
+        var r = x
+        while (parent[r] != r) r = parent[r]
+        var c = x
+        while (parent[c] != r) { val next = parent[c]; parent[c] = r; c = next }
+        return r
     }
+    fun union(a: Int, b: Int) {
+        val ra = find(a); val rb = find(b)
+        if (ra != rb) parent[maxOf(ra, rb)] = minOf(ra, rb)
+    }
+    val firstByKey = HashMap<String, Int>()
+    for ((i, e) in ordered.withIndex()) {
+        val keys = ArrayList<String>(8)
+        keys += "g:" + e.groupKey()
+        e.sha256?.let { keys += "s:$it" }
+        val ver = normalizeFirmwareVersion(e.version)
+        val name = normalizeFirmwareName(e.name)
+        val compact = name.replace(" ", "")
+        val author = normalizeFirmwareName(e.author)
+        val repoKey = normalizeRepo(e.repo)
+        // Same author and folded name always belongs together, even when one source omits the repo
+        // or a version differs: the same firmware across sources should stay one card with offers.
+        if (author.isNotEmpty()) {
+            keys += "an:$name|$author"
+            keys += "anc:$compact|$author"
+        }
+        if (ver.isNotEmpty()) {
+            if (author.isNotEmpty()) {
+                keys += "av:$name|$ver|$author"
+                keys += "acv:$compact|$ver|$author"
+            }
+            if (repoKey.isNotEmpty()) {
+                keys += "rv:$repoKey|$name|$ver"
+                keys += "rcv:$repoKey|$compact|$ver"
+            }
+        }
+        for (k in keys) {
+            val prev: Int? = firstByKey[k]
+            if (prev != null) union(i, prev) else firstByKey[k] = i
+        }
+    }
+    val groupedIndices = LinkedHashMap<Int, MutableList<Int>>()
+    for (i in 0 until n) {
+        val root = find(i)
+        groupedIndices.getOrPut(root) { ArrayList() } += i
+    }
+    // For one sha256 keep one record: the hub's, else the newest (ties by id so the result is stable).
+    val byShaPreference = compareBy<CatalogEntry> { if (it.sourceId == HUB_SOURCE_ID) 0 else 1 }
+        .thenByDescending { it.sortDate }
+        .thenBy { it.id }
     val offersByEntryId = LinkedHashMap<String, List<CatalogEntry>>()
     val canonical = ArrayList<CatalogEntry>()
     val all = ArrayList<CatalogEntry>()
-    for ((_, versions) in groups) {
-        val sorted = versions.sortedWith(
-            compareByDescending<CatalogEntry> { it.sortDate }
-                .thenBy { if (it.sourceId == HUB_SOURCE_ID) 0 else 1 }
-                .thenBy { it.id }
-        )
-        val hub = versions.filter { it.sourceId == HUB_SOURCE_ID }.maxByOrNull { it.sortDate }
-        val head = hub ?: sorted.first()
+    val offerOrder = compareByDescending<CatalogEntry> { it.sortDate }
+        .thenBy { if (it.sourceId == HUB_SOURCE_ID) 0 else 1 }
+        .thenBy { it.id }
+    for ((_, indices) in groupedIndices) {
+        val entries = indices.map { ordered[it] }
+        val bySha = LinkedHashMap<String, CatalogEntry>()
+        val unique = ArrayList<CatalogEntry>()
+        for (e in entries) {
+            val sha = e.sha256
+            if (sha == null) { unique += e; continue }
+            val prev = bySha[sha]
+            if (prev == null) {
+                bySha[sha] = e
+                unique += e
+            } else if (byShaPreference.compare(e, prev) < 0) {
+                bySha[sha] = e
+                unique[unique.indexOf(prev)] = e
+            }
+        }
+        val sorted = unique.sortedWith(offerOrder)
+        val head = sorted.firstOrNull { it.sourceId == HUB_SOURCE_ID } ?: sorted.first()
         // The canonical offer leads; the rest follow newest first, for the version picker.
         val list = listOf(head) + sorted.filter { it.id != head.id }
-        for (e in list) offersByEntryId[e.id] = list
+        // Every id that entered the group (including a dropped same-sha duplicate) resolves to its offers,
+        // so a library mark made on an old alternate id still finds the firmware.
+        for (e in entries) offersByEntryId[e.id] = list
         canonical += head
         all += list
     }
-    canonical.sortBy { it.name.lowercase() }
+    canonical.sortWith(compareBy({ it.name.lowercase() }, { it.id }))
     return Catalog(
         updated = updated, attribution = attribution, entries = canonical, stock = stock,
         offers = offersByEntryId, sources = sources, sourceBadges = badges, allEntries = all,
