@@ -162,3 +162,11 @@ fun Section(title: String, sub: String? = null, action: String? = null, onAction
 @Composable
 fun Panel(modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.surfaceContainer, content: @Composable ColumnScope.() -> Unit) =
     Surface(modifier.fillMaxWidth(), RoundedCornerShape(28.dp), color) { Column(Modifier.padding(20.dp), Arrangement.spacedBy(12.dp), content = content) }
+
+/** A small inline sign of work: a spinner and a line. Never blocks the screen. */
+@Composable
+fun BusyLine(text: String, modifier: Modifier = Modifier) =
+    Row(modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        LoadingIndicator(Modifier.size(16.dp))
+        Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }

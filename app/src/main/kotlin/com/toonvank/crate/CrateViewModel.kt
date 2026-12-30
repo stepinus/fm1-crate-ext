@@ -72,6 +72,13 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     var catalog by mutableStateOf<Catalog?>(null); private set
     var catalogError by mutableStateOf<String?>(null); private set
     var refreshing by mutableStateOf(false); private set
+    /** The source whose list is being read right now; null when all sources are read at once. */
+    var refreshingSource by mutableStateOf<String?>(null); private set
+    /** True while the catalog or new versions are being checked, for the small inline loaders. */
+    var checkingUpdates by mutableStateOf(false); private set
+    private var checks = 0
+    private fun beginCheck() { checks += 1; checkingUpdates = true }
+    private fun endCheck() { checks = (checks - 1).coerceAtLeast(0); checkingUpdates = checks > 0 }
     /** Every source with its on/off state, cache size, last read and error, also before a catalog is loaded. */
     var sourceInfos by mutableStateOf<List<CatalogSourceInfo>>(emptyList()); private set
     val byId by derivedStateOf { catalog?.allEntries?.associateBy { it.id } ?: emptyMap() }
@@ -91,40 +98,49 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     }
     fun loadCatalog() {
         catalogError = null
+        beginCheck()
         viewModelScope.launch {
-            val s = configuredSources(prefs)
-            // What is on the phone first, then the lists that are due.
-            val cached = withContext(Dispatchers.IO) { repo.cached(s) }
-            if (cached != null) {
-                if (catalog == null) catalog = cached
-                sourceInfos = cached.sources
-                // Also with a fresh cache: check the queue for newer versions offline-ready.
-                checkQueueUpdates(cached)
-            }
-            else sourceInfos = withContext(Dispatchers.IO) { repo.statuses(s) }
-            refresh(force = false)
+            try {
+                val s = configuredSources(prefs)
+                // What is on the phone first, then the lists that are due.
+                val cached = withContext(Dispatchers.IO) { repo.cached(s) }
+                if (cached != null) {
+                    if (catalog == null) catalog = cached
+                    sourceInfos = cached.sources
+                    // Also with a fresh cache: check the queue for newer versions offline-ready.
+                    checkQueueUpdates(cached)
+                }
+                else sourceInfos = withContext(Dispatchers.IO) { repo.statuses(s) }
+                refresh(force = false)
+            } finally { endCheck() }
         }
     }
     /** Reads every source that is due (and every non-hub one when the user asked), keeping the old cache when one fails. */
     fun refresh(force: Boolean, only: Set<String>? = null) {
         if (refreshing) return
         refreshing = true
+        refreshingSource = only?.singleOrNull()
+        beginCheck()
         viewModelScope.launch {
-            val s = configuredSources(prefs)
-            val r = withContext(Dispatchers.IO) { runCatching { repo.load(s, only, force) } }
-            refreshing = false
-            val c = r.getOrNull()
-            if (c != null) {
-                catalog = c; sourceInfos = c.sources; catalogError = null
-                checkQueueUpdates(c)
-                val failed = c.sources.filter { it.enabled && it.error != null }
-                if (failed.isNotEmpty()) message = when (failed.size) {
-                    1 -> "${failed[0].name} could not be loaded; the other sources still work"
-                    else -> "${failed.size} sources could not be loaded; the rest still work"
+            try {
+                val s = configuredSources(prefs)
+                val r = withContext(Dispatchers.IO) { runCatching { repo.load(s, only, force) } }
+                val c = r.getOrNull()
+                if (c != null) {
+                    catalog = c; sourceInfos = c.sources; catalogError = null
+                    checkQueueUpdates(c)
+                    val failed = c.sources.filter { it.enabled && it.error != null }
+                    if (failed.isNotEmpty()) message = when (failed.size) {
+                        1 -> "${failed[0].name} could not be loaded; the other sources still work"
+                        else -> "${failed.size} sources could not be loaded; the rest still work"
+                    }
+                } else {
+                    sourceInfos = withContext(Dispatchers.IO) { repo.statuses(s) }
+                    if (catalog == null) catalogError = r.exceptionOrNull()?.message ?: "The firmware list could not be loaded. Check your connection."
                 }
-            } else {
-                sourceInfos = withContext(Dispatchers.IO) { repo.statuses(s) }
-                if (catalog == null) catalogError = r.exceptionOrNull()?.message ?: "The firmware list could not be loaded. Check your connection."
+            } finally {
+                refreshing = false; refreshingSource = null
+                endCheck()
             }
         }
     }
@@ -171,6 +187,8 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     val updates by derivedStateOf { catalog?.let { lib.updates(it) } ?: emptyList() }
     /** New id -> "from → to": queued firmwares updated automatically this session, for a hint in the queue. */
     var queueUpdated by mutableStateOf<Map<String, String>>(emptyMap()); private set
+    /** Old id -> the newer record being downloaded and moved in for it, while the queue updates itself. */
+    var queueUpdating by mutableStateOf<Map<String, CatalogEntry>>(emptyMap()); private set
     var autoUpdated by mutableStateOf(0); private set
     var updateBannerHidden by mutableStateOf(false)
     /** One soft line for the startup banner: "2 updates: Queue updated, 1 new for wishlist". */
@@ -361,45 +379,52 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
      * and tell the user once.
      */
     private fun checkQueueUpdates(c: Catalog) {
+        beginCheck()
         viewModelScope.launch {
-            autoQueueLock.withLock {
-                val todo = lib.updates(c).filter {
-                    UpdateReason.QUEUE in it.reasons && it.currentId != it.entry.id && it.entry.id !in downloads
-                }
-                if (todo.isEmpty()) return@withLock
-                var l = lib
-                for (u in todo) {
-                    val oldSha = u.currentSha ?: continue
-                    val newSha = u.entry.sha256 ?: continue
-                    if (newSha == oldSha) continue
-                    val oldKept = oldSha in stored || withContext(Dispatchers.IO) { packages.has(oldSha) }
-                    if (!oldKept) continue                   // not preloaded: leave it as a normal update
-                    if (newSha !in stored && !withContext(Dispatchers.IO) { packages.has(newSha) }) {
-                        if (!downloadNow(u.entry, quiet = true)) continue   // keep the old one working offline
+            try {
+                autoQueueLock.withLock {
+                    val todo = lib.updates(c).filter {
+                        UpdateReason.QUEUE in it.reasons && it.currentId != it.entry.id && it.entry.id !in downloads
                     }
-                    val moved = l.applyQueueUpdates(listOf(u), now())
-                    if (moved == l) continue
-                    l = moved
-                    keep(l); syncSoon()                      // saved atomically and synced when sync is set up
-                    val keepShas = l.referencedShas(c) + STOCK_SHA + setOfNotNull(installer.interrupted()?.sha256)
-                    if (oldSha !in keepShas) {
-                        withContext(Dispatchers.IO) { packages.delete(oldSha) }
-                        stored = stored - oldSha
-                    }
-                    val label = "${u.from ?: "?"} → ${u.entry.version ?: "?"}"
-                    queueUpdated = queueUpdated + (u.entry.id to label)
-                    autoUpdated += 1
-                    val key = "$oldSha>$newSha"
-                    val told = prefs.getStringSet("queue_auto", emptySet())?.toSet() ?: emptySet()
-                    if (key !in told) {
-                        prefs.edit().putStringSet("queue_auto", told + key).apply()
-                        message = "Queue: ${u.entry.name} $label downloaded"
+                    if (todo.isEmpty()) return@withLock
+                    for (u in todo) {
+                        queueUpdating = queueUpdating + (u.currentId to u.entry)
+                        try { applyQueueUpdate(u, c) } finally { queueUpdating = queueUpdating - u.currentId }
                     }
                 }
-            }
+            } finally { endCheck() }
         }
         // Re-sync stored after the downloads so the UI knows what is ready offline.
         rescan()
+    }
+
+    /** Downloads the newer file if it is not on the phone yet, then moves the queue position to it. */
+    private suspend fun applyQueueUpdate(u: FirmwareUpdate, c: Catalog) {
+        val oldSha = u.currentSha ?: return
+        val newSha = u.entry.sha256 ?: return
+        if (newSha == oldSha) return
+        val oldKept = oldSha in stored || withContext(Dispatchers.IO) { packages.has(oldSha) }
+        if (!oldKept) return                              // not preloaded: leave it as a normal update
+        if (newSha !in stored && !withContext(Dispatchers.IO) { packages.has(newSha) }) {
+            if (!downloadNow(u.entry, quiet = true)) return   // keep the old one working offline
+        }
+        val moved = lib.applyQueueUpdates(listOf(u), now())
+        if (moved == lib) return
+        keep(moved); syncSoon()                           // saved atomically and synced when sync is set up
+        val keepShas = moved.referencedShas(c) + STOCK_SHA + setOfNotNull(installer.interrupted()?.sha256)
+        if (oldSha !in keepShas) {
+            withContext(Dispatchers.IO) { packages.delete(oldSha) }
+            stored = stored - oldSha
+        }
+        val label = "${u.from ?: "?"} → ${u.entry.version ?: "?"}"
+        queueUpdated = queueUpdated + (u.entry.id to label)
+        autoUpdated += 1
+        val key = "$oldSha>$newSha"
+        val told = prefs.getStringSet("queue_auto", emptySet())?.toSet() ?: emptySet()
+        if (key !in told) {
+            prefs.edit().putStringSet("queue_auto", told + key).apply()
+            message = "Queue: ${u.entry.name} $label downloaded"
+        }
     }
     val storedBytes get() = packages.all().sumOf { it.length() }
     fun clearPackages() { val keep = queue.mapNotNull { it.sha256 }.toSet() + STOCK_SHA + listOfNotNull(installer.interrupted()?.sha256); packages.all().forEach { if (it.name.removeSuffix(".fwsc") !in keep) it.delete() }; rescan() }

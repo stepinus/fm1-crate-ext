@@ -89,6 +89,7 @@ fun DiscoverScreen(vm: CrateViewModel, grid: LazyGridState) {
                     Row(Modifier.padding(start = 18.dp, top = 12.dp, bottom = 12.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Icon(Icons.Rounded.Notifications, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
                         Text(summary, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                        if (vm.checkingUpdates) LoadingIndicator(Modifier.size(16.dp))
                         TextButton({ vm.tab = Tab.UNIT }) { Text("My FM-1") }
                         IconButton({ vm.updateBannerHidden = true }) { Icon(Icons.Rounded.Close, "Dismiss") }
                     }

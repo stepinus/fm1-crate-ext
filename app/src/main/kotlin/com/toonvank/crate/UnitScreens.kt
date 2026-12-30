@@ -66,6 +66,8 @@ fun UnitScreen(vm: CrateViewModel) {
         Title("My FM-1", status) {
             FilledTonalIconButton(vm::check, enabled = !vm.probing) { if (vm.probing) LoadingIndicator(Modifier.size(24.dp)) else Icon(Icons.Rounded.Refresh, "Check again") }
         }
+        if (vm.queueUpdating.isNotEmpty()) BusyLine("Updating preloaded queue…")
+        else if (vm.checkingUpdates) BusyLine("Checking for new versions…")
         if (left != null && p !is Probe.Running) Panel(color = MaterialTheme.colorScheme.errorContainer) {
             Text("${left.title} was not finished", style = MaterialTheme.typography.titleLarge)
             Text("Leave the FM-1 switched on and connected, then finish the install.")
@@ -107,7 +109,11 @@ fun UnitScreen(vm: CrateViewModel) {
                     }
                 }
                 val sub = listOfNotNull("${u.from ?: "?"} → ${u.entry.version ?: "?"}", vm.badge(u.entry) ?: "Hub", why.ifEmpty { null }).joinToString(" · ")
-                Line(vm, u.entry, sub) { Button({ vm.updateNow(u) }) { Text("Update") } }
+                Line(vm, u.entry, sub) {
+                    val p = vm.downloads[u.entry.id]
+                    if (p != null) CircularWavyProgressIndicator({ p }, Modifier.size(24.dp))
+                    else Button({ vm.updateNow(u) }) { Text("Update") }
+                }
             }
         }
         Section("More")
@@ -256,6 +262,7 @@ private fun SourcesPanel(vm: CrateViewModel) {
                     Text(status, style = MaterialTheme.typography.bodySmall, color = if (s.error != null && s.enabled) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (!s.builtin) IconButton({ vm.removeSource(s.id) }) { Icon(Icons.Rounded.Close, "Remove ${s.name}") }
+                if (vm.refreshing && (vm.refreshingSource == s.id || (vm.refreshingSource == null && s.enabled))) LoadingIndicator(Modifier.size(16.dp))
                 Switch(s.enabled, { vm.setSourceEnabled(s.id, it) })
             }
         }

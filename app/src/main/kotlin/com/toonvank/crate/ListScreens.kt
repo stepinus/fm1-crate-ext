@@ -78,6 +78,7 @@ fun QueueScreen(vm: CrateViewModel) {
     }
     LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(16.dp, 0.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item(key = "title") { Title("Queue", if (q.isEmpty()) "Line up what to try next" else "${q.size} to try · ${q.count { it.sha256 in vm.stored }} ready offline") }
+        if (vm.queueUpdating.isNotEmpty()) item(key = "busy") { BusyLine("Updating preloaded queue…") }
         if (q.isEmpty()) {
             item {
                 val wishes = vm.lib.ids { it.wish }.count { vm.entry(it)?.installable == true }
@@ -97,6 +98,13 @@ fun QueueScreen(vm: CrateViewModel) {
                         Text("Up next", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
                         Text(e.name, style = MaterialTheme.typography.headlineSmall, maxLines = 2, color = MaterialTheme.colorScheme.onPrimaryContainer)
                         vm.downloads[e.id]?.let { p -> LinearWavyProgressIndicator({ p }, Modifier.fillMaxWidth()) }
+                        vm.queueUpdating[e.id]?.let { t ->
+                            val p = vm.downloads[t.id]
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (p != null) CircularWavyProgressIndicator({ p }, Modifier.size(20.dp)) else LoadingIndicator(Modifier.size(16.dp))
+                                Text("Updating to ${version(t.version)}…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            }
+                        }
                     }
                     IconButton({ vm.dequeue(e.id) }) { Icon(Icons.Rounded.Close, "Take ${e.name} out") }
                 }
@@ -109,7 +117,11 @@ fun QueueScreen(vm: CrateViewModel) {
         itemsIndexed(q.drop(1), key = { _, e -> e.id }) { n, e ->
             val i = n + 1
             val pending = vm.updates.firstOrNull { UpdateReason.QUEUE in it.reasons && it.currentId == e.id }
-            val state = vm.downloads[e.id]?.let { "Downloading ${(it * 100).toInt()}%" }
+            val target = vm.queueUpdating[e.id]
+            val targetProgress = target?.let { vm.downloads[it.id] }
+            val state = targetProgress?.let { "Updating to ${version(target?.version)}… ${(it * 100).toInt()}%" }
+                ?: target?.let { "Updating to ${version(it.version)}…" }
+                ?: vm.downloads[e.id]?.let { "Downloading ${(it * 100).toInt()}%" }
                 ?: vm.queueUpdated[e.id]?.let { "Updated $it" }
                 ?: pending?.let { "Update ${version(it.entry.version)} available" }
                 ?: if (e.sha256 in vm.stored) "Ready offline" else "Downloads when you install"
@@ -119,6 +131,10 @@ fun QueueScreen(vm: CrateViewModel) {
                     customActions = listOf(CustomAccessibilityAction("Move up") { vm.move(e.id, i - 1); true }, CustomAccessibilityAction("Move down") { vm.move(e.id, i + 1); true })
                 },
             ) {
+                if (target != null) {
+                    if (targetProgress != null) CircularWavyProgressIndicator({ targetProgress }, Modifier.size(20.dp))
+                    else LoadingIndicator(Modifier.size(16.dp))
+                }
                 IconButton({ vm.dequeue(e.id) }) { Icon(Icons.Rounded.Close, "Take ${e.name} out") }
                 Icon(Icons.Rounded.DragHandle, "Hold to move", Modifier.size(40.dp).padding(8.dp).pointerInput(e.id) {
                     detectDragGesturesAfterLongPress(
