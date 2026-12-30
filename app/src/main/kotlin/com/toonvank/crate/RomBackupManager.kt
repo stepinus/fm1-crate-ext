@@ -12,6 +12,8 @@ import android.media.midi.MidiDeviceInfo
 import android.os.Build
 import fm1.core.BackupMeta
 import fm1.core.BackupStore
+import fm1.core.BootFlash
+import fm1.core.Bootloader
 import fm1.core.Probe
 import fm1.core.RomBackup
 import fm1.core.RomEndpoint
@@ -30,6 +32,17 @@ import java.util.concurrent.atomic.AtomicReference
 
 /** One ROM operation's result and the fresh backups touched along the way. */
 data class RestoreOutcome(val meta: BackupMeta, val preRestore: BackupMeta)
+
+/** What a ROM bootloader check found. */
+data class BootInspection(val installed: BootFlash.BootIdentity?, val flashId: Long, val chipKey: Int, val uid: String?)
+
+/** Result of writing m-flasher: the safety backup (if a write happened) and the verified identity. */
+data class BootWriteOutcome(
+    val backup: BackupMeta?,
+    val installedBefore: BootFlash.BootIdentity?,
+    val installedAfter: BootFlash.BootIdentity,
+    val alreadyCurrent: Boolean,
+)
 
 /**
  * Talks to an FM-1 in JieLi USB ROM mode: switches it from MIDI, requests Android USB permission,
@@ -122,6 +135,86 @@ class RomBackupManager(
         }
     }
 
+    private fun checkFlash(flash: UsbBootConnection, what: String) {
+        check(flash.flashId in RomImage.SUPPORTED_FLASH_IDS && flash.chipKey == RomImage.CHIP_KEY) {
+            "$what uses an unsupported flash chip (JEDEC ${ChipDetector.flashHex(flash.flashId)}, chip key ${flash.chipKey}); nothing was written."
+        }
+    }
+
+    /** Reads the installed bootloader identity from the connected FM-1 in ROM mode and restarts it. */
+    suspend fun inspectBootloader(onProgress: (String, Float?) -> Unit): BootInspection =
+        withContext(Dispatchers.IO) {
+            val device = enterRom(onProgress)
+            UsbBootConnection.open(usb, device, app.assets).use { flash ->
+                checkFlash(flash, "This FM-1")
+                onProgress("Reading the bootloader identity", null)
+                val area = flash.read(0, BootFlash.BOOT_END)
+                check(area.size == BootFlash.BOOT_END) { "ROM • short boot area read" }
+                val installed = BootFlash.identity(area)
+                if (installed != null) {
+                    check(installed.tag == "fm1") {
+                        "this unit's bootloader identifies as ${installed.tag}; this tool only writes FM-1 m-bootloader."
+                    }
+                }
+                runCatching { flash.restart() }
+                BootInspection(installed, flash.flashId, flash.chipKey, flash.uid)
+            }
+        }
+
+    /**
+     * Installs or updates m-flasher on the connected FM-1. Saves a verified full 1 MiB backup first,
+     * writes only the changed sectors of the boot area `[0, 0x4000)`, verifies readback and the whole
+     * flash, and leaves `[0x4000, end)` and factory data untouched. Refuses if the unit is not an FM-1
+     * or the installed bootloader differs from what was confirmed.
+     */
+    suspend fun writeBootloader(
+        boot: ByteArray,
+        targetVersion: String,
+        expectedInstalled: BootFlash.BootIdentity?,
+        firmwareName: String,
+        product: String,
+        onProgress: (String, Float?) -> Unit,
+    ): BootWriteOutcome = withContext(Dispatchers.IO) {
+        val targetIdentity = runCatching { BootFlash.bootIdentity(boot) }.getOrNull()
+        check(targetIdentity != null && targetIdentity.tag == "fm1" &&
+            Bootloader.compareVersions(targetIdentity.version, targetVersion) == 0) {
+            "The bootloader artifact is not the FM-1 m-bootloader v$targetVersion."
+        }
+        val device = enterRom(onProgress)
+        UsbBootConnection.open(usb, device, app.assets).use { flash ->
+            checkFlash(flash, "This FM-1")
+            onProgress("Reading the current flash before writing", 0f)
+            val before = RomBackup.readVerified(flash, { text, percent -> onProgress(text, percent / 100f) })
+            check(BootFlash.isFm1Image(before, flash.chipKey)) {
+                "This unit does not show FM-1 firmware evidence; nothing was written."
+            }
+            val installed = BootFlash.identity(before)
+            check(installed == expectedInstalled) {
+                "The bootloader changed since it was checked (now ${bootLabel(installed)} instead of ${bootLabel(expectedInstalled)}); nothing was written. Check again."
+            }
+            onProgress("Preparing the boot area", 0f)
+            val plan = BootFlash.planInstall(before, boot, "fm1")
+            if (plan.changedSectors.isEmpty()) {
+                runCatching { flash.restart() }
+                return@withContext BootWriteOutcome(null, installed, installed ?: targetIdentity, true)
+            }
+            onProgress("Saving a backup of the current flash", 0f)
+            val backup = store.save(
+                bytes = before,
+                firmwareName = (firmwareName.ifBlank { "FM-1 firmware" }.take(140)) + " (before m-flasher)",
+                product = product,
+                createdAt = System.currentTimeMillis(),
+                flashId = flash.flashId,
+                chipKey = flash.chipKey,
+                uid = flash.uid,
+            )
+            BootFlash.apply(flash, plan, { text, percent -> onProgress(text, percent / 100f) })
+            val after = BootFlash.identity(plan.targetImage()) ?: targetIdentity
+            runCatching { flash.restart() }
+            BootWriteOutcome(backup, installed, after, false)
+        }
+    }
+
     /** Finds a ROM-mode unit, or switches the connected MIDI FM-1 into ROM mode. */
     private suspend fun enterRom(onProgress: (String, Float?) -> Unit): UsbDevice {
         val manager = usb
@@ -131,6 +224,9 @@ class RomBackupManager(
 
         // Switching to ROM mode needs a running FM-1 that answers MIDI.
         val state = probe()
+        check(state !is Probe.InUpdateMode) {
+            "The FM-1 is in update mode and waits for firmware over MIDI. Switch it off and on, then try again."
+        }
         check(state is Probe.Running) {
             "The FM-1 is not answering over MIDI. Connect it, switch it on, and tap Check again."
         }
