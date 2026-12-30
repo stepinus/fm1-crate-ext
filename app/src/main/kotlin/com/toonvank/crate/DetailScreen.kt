@@ -108,6 +108,11 @@ fun DetailScreen(vm: CrateViewModel, id: String) {
                 ToggleButton(m.wish, { vm.toggleWish(canon.id) }, Modifier.weight(1f)) { Label(if (m.wish) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, "Wishlist") }
                 if (e.installable) ToggleButton(m.queue != null, { vm.toggleQueue(e) }, Modifier.weight(1f)) { Label(if (m.queue != null) Icons.AutoMirrored.Rounded.PlaylistAddCheck else Icons.AutoMirrored.Rounded.PlaylistAdd, "Download") }
             }
+            OutlinedButton({ vm.openTutor(canon) }, Modifier.fillMaxWidth().height(52.dp)) {
+                Icon(Icons.Rounded.School, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Tutor — learn this firmware")
+            }
             val readmeOffline = vm.readmeFor(e) != null || vm.readmeFor(readmeSource) != null
             if (readmeSource.repo != null || readmeOffline) {
                 FilledTonalButton({ vm.openReadme(readmeSource) }, Modifier.fillMaxWidth().height(52.dp)) {

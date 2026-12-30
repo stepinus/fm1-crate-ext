@@ -41,6 +41,7 @@ enum class LibraryView { LIST, COVERS }
 sealed interface Screen {
     data class Detail(val id: String) : Screen
     data class Preview(val title: String, val sha: String, val id: String?) : Screen
+    data class Tutor(val id: String) : Screen
     data object Dig : Screen
     data object Settings : Screen
 }
@@ -370,6 +371,76 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     private fun rescan() { viewModelScope.launch { stored = withContext(Dispatchers.IO) { packages.all().map { it.name.removeSuffix(".fwsc") }.toSet() } } }
 
     // ---- firmware READMEs ----
+    // ---- tutor: a generated, step-by-step lesson for one firmware ----
+    private val tutorStore = TutorStore(File(app.filesDir, "tutor"))
+    var tutorUrl by mutableStateOf(prefs.getString("tutor_url", "").orEmpty()); private set
+    var tutorKey by mutableStateOf(prefs.getString("tutor_key", "").orEmpty()); private set
+    var tutorModel by mutableStateOf(prefs.getString("tutor_model", "gpt-4o-mini").orEmpty().ifBlank { "gpt-4o-mini" }); private set
+    var tutorEntry by mutableStateOf<CatalogEntry?>(null); private set
+    var tutor by mutableStateOf<TutorCourse?>(null); private set
+    var tutorLoading by mutableStateOf(false); private set
+    var tutorProgress by mutableStateOf<String?>(null); private set
+    var tutorError by mutableStateOf<String?>(null); private set
+    var tutorIndex by mutableStateOf(0); private set
+
+    fun saveTutorSettings(url: String, key: String, model: String) {
+        tutorUrl = url.trim(); tutorKey = key.trim(); tutorModel = model.trim().ifBlank { "gpt-4o-mini" }
+        prefs.edit().putString("tutor_url", tutorUrl).putString("tutor_key", tutorKey).putString("tutor_model", tutorModel).apply()
+    }
+    fun tutorConfigured(): Boolean = tutorUrl.startsWith("http://") || tutorUrl.startsWith("https://")
+    private fun localEndpoint(url: String): Boolean = runCatching { java.net.URI(url.trim()).host?.let { it == "localhost" || it == "127.0.0.1" || it == "10.0.2.2" || it.startsWith("192.168.") || it.startsWith("10.") } == true }.getOrDefault(false)
+
+    fun openTutor(e: CatalogEntry) {
+        tutorEntry = e
+        tutorError = null
+        tutorLoading = false; tutorProgress = null
+        val cached = tutorStore.read(e.id)
+        tutor = cached
+        tutorIndex = 0
+        open(Screen.Tutor(e.id))
+        prepareReadme(e)
+        if (cached == null && tutorConfigured() && (tutorKey.isNotBlank() || localEndpoint(tutorUrl))) generateTutor(e)
+    }
+
+    fun generateTutor(e: CatalogEntry? = tutorEntry, force: Boolean = false) {
+        if (e == null || tutorLoading) return
+        if (!force && tutor?.modules?.isNotEmpty() == true) return
+        tutorError = null
+        if (!tutorConfigured()) { tutorError = "Add an OpenAI-compatible endpoint in Settings first."; return }
+        if (tutorKey.isBlank() && !localEndpoint(tutorUrl)) { tutorError = "Add the API key in Settings first."; return }
+        tutorLoading = true; tutorProgress = "Reading documentation…"
+        viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val repo = Readme.normalizeRepo(e.repo)
+                    val cached = runCatching { readmeStore.read(e.repo, e.id) }.getOrNull()
+                    val readme = cached ?: repo?.let { runCatching { readmeStore.fetch(it).also { text -> readmeStore.write(it, text, e.id) } }.getOrNull() }
+                    val doc = (readme ?: listOfNotNull(e.what, e.cheat, e.name).joinToString("\n")).trim()
+                    if (doc.isBlank()) throw IllegalStateException("No README or description was found for this firmware.")
+                    tutorProgress = "Fetching the manual…"
+                    val manual = runCatching { TutorManual.fetch(doc, repo, 4) }.getOrDefault("")
+                    val links = TutorManual.links(doc, repo, 6)
+                    tutorProgress = "Asking the model for a lesson…"
+                    TutorApi.generate(e.name, e.author, e.version, doc, manual, links, tutorUrl, tutorKey, tutorModel)
+                }
+                tutor = result
+                tutorIndex = 0
+                tutorStore.write(e.id, result)
+            } catch (t: Throwable) {
+                tutorError = t.message ?: "Could not generate the lesson"
+            } finally {
+                tutorLoading = false; tutorProgress = null
+            }
+        }
+    }
+
+    fun tutorMove(delta: Int) {
+        val total = tutor?.stepCount ?: 0
+        if (total <= 0) return
+        tutorIndex = (tutorIndex + delta).coerceIn(0, total - 1)
+    }
+    fun tutorRestart() { tutorIndex = 0 }
+
     val readmeStore = ReadmeStore(File(app.filesDir, "readmes"))
     /** README text already on hand, keyed by [Readme.cacheKey] (normalized repo) or [Readme.entryKey]. */
     private val readmes = mutableStateMapOf<String, String>()

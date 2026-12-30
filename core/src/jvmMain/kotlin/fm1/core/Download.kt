@@ -41,6 +41,22 @@ object Http {
             return out.toByteArray()
         } finally { c.disconnect() }
     }
+
+    /** POSTs a JSON body and returns the response text. Non-2xx answers throw with the status and a short body. */
+    fun postJson(url: String, body: String, headers: Map<String, String> = emptyMap(), maxBytes: Long = 4_000_000): String {
+        val c = openChecked(url, headers + mapOf("Content-Type" to "application/json", "Accept" to "application/json"))
+        try {
+            c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 30000; c.readTimeout = 120000
+            c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = c.responseCode
+            val stream = if (code in 200..299) c.inputStream else (c.errorStream ?: c.inputStream)
+            val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(16 * 1024)
+            stream.use { ins -> while (out.size() < maxBytes) { val r = ins.read(buf, 0, minOf(buf.size.toLong(), maxBytes - out.size()).toInt()); if (r < 0) break; out.write(buf, 0, r) } }
+            val text = out.toByteArray().toString(Charsets.UTF_8)
+            if (code !in 200..299) throw IllegalStateException("HTTP $code: ${text.take(400)}")
+            return text
+        } finally { c.disconnect() }
+    }
 }
 
 /** Downloaded and imported packages, keyed by SHA-256 so a file's identity is its content. */

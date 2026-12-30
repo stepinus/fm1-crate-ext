@@ -286,6 +286,7 @@ fun SettingsScreen(vm: CrateViewModel) {
         }
         HubPanel(vm)
         SourcesPanel(vm)
+        TutorSettingsPanel(vm)
         Panel {
             Text("Sync between devices", style = MaterialTheme.typography.titleLarge)
             Text("Wishlist, library, ratings, notes and history are kept in one file you own. Put it in Drive, Nextcloud or a Syncthing folder, then open the same file on your other devices.", style = MaterialTheme.typography.bodyMedium)

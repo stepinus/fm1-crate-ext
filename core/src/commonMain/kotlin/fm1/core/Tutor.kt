@@ -1,0 +1,118 @@
+package fm1.core
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/**
+ * A lesson generated for one firmware: ordered modules, each a handful of actions on the real FM-1.
+ * Nothing here talks to the network or the emulator; [Tutor] only normalizes untrusted model output.
+ */
+@Serializable
+data class TutorAction(val key: String? = null, val down: Boolean? = null, val turn: Int? = null, val clicks: Int? = null)
+
+@Serializable
+data class TutorStep(
+    val text: String,
+    val highlight: String? = null,
+    val expect: String? = null,
+    val demo: List<TutorAction> = emptyList(),
+    val source: String? = null,
+)
+
+@Serializable
+data class TutorModule(val title: String, val steps: List<TutorStep>)
+
+@Serializable
+data class TutorCourse(
+    val title: String = "",
+    val firmware: String = "",
+    val generatedAt: Long = 0,
+    val modules: List<TutorModule> = emptyList(),
+) {
+    val stepCount: Int get() = modules.sumOf { it.steps.size }
+}
+
+object Tutor {
+    /** The controls a lesson may mention. Names match the labels drawn by the app's FM-1 layout. */
+    val CONTROLS: List<String> = listOf(
+        "SELECT", "PRESET", "ALGO", "K1", "K2", "K3", "K4",
+        "OCT-", "OCT+", "FX", "SCL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ", "PLAY", "REC",
+        "KEY",
+    )
+
+    /** How a model may spell a control: "button:PLAY", "knob 1", "OCT−", "oct-", "key:PLAY". */
+    fun normalizeControl(raw: String?): String? {
+        val s = raw?.trim()?.uppercase()?.replace("−", "-")?.replace("–", "-") ?: return null
+        if (s.isEmpty()) return null
+        val tail = s.substringAfterLast(':').substringAfterLast('/').trim()
+        val direct = CONTROLS.firstOrNull { it == tail || it == s }
+        if (direct != null) return direct
+        val compact = tail.replace(" ", "").replace("_", "").replace("-", "")
+        CONTROLS.firstOrNull { it.replace("-", "") == compact }?.let { return it }
+        val n = Regex("^(?:K|KNOB|ROTARY|ENC|ENCODER)?0?([1-7])$").matchEntire(compact)?.groupValues?.get(1)
+        if (n != null && n in listOf("1", "2", "3", "4", "5", "6", "7")) return "K$n"
+        return when (compact) {
+            "BUTTONPLAY", "PLAYBUTTON" -> "PLAY"
+            "SELECTKNOB", "ENCODER" -> "SELECT"
+            "PRESETKNOB" -> "PRESET"
+            "ALGOKNOB" -> "ALGO"
+            "OCTPLUS" -> "OCT+"
+            "OCTMINUS" -> "OCT-"
+            "KEYS", "KEYBOARD", "PIANO" -> "KEY"
+            else -> null
+        }
+    }
+
+    /** Normalizes model output: drops empty steps/modules and anything that names a control the FM-1 does not have. */
+    fun sanitize(course: TutorCourse, now: Long = 0): TutorCourse {
+        val modules = ArrayList<TutorModule>()
+        var count = 0
+        for (m in course.modules) {
+            if (count >= MAX_STEPS) break
+            val steps = ArrayList<TutorStep>()
+            for (step in m.steps) {
+                if (count >= MAX_STEPS) break
+                val text = step.text.trim()
+                if (text.isEmpty()) continue
+                val demo = step.demo.asSequence().mapNotNull { a ->
+                    val key = normalizeControl(a.key)?.takeIf { it != "KEY" }
+                    val turn = a.turn?.let { if (it in 1..7) it else null }
+                    if (key == null && turn == null) return@mapNotNull null
+                    TutorAction(
+                        key = key,
+                        down = if (key != null) (a.down ?: true) else null,
+                        turn = turn,
+                        clicks = turn?.let { (a.clicks ?: 1).coerceIn(-8, 8).let { c -> if (c == 0) 1 else c } },
+                    )
+                }.take(12).toList()
+                steps += TutorStep(
+                    text = text.take(MAX_TEXT),
+                    highlight = normalizeControl(step.highlight),
+                    expect = step.expect?.trim()?.takeIf { it.isNotEmpty() }?.take(MAX_TEXT),
+                    demo = demo,
+                    source = step.source?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") },
+                )
+                count++
+            }
+            if (steps.isNotEmpty()) modules += TutorModule(m.title.trim().ifEmpty { "Lesson" }, steps)
+        }
+        return TutorCourse(
+            title = course.title.trim().ifEmpty { "Tutor" },
+            firmware = course.firmware.trim(),
+            generatedAt = if (course.generatedAt > 0) course.generatedAt else now,
+            modules = modules,
+        )
+    }
+
+    /** Parses the model's answer, tolerating code fences and a sentence around the JSON object. */
+    fun parse(text: String): TutorCourse {
+        val cleaned = text.trim().removePrefix("```json").removePrefix("```").trim().removeSuffix("```").trim()
+        val json = Json { ignoreUnknownKeys = true; isLenient = true; explicitNulls = false }
+        val candidates = buildList { add(cleaned); val a = cleaned.indexOf('{'); val b = cleaned.lastIndexOf('}'); if (a >= 0 && b > a) add(cleaned.substring(a, b + 1)) }
+        for (c in candidates) runCatching { return json.decodeFromString<TutorCourse>(c) }
+        throw IllegalArgumentException("The tutor did not return a lesson (no valid JSON)")
+    }
+
+    const val MAX_STEPS = 40
+    const val MAX_TEXT = 600
+}
