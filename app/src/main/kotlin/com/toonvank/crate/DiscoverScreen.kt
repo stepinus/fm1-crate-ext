@@ -83,7 +83,10 @@ fun DiscoverScreen(vm: CrateViewModel, grid: LazyGridState) {
             return@LazyVerticalGrid
         }
         if (plain) {
-            shelf(vm, "Updates for you", "Newer than what you installed", vm.updates.map { it.entry }) { "${vm.lib.lastInstall(it.id)?.version ?: "?"} → ${it.version}" }
+            shelf(vm, "Updates for you", "Newer than what you installed", vm.updates.map { it.entry }) {
+                val badge = vm.badge(it) ?: "Hub"
+                "${vm.lib.lastInstall(it.id)?.version ?: "?"} → ${it.version ?: "?"} · $badge"
+            }
             shelf(vm, "Trending", "Growing fastest this week", trending, { vm.sortBy(Sort.TRENDING); scope.launch { grid.animateScrollToItem(if (vm.updates.isEmpty()) 6 else 7) } }) { "↑ ${it.installs7} this week" }
             shelf(vm, "New on the hub", null, fresh) { "Added ${ago(it.added)}" }
             shelf(vm, "Hidden gems", "Few installs, well liked", gems) { "★ ${it.stars ?: 0} · ${short(it.installs)} installs" }

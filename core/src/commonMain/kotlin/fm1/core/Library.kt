@@ -91,8 +91,24 @@ data class Library(val format: Int = 1, val cells: Map<String, Map<String, Cell>
 
 data class FirmwareUpdate(val entry: CatalogEntry, val from: String?)
 
-/** Newer packages for what is on the unit, favourites and wishes, as far as this library has installed them before. */
-fun Library.updates(c: Catalog): List<FirmwareUpdate> = c.fm1.mapNotNull { e ->
-    val last = lastInstall(e.id)?.takeIf { it.sha256.isNotEmpty() } ?: return@mapNotNull null
-    if (e.sha256 != null && e.sha256 != last.sha256 && (mark(e.id).fav || current?.entryId == e.id)) FirmwareUpdate(e, last.version) else null
+/** Newer packages for what is on the unit, favourites and wishes, from any source, as far as this library has installed them before. */
+fun Library.updates(c: Catalog): List<FirmwareUpdate> {
+    val out = LinkedHashMap<String, FirmwareUpdate>()
+    for (id in history.mapNotNull { it.entryId }.distinct()) {
+        val last = lastInstall(id)?.takeIf { it.sha256.isNotEmpty() } ?: continue
+        val base = c.allEntries.firstOrNull { it.id == id }
+            ?: c.allEntries.firstOrNull { it.sha256 == last.sha256 && it.product == last.product }
+            ?: continue
+        val offers = c.offersOf(base.id)
+        val kept = offers.any { mark(it.id).fav } || current?.entryId == id || current?.entryId in offers.map { it.id }
+        if (!kept) continue
+        val best = offers.filter { it.sha256 != null && it.sha256 != last.sha256 }
+            .maxWithOrNull(compareBy<CatalogEntry> { it.sortDate }.thenBy { if (it.sourceId == HUB_SOURCE_ID) 0 else 1 })
+            ?: continue
+        // A different file is only an update when it is newer; with no dates at all, any other file counts.
+        val installed = offers.firstOrNull { it.sha256 == last.sha256 }
+        if (installed != null && installed.sortDate.isNotEmpty() && best.sortDate.isNotEmpty() && best.sortDate < installed.sortDate) continue
+        out[base.id] = FirmwareUpdate(best, last.version)
+    }
+    return out.values.toList()
 }

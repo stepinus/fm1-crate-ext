@@ -38,6 +38,17 @@ sealed interface Screen {
     data object Settings : Screen
 }
 
+const val SOURCES_OFF = "sources_off"
+const val SOURCES_REPOS = "sources_repos"
+
+/** The sources for this phone: the built-in presets (minus any switched off) plus GitHub repositories the user added. */
+fun configuredSources(prefs: android.content.SharedPreferences): List<FirmwareSource> {
+    val off = prefs.getStringSet(SOURCES_OFF, emptySet())?.toSet() ?: emptySet()
+    val repos = prefs.getStringSet(SOURCES_REPOS, emptySet())?.toSet() ?: emptySet()
+    val extra = repos.sorted().mapNotNull { FirmwareSource.github(it) }
+    return FirmwareSource.presets.map { it.copy(enabled = it.id !in off) } + extra.map { it.copy(enabled = it.id !in off) }
+}
+
 @Serializable
 data class SavedFilter(val name: String, val sort: String, val kind: String?, val traits: List<String>)
 
@@ -50,21 +61,88 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     private val prefs = app.prefs()
     private val libStore = LibraryStore(File(app.filesDir, "library.json"))
     val packages = PackageStore(File(app.filesDir, "packages"))
-    private val repo = CatalogRepository(File(app.filesDir, "catalog.json"))
+    private val repo = MultiCatalogRepository(app.filesDir)
     val sync = SyncFile(app)
 
     // ---- the list ----
     var catalog by mutableStateOf<Catalog?>(null); private set
     var catalogError by mutableStateOf<String?>(null); private set
-    val byId by derivedStateOf { catalog?.fm1?.associateBy { it.id } ?: emptyMap() }
+    var refreshing by mutableStateOf(false); private set
+    /** Every source with its on/off state, cache size, last read and error, also before a catalog is loaded. */
+    var sourceInfos by mutableStateOf<List<CatalogSourceInfo>>(emptyList()); private set
+    val byId by derivedStateOf { catalog?.allEntries?.associateBy { it.id } ?: emptyMap() }
     fun entry(id: String?) = id?.let { byId[it] }
+    /** Every version/source of the firmware [id] belongs to, canonical first. */
+    fun offers(id: String?): List<CatalogEntry> = id?.let { catalog?.offersOf(it) }.orEmpty()
+    fun badge(e: CatalogEntry): String? = catalog?.badge(e.sourceId)
+    fun sourceName(id: String): String = sourceInfos.firstOrNull { it.id == id }?.name ?: catalog?.sources?.firstOrNull { it.id == id }?.name ?: id
+    fun newerOffer(e: CatalogEntry): CatalogEntry? = catalog?.newestOffer(e)
+    private fun refreshState() {
+        val s = configuredSources(prefs)
+        viewModelScope.launch {
+            val cached = withContext(Dispatchers.IO) { repo.cached(s) }
+            sourceInfos = cached?.sources ?: withContext(Dispatchers.IO) { repo.statuses(s) }
+            if (cached != null) catalog = cached
+        }
+    }
     fun loadCatalog() {
         catalogError = null
         viewModelScope.launch {
-            // What is on the phone first, then today's list if it is due.
-            withContext(Dispatchers.IO) { repo.cached() }?.let { if (catalog == null) catalog = it }
-            withContext(Dispatchers.IO) { runCatching { repo.load() } }.onSuccess { catalog = it }.onFailure { if (catalog == null) catalogError = "The firmware list could not be loaded. Check your connection." }
+            val s = configuredSources(prefs)
+            // What is on the phone first, then the lists that are due.
+            val cached = withContext(Dispatchers.IO) { repo.cached(s) }
+            if (cached != null) { if (catalog == null) catalog = cached; sourceInfos = cached.sources }
+            else sourceInfos = withContext(Dispatchers.IO) { repo.statuses(s) }
+            refresh(force = false)
         }
+    }
+    /** Reads every source that is due (and every non-hub one when the user asked), keeping the old cache when one fails. */
+    fun refresh(force: Boolean, only: Set<String>? = null) {
+        if (refreshing) return
+        refreshing = true
+        viewModelScope.launch {
+            val s = configuredSources(prefs)
+            val r = withContext(Dispatchers.IO) { runCatching { repo.load(s, only, force) } }
+            refreshing = false
+            val c = r.getOrNull()
+            if (c != null) {
+                catalog = c; sourceInfos = c.sources; catalogError = null
+                val failed = c.sources.filter { it.enabled && it.error != null }
+                if (failed.isNotEmpty()) message = when (failed.size) {
+                    1 -> "${failed[0].name} could not be loaded; the other sources still work"
+                    else -> "${failed.size} sources could not be loaded; the rest still work"
+                }
+            } else {
+                sourceInfos = withContext(Dispatchers.IO) { repo.statuses(s) }
+                if (catalog == null) catalogError = r.exceptionOrNull()?.message ?: "The firmware list could not be loaded. Check your connection."
+            }
+        }
+    }
+    fun refreshAll() = refresh(force = true)
+    fun refreshSource(id: String) = refresh(force = true, only = setOf(id))
+    fun setSourceEnabled(id: String, on: Boolean) {
+        val off = (prefs.getStringSet(SOURCES_OFF, emptySet()) ?: emptySet()).toMutableSet()
+        if (on) off.remove(id) else off.add(id)
+        prefs.edit().putStringSet(SOURCES_OFF, off).apply()
+        refreshState()
+        if (on) refresh(force = true, only = setOf(id))
+    }
+    fun addGithubSource(input: String): Boolean {
+        val src = FirmwareSource.github(input) ?: return false
+        val repo = src.url.removePrefix("https://github.com/")
+        val set = (prefs.getStringSet(SOURCES_REPOS, emptySet()) ?: emptySet()) + repo
+        prefs.edit().putStringSet(SOURCES_REPOS, set).apply()
+        refreshState()
+        refresh(force = true, only = setOf(src.id))
+        return true
+    }
+    fun removeSource(id: String) {
+        if (FirmwareSource.preset(id) != null) return
+        val rep = id.removePrefix("github:")
+        val keep = (prefs.getStringSet(SOURCES_REPOS, emptySet()) ?: emptySet()).filterNot { it.lowercase() == rep.lowercase() }.toSet()
+        val off = (prefs.getStringSet(SOURCES_OFF, emptySet()) ?: emptySet()) - id
+        prefs.edit().putStringSet(SOURCES_REPOS, keep).putStringSet(SOURCES_OFF, off).apply()
+        refreshState()
     }
 
     var filter by mutableStateOf(Filter())

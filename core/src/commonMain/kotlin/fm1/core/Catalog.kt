@@ -29,10 +29,14 @@ data class CatalogEntry(
     val talk: String? = null, val usbKeyboard: Boolean = false,
     /** Where the card's picture may be, best first: the maker's repository, then the hub's thumbnail. */
     val images: List<String> = emptyList(),
+    /** Which source this record came from: [HUB_SOURCE_ID] for The Firmware Hub, a source id otherwise. */
+    val sourceId: String = HUB_SOURCE_ID,
 ) {
     /** The hub asks apps to download packages from their makers' releases, never from the hub. */
     val packageSource: PackageSource? get() = when {
-        repo == null || pkgPath == null || sha256 == null -> null
+        sha256 == null || pkgPath == null -> null
+        pkgPath.startsWith("https://") -> PackageSource.Direct(pkgPath)
+        repo == null -> null
         else -> {
             val onGithub = tag != null && release?.startsWith("https://github.com/") == true
             val t = tag?.let { percent(it) }
@@ -60,13 +64,33 @@ sealed interface PackageSource {
     data class Direct(val url: String) : PackageSource
 }
 
-data class Catalog(val updated: String, val attribution: String, val entries: List<CatalogEntry>, val stock: CatalogEntry?) {
+data class Catalog(
+    val updated: String, val attribution: String, val entries: List<CatalogEntry>, val stock: CatalogEntry?,
+    /** Every offer of every firmware, keyed by any offer's id; a list's first record is its canonical one. */
+    val offers: Map<String, List<CatalogEntry>> = emptyMap(),
+    /** Every configured source with its state (enabled, last read, error). */
+    val sources: List<CatalogSourceInfo> = emptyList(),
+    /** Source id -> short badge ("Awesome", "Mutant", ...). The hub has no badge. */
+    val sourceBadges: Map<String, String> = emptyMap(),
+    /** All offers, including the non-canonical versions. */
+    val allEntries: List<CatalogEntry> = emptyList(),
+) {
     /** M-VAVE's V15 from M-VAVE's own repository. */
     val stockSource: PackageSource? get() = stock?.source?.takeIf { it.startsWith("https://github.com/m-vave/") && "/blob/" in it }
         ?.let { PackageSource.Direct(it.replace("https://github.com/", "https://raw.githubusercontent.com/").replace("/blob/", "/")) }
     /** Firmwares installable on the FM-1 by this app. */
     val fm1: List<CatalogEntry> get() = entries.filter { "m-vave-fm-1" in it.devices && (it.pkgPath != null || it.makerPage != null) }
         .sortedWith(compareBy({ it.name.lowercase() }))
+    /** The offers of the firmware [id] belongs to: the canonical one first, then newer versions. */
+    fun offersOf(id: String): List<CatalogEntry> = offers[id] ?: entries.firstOrNull { it.id == id || it.sha256 == id }?.let { listOf(it) } ?: emptyList()
+    /** A badge for firmwares that did not come from the hub; null for the hub itself. */
+    fun badge(sourceId: String): String? = if (sourceId == HUB_SOURCE_ID) null else sourceBadges[sourceId] ?: sourceId
+    /** The newest offer of [e]'s firmware that is a different file than [e]. */
+    fun newestOffer(e: CatalogEntry): CatalogEntry? = offersOf(e.id).filter { it.sha256 != null && it.sha256 != e.sha256 }
+        .maxWithOrNull(compareBy<CatalogEntry> { it.sortDate }.thenBy { if (it.sourceId == HUB_SOURCE_ID) 0 else 1 })
+    /** Every offer with a sha256 different from [e]'s, newest first. */
+    fun otherOffers(e: CatalogEntry): List<CatalogEntry> =
+        offersOf(e.id).filter { it.id != e.id && it.sha256 != null && it.sha256 != e.sha256 }.sortedByDescending { it.sortDate }
 }
 
 object CatalogParser {
