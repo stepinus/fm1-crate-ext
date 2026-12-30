@@ -29,13 +29,16 @@ class CatalogRepository(
 }
 
 object Http {
-    fun getText(url: String, maxBytes: Long = MAX_TEXT_BYTES): String {
-        val c = openChecked(url)
+    fun getText(url: String, maxBytes: Long = MAX_TEXT_BYTES): String = getBytes(url, maxBytes).toString(Charsets.UTF_8)
+
+    /** Reads at most [maxBytes] of [url]; a partial [headers] request (Range) is fine. */
+    fun getBytes(url: String, maxBytes: Long, headers: Map<String, String> = emptyMap()): ByteArray {
+        val c = openChecked(url, headers)
         try {
-            check(c.responseCode == 200) { "HTTP ${c.responseCode}" }
-            val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(16 * 1024); var n = 0L
-            c.inputStream.use { ins -> while (true) { val r = ins.read(buf); if (r < 0) break; n += r; check(n <= maxBytes) { "Response too large" }; out.write(buf, 0, r) } }
-            return out.toString(Charsets.UTF_8)
+            check(c.responseCode == 200 || c.responseCode == 206) { "HTTP ${c.responseCode}" }
+            val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(16 * 1024)
+            c.inputStream.use { ins -> while (out.size() < maxBytes) { val r = ins.read(buf, 0, minOf(buf.size.toLong(), maxBytes - out.size()).toInt()); if (r < 0) break; out.write(buf, 0, r) } }
+            return out.toByteArray()
         } finally { c.disconnect() }
     }
 }
@@ -126,12 +129,13 @@ object UrlPolicy {
 
 
 /** Open [url], following up to 5 redirects by hand so each hop is checked against [UrlPolicy]. */
-internal fun openChecked(url: String): HttpURLConnection {
+internal fun openChecked(url: String, headers: Map<String, String> = emptyMap()): HttpURLConnection {
     var cur = url
     repeat(6) {
         require(UrlPolicy.allowed(cur)) { "Blocked link: $cur" }
         val c = URL(cur).openConnection() as HttpURLConnection
         c.connectTimeout = 15000; c.readTimeout = 30000; c.setRequestProperty("User-Agent", "FM-1-Crate (+https://github.com/toonvank/fm1-crate)"); if (cur.contains("/releases/assets/")) c.setRequestProperty("Accept", "application/octet-stream"); c.instanceFollowRedirects = false
+        for ((k, v) in headers) c.setRequestProperty(k, v)
         val code = c.responseCode
         if (code in 300..399) {
             val loc = c.getHeaderField("Location"); c.disconnect()

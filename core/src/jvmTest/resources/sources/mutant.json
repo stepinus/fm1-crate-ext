@@ -1,0 +1,165 @@
+{
+ "updated": "2026-12-29 15:46 UTC",
+ "hub": "https://mutant.cloud",
+ "firmwares": [
+  {
+   "id": "aisling",
+   "entry": "aisling",
+   "kind": "other",
+   "tags": [
+    "generative",
+    "remotefm1"
+   ],
+   "primaryTag": "generative",
+   "name": "AISLING",
+   "author": "stephencummins",
+   "repo": "stephencummins/fm1-aisling",
+   "what": "A generative Irish ambient firmware, a fork of NACHTFAHRT: harps in a jig's threes and a flute over a held drone, in the old modes, with sur",
+   "editor": null,
+   "play": null,
+   "site": "https://stephencummins.github.io/fm1-aisling/",
+   "lic": "GPL-3.0",
+   "version": "1.13.1",
+   "date": "2026-12-29",
+   "release": "https://github.com/stephencummins/fm1-aisling/releases/tag/v1.13.1",
+   "pkg": "https://github.com/stephencummins/fm1-aisling/releases/download/v1.13.1/aisling-1.13.1.fwsc",
+   "file": "aisling-1.13.1.fwsc",
+   "product": "FM-1_353011301",
+   "size": 611800,
+   "sha256": "b1ca6d6ccf45260632b406f759f68b78c73d22e41e1d6c3afd614662107e27e0",
+   "chip": "new",
+   "beta": false,
+   "hid": {
+    "keyboard": false,
+    "mouse": false
+   },
+   "devices": [
+    "fm1"
+   ],
+   "added": "2026-10-30",
+   "updated": "2026-12-29",
+   "versions": 27,
+   "source": "https://github.com/stephencummins/fm1-aisling",
+   "image": "https://mutant.cloud/shots/aisling.png?v=3a3cd6f2"
+  },
+  {
+   "id": "fm202",
+   "entry": "fm202",
+   "kind": [
+    "synth",
+    "groove"
+   ],
+   "tags": [
+    "synth",
+    "groovebox"
+   ],
+   "primaryTag": "synth",
+   "name": "FM-202",
+   "author": "drip-133",
+   "repo": "onlineOften/fm-202",
+   "what": "A mono synth with a two-channel step sequencer, modelled on the Roland MC-202. Saw, pulse and sub go into a self-oscillating 24 dB filter. 2",
+   "editor": null,
+   "play": null,
+   "site": null,
+   "lic": "GPL-3.0",
+   "version": "0.7a",
+   "date": "2026-12-29",
+   "release": "https://github.com/onlineOften/fm-202/releases/tag/v0.7a",
+   "pkg": "https://github.com/onlineOften/fm-202/releases/download/v0.7a/fm-202-0.7a.fwsc",
+   "file": "fm-202-0.7a.fwsc",
+   "product": "FM-1_952",
+   "size": 612260,
+   "sha256": "d3dc88645b16310ed0f293b2456a2926b18086dc7eedf4fc52cb4bda1c5e0d03",
+   "chip": "new",
+   "beta": false,
+   "hid": {
+    "keyboard": false,
+    "mouse": false
+   },
+   "devices": [
+    "fm1"
+   ],
+   "added": "2026-12-27",
+   "updated": "2026-12-29",
+   "versions": 3,
+   "source": "https://github.com/onlineOften/fm-202",
+   "image": "https://raw.githubusercontent.com/onlineOften/fm-202/HEAD/docs/img/vcf.png"
+  },
+  {
+   "id": "fm1-animatek",
+   "entry": "fm1-animatek",
+   "kind": "synth",
+   "tags": [
+    "synth",
+    "remotefm1"
+   ],
+   "primaryTag": "synth",
+   "name": "ATEK303",
+   "author": "animatek",
+   "repo": "animatek/FM1-Animatek",
+   "what": "Animatek's firmware for the FM1, named for the TB-303, kept in a repository that also holds notes on the platform, written in Spanish. It in",
+   "editor": null,
+   "play": null,
+   "site": null,
+   "lic": "GPL-3.0",
+   "version": "atek303-v1.7.3",
+   "date": "2026-12-29",
+   "release": "https://github.com/animatek/FM1-Animatek/releases/tag/atek303-v1.7.3",
+   "pkg": "https://github.com/animatek/FM1-Animatek/releases/download/atek303-v1.7.3/atek303-1.7.3-smk37-pro.fwsc",
+   "file": "atek303-1.7.3-smk37-pro.fwsc",
+   "product": "SMK-37 Pro_330010703",
+   "size": 657978,
+   "sha256": "dba366858ece9c71f1adec3f08ea81b05403a25ebc1424a6bc5f823670b646ba",
+   "beta": false,
+   "hid": {
+    "keyboard": false,
+    "mouse": false
+   },
+   "devices": [
+    "smk37"
+   ],
+   "added": "2026-11-06",
+   "updated": "2026-12-29",
+   "versions": 10,
+   "source": "https://github.com/animatek/FM1-Animatek",
+   "image": null
+  },
+  {
+   "id": "fm1-lab-goodarziomeed-debug",
+   "entry": "fm1-lab-goodarziomeed-debug",
+   "kind": "other",
+   "tags": [],
+   "primaryTag": null,
+   "name": "fm1-lab",
+   "author": "goodarziomeed-debug",
+   "repo": "goodarziomeed-debug/fm1-lab",
+   "what": "Experimental microtonal firmware for the M-VAVE FM-1, a fork of Melodee",
+   "editor": null,
+   "play": null,
+   "site": null,
+   "lic": "GPL-3.0",
+   "version": "latest",
+   "date": "2026-12-29",
+   "release": "https://github.com/goodarziomeed-debug/fm1-lab/tree/373fbde871b534a29e767e8e936c843e6a6cf611",
+   "pkg": "https://raw.githubusercontent.com/goodarziomeed-debug/fm1-lab/373fbde871b534a29e767e8e936c843e6a6cf611/install/fm1-lab.fwsc",
+   "file": "fm1-lab.fwsc",
+   "product": "FM-1_91061",
+   "size": 697620,
+   "sha256": "1288bf1ea39a80cc31e36cc2e77a4b50380c4ef0c60eadcb4fe89678fa86efe7",
+   "chip": "new",
+   "beta": false,
+   "hid": {
+    "keyboard": false,
+    "mouse": false
+   },
+   "devices": [
+    "fm1"
+   ],
+   "added": "2026-12-26",
+   "updated": "2026-12-29",
+   "versions": 1,
+   "source": "https://github.com/goodarziomeed-debug/fm1-lab",
+   "image": null
+  }
+ ]
+}

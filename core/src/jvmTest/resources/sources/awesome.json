@@ -1,0 +1,87 @@
+{
+ "updated": "2026-12-30T00:48:24Z",
+ "license": null,
+ "sources": {
+  "tfh": "The Firmware Hub – https://thefirmwarehub.com/ (CC BY 4.0)",
+  "mutant": "https://mutant.cloud/",
+  "third-party": "https://github.com/ekim-pl/awesome-fm1/tree/main/third-party"
+ },
+ "firmwares": [
+  {
+   "name": "AISLING",
+   "author": "stephencummins",
+   "version": "1.13.1",
+   "kind": "other",
+   "date": "2026-12-29",
+   "size": 611800,
+   "product": "FM-1_353011301",
+   "sha256": "b1ca6d6ccf45260632b406f759f68b78c73d22e41e1d6c3afd614662107e27e0",
+   "id": "mutant-aisling",
+   "pkg": "https://github.com/stephencummins/fm1-aisling/releases/download/v1.13.1/aisling-1.13.1.fwsc",
+   "repo": "stephencummins/fm1-aisling",
+   "beta": false,
+   "chip": "unknown",
+   "origin": "mutant",
+   "site": "https://github.com/stephencummins/fm1-aisling",
+   "card": "https://mutant.cloud/shots/aisling.png?v=3a3cd6f2"
+  },
+  {
+   "name": "AISLING",
+   "author": "CU_STE",
+   "version": "1.13",
+   "kind": "synth",
+   "date": "2026-12-28",
+   "published": "2026-12-28T22:05:47Z",
+   "size": 611800,
+   "product": "FM-1_353011300",
+   "sha256": "da934cb8e154ea952bfee291c08069a0a99f6066e1cccc494a49e068e545973b",
+   "id": "tfh-aisling",
+   "pkg": "https://thefirmwarehub.com/fw/aisling-1.13.fwsc",
+   "repo": "stephencummins/fm1-aisling",
+   "beta": false,
+   "chip": "unknown",
+   "origin": "tfh",
+   "site": "https://github.com/stephencummins/fm1-aisling"
+  },
+  {
+   "id": "loom-8",
+   "name": "LOOM-8",
+   "author": "Charles Vestal",
+   "kind": [
+    "groove",
+    "synth"
+   ],
+   "what": "FM-1 groovebox with a step sequencer that can follow an incoming MIDI clock.",
+   "version": "0.44",
+   "site": "https://github.com/charlesvestal/fm1-loom",
+   "repo": "charlesvestal/fm1-loom",
+   "tag": "v0.44",
+   "asset": "945838620",
+   "pkg": null,
+   "product": "FM-1_10004400",
+   "size": 723220,
+   "sha256": "0ff1bc1ec7fb712e4785438f0348330f9bea7fc889c4ddbb872d9883ee59c2b3",
+   "chip": "unknown",
+   "beta": false,
+   "published": "2026-12-26T10:32:23Z"
+  },
+  {
+   "name": "AGTDECK",
+   "author": "Kevin Elliott",
+   "version": "0.6.3",
+   "kind": "other",
+   "date": "2026-11-13",
+   "published": "2026-11-13T18:19:46Z",
+   "size": 612222,
+   "product": "FM-1_24356",
+   "sha256": "015036f7858ace3e294504faa06f6b49a5029db57a00991a02fc0765fee40ef4",
+   "id": "tfh-agtdeck",
+   "pkg": "https://thefirmwarehub.com/fw/agtdeck-0.6.3.fwsc",
+   "repo": "kevinelliott/fm-1-agent-deck",
+   "beta": true,
+   "chip": "unknown",
+   "origin": "tfh",
+   "site": "https://github.com/kevinelliott/fm-1-agent-deck"
+  }
+ ]
+}

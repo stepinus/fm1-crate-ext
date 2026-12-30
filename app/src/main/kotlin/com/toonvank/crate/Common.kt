@@ -98,6 +98,8 @@ fun FirmwareCard(vm: CrateViewModel, e: CatalogEntry, modifier: Modifier = Modif
             Cover(e, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(24.dp)))
             Row(Modifier.align(Alignment.TopStart).padding(8.dp), Arrangement.spacedBy(4.dp)) {
                 if (e.beta) Tag("beta")
+                vm.badge(e)?.let { Tag(it) }
+                vm.newerOffer(e)?.let { newer -> Tag("newer ${newer.version ?: ""}", c.primaryContainer, c.onPrimaryContainer) }
                 if (vm.newChip == true && e.chip == "old") Tag("no save", c.errorContainer, c.onErrorContainer)
             }
             Row(Modifier.align(Alignment.TopEnd).padding(8.dp), Arrangement.spacedBy(4.dp)) {

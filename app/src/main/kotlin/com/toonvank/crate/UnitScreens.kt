@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -146,6 +147,44 @@ private fun Toggle(title: String, sub: String, on: Boolean, set: (Boolean) -> Un
         Switch(on, set)
     }
 
+/** The firmware lists this app reads, one switch each, and where a GitHub repository can be added. */
+@Composable
+private fun SourcesPanel(vm: CrateViewModel) {
+    var repo by remember { mutableStateOf("") }
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Sources", style = MaterialTheme.typography.titleLarge)
+                Text("Firmware lists this app reads. Each keeps its own offline copy.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            FilledTonalButton(vm::refreshAll, enabled = !vm.refreshing) {
+                if (vm.refreshing) LoadingIndicator(Modifier.size(20.dp)) else Icon(Icons.Rounded.Refresh, null)
+                Spacer(Modifier.width(6.dp)); Text("Refresh")
+            }
+        }
+        for (s in vm.sourceInfos) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(s.name, style = MaterialTheme.typography.titleMedium)
+                    val whenRead = s.lastFetched?.let { "read ${date(it)}" } ?: "never read"
+                    val status = listOfNotNull(
+                        "${s.count} firmwares".takeIf { s.count > 0 }, whenRead,
+                        s.error?.takeIf { s.enabled }?.let { "last try failed: $it" },
+                    ).joinToString(" · ")
+                    Text(status, style = MaterialTheme.typography.bodySmall, color = if (s.error != null && s.enabled) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (!s.builtin) IconButton({ vm.removeSource(s.id) }) { Icon(Icons.Rounded.Close, "Remove ${s.name}") }
+                Switch(s.enabled, { vm.setSourceEnabled(s.id, it) })
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(repo, { repo = it.take(120) }, Modifier.weight(1f), singleLine = true, shape = CircleShape, placeholder = { Text("owner/repo on GitHub") })
+            FilledIconButton({ if (vm.addGithubSource(repo)) repo = "" else vm.message = "That is not a GitHub repository" }, enabled = repo.isNotBlank()) { Icon(Icons.Rounded.Add, "Add GitHub repository") }
+        }
+        Text("A GitHub repository is read from its releases: every .fwsc file with a published SHA-256 digest.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
 @Composable
 fun SettingsScreen(vm: CrateViewModel) {
     val c = LocalContext.current
@@ -157,6 +196,7 @@ fun SettingsScreen(vm: CrateViewModel) {
             Text("Settings", style = MaterialTheme.typography.headlineMedium)
         }
         HubPanel(vm)
+        SourcesPanel(vm)
         Panel {
             Text("Sync between devices", style = MaterialTheme.typography.titleLarge)
             Text("Wishlist, queue, ratings, notes and history are kept in one file you own. Put it in Drive, Nextcloud or a Syncthing folder, then open the same file on your other devices.", style = MaterialTheme.typography.bodyMedium)
@@ -185,6 +225,7 @@ fun SettingsScreen(vm: CrateViewModel) {
             Text("FM-1 Crate ${BuildConfig.VERSION_NAME} · GPL-3.0. Not affiliated with M-VAVE. You install firmware at your own risk. Texts and pictures belong to each firmware's maker.", style = MaterialTheme.typography.bodySmall)
             val credits = listOf(
                 "Firmware list: The Firmware Hub – thefirmwarehub.com" to HUB_URL,
+                "More sources: Awesome FM-1 (MIT), Mutant Cloud, M-VAVE Open" to "https://github.com/ekim-pl/awesome-fm1",
                 "List licence: CC BY 4.0, filtered and sorted by this app" to "https://creativecommons.org/licenses/by/4.0/",
                 "Install protocol: FM-1 Conduit (GPL-3.0)" to "https://github.com/shatteredeagle/fm1-conduit",
                 "ROM flash protocol: FM-1 Flasher by ekim (MIT) and M-Flasher by Julius Vitkauskas (MIT)" to "https://github.com/ekim-pl/android-fm1-flasher",

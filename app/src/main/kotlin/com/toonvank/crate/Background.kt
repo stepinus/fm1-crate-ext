@@ -16,10 +16,11 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import fm1.core.CatalogRepository
+import fm1.core.MultiCatalogRepository
 import fm1.core.LibraryStore
 import fm1.core.updates
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -57,8 +58,10 @@ class InstallService : Service() {
 class DailyWorker(private val c: Context, p: WorkerParameters) : CoroutineWorker(c, p) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         if (!c.prefs().getBoolean("alerts", true)) return@withContext Result.success()
-        val catalog = runCatching { CatalogRepository(File(c.filesDir, "catalog.json")).load() }.getOrElse { return@withContext Result.retry() }
-        val told = c.prefs().getStringSet("told", emptySet())!!
+        val prefs = c.prefs()
+        val sources = configuredSources(prefs)
+        val catalog = runCatching { runBlocking { MultiCatalogRepository(c.filesDir).load(sources) } }.getOrNull() ?: return@withContext Result.retry()
+        val told = prefs.getStringSet("told", emptySet())!!
         val news = LibraryStore(File(c.filesDir, "library.json")).load().updates(catalog).filter { it.entry.sha256 !in told }
         if (news.isNotEmpty()) {
             Notifications.show(c, 20, Notifications.build(c, Notifications.UPDATES, if (news.size == 1) "${news[0].entry.name} ${news[0].entry.version ?: ""} is out" else "${news.size} of your firmwares have a new version",
