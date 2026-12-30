@@ -18,6 +18,12 @@ It is not affiliated with M-VAVE, The Firmware Hub or any firmware maker.
   the `fm1-uboot-*.boot` images are bundled unchanged for future use.
 - **Space Grotesk** (c) 2020 The Space Grotesk Project Authors, SIL OFL 1.1 (`third_party/OFL-SpaceGrotesk.txt`).
   The web and desktop versions contain its WebAssembly build and its `worklet.js`, unchanged.
+- **marked** (c) 2011-2025 Christopher Jeffrey and MarkedJS contributors, MIT, https://github.com/markedjs/marked
+  v15.0.12 (`third_party/MIT-marked.txt`, `app/src/main/assets/readme/marked.min.js`). Renders firmware READMEs as GFM
+  in the app's README viewer.
+- **DOMPurify** (c) Cure53 and other contributors, Apache-2.0 / MPL-2.0, https://github.com/cure53/DOMPurify
+  v3.3.1 (`third_party/Apache-2.0-DOMPurify.txt`, `app/src/main/assets/readme/purify.min.js`). Sanitizes the HTML
+  the README viewer builds.
 - **Libraries:** AndroidX, Material 3, Kotlin, kotlinx, Compose (JetBrains), Coil and OkHttp, Apache-2.0. The jni crate, MIT / Apache-2.0.
   The desktop version contains Electron (MIT) and Chromium (BSD and others, see `LICENSES.chromium.html` next to the program).
 

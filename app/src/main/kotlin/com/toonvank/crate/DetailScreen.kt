@@ -3,11 +3,21 @@
 package com.toonvank.crate
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.Color
+import android.util.Log
+import android.view.View
+import android.webkit.ConsoleMessage
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -26,28 +36,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withLink
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import coil3.compose.AsyncImage
 import fm1.core.CatalogEntry
 import fm1.core.HUB_SOURCE_ID
-import fm1.core.Markdown
 import fm1.core.Readme
+import fm1.core.ReadmeHtml
 import fm1.core.sortDate
 
 @Composable
@@ -224,7 +223,7 @@ private fun ReadmeDialog(vm: CrateViewModel, entry: CatalogEntry) {
                 HorizontalDivider()
                 val text = vm.readmeText
                 when {
-                    text != null -> ReadmeBody(text, entry.repo)
+                    text != null -> ReadmeBody(text, entry.repo, entry.name)
                     vm.readmeLoading -> Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
                         CircularProgressIndicator(Modifier.size(36.dp))
                         Spacer(Modifier.height(12.dp))
@@ -255,114 +254,105 @@ private fun ReadmeFailure(vm: CrateViewModel, entry: CatalogEntry, page: String?
     }
 }
 
+@SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun ReadmeBody(text: String, repo: String?) {
-    val blocks = remember(text) { Markdown.parse(text) }
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        items(blocks) { b -> ReadmeBlock(b, repo) }
-    }
-}
-
-@Composable
-private fun ReadmeBlock(block: Markdown.Block, repo: String?) {
-    val scheme = MaterialTheme.colorScheme
-    when (block) {
-        is Markdown.Block.Heading -> {
-            val style = when (block.level) {
-                1 -> MaterialTheme.typography.headlineMedium
-                2 -> MaterialTheme.typography.headlineSmall
-                3 -> MaterialTheme.typography.titleLarge
-                4 -> MaterialTheme.typography.titleMedium
-                else -> MaterialTheme.typography.titleSmall
-            }
-            Text(
-                inlineSpans(block.spans, repo), Modifier.padding(top = if (block.level <= 2) 6.dp else 2.dp),
-                style = style, fontWeight = FontWeight.Bold,
-            )
-        }
-        is Markdown.Block.Paragraph -> {
-            val images = block.spans.filterIsInstance<Markdown.Inline.Image>()
-            if (images.isNotEmpty() && images.size == block.spans.size) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { for (image in images) ReadmeImage(image, repo) }
-            } else {
-                Text(inlineSpans(block.spans, repo), style = MaterialTheme.typography.bodyLarge)
-            }
-        }
-        is Markdown.Block.ListItem -> Row(Modifier.padding(start = (block.depth * 16).dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(block.marker, Modifier.widthIn(min = 18.dp), style = MaterialTheme.typography.bodyLarge, color = scheme.primary, fontWeight = FontWeight.Bold)
-            Text(inlineSpans(block.spans, repo), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-        }
-        is Markdown.Block.Code -> Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = scheme.surfaceVariant) {
-            Column(Modifier.padding(vertical = 8.dp)) {
-                block.language?.let {
-                    Text(it, Modifier.padding(horizontal = 12.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall, color = scheme.primary)
-                }
-                Box(Modifier.horizontalScroll(rememberScrollState())) {
-                    Text(
-                        block.text, Modifier.padding(horizontal = 12.dp),
-                        style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace, color = scheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-        is Markdown.Block.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
-            Box(Modifier.width(4.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(scheme.primary.copy(alpha = .6f)))
-            Spacer(Modifier.width(12.dp))
-            Text(
-                inlineSpans(block.spans, repo), Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyLarge, fontStyle = FontStyle.Italic, color = scheme.onSurfaceVariant,
-            )
-        }
-        Markdown.Block.Rule -> HorizontalDivider(Modifier.padding(vertical = 4.dp))
-    }
-}
-
-@Composable
-private fun ReadmeImage(image: Markdown.Inline.Image, repo: String?) {
-    val url = Readme.resolveImage(repo, image.url) ?: return
+private fun ReadmeBody(text: String, repo: String?, title: String) {
+    val ctx = LocalContext.current
     val uri = LocalUriHandler.current
-    var failed by remember(url) { mutableStateOf(false) }
-    if (failed) {
-        Text(
-            image.alt.ifEmpty { url }, Modifier.clickable { runCatching { uri.openUri(url) } },
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary,
-        )
-    } else {
-        AsyncImage(
-            url, image.alt.ifEmpty { "Image from the README" },
-            Modifier.fillMaxWidth().heightIn(max = 280.dp).clip(RoundedCornerShape(12.dp)),
-            contentScale = ContentScale.Fit, onError = { failed = true },
+    val base = remember(repo) { ReadmeHtml.baseUrl(repo) }
+    val html = remember(text, repo, title) {
+        val asset = { name: String -> runCatching { ctx.assets.open(name).bufferedReader().use { it.readText() } }.getOrDefault("") }
+        ReadmeHtml.buildReadmeHtml(
+            markdown = text,
+            repo = repo,
+            title = title,
+            markedJs = asset("readme/marked.min.js"),
+            purifyJs = asset("readme/purify.min.js"),
+            renderJs = asset("readme/render.js"),
         )
     }
+    val activity = remember(ctx) { ctx.findActivity() }
+    val fullscreen = remember(activity) { FullscreenVideo(activity) }
+    DisposableEffect(fullscreen) { onDispose { fullscreen.hide() } }
+    AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = { c ->
+            WebView(c).apply {
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                settings.mediaPlaybackRequiresUserGesture = true
+                settings.loadWithOverviewMode = true
+                settings.useWideViewPort = true
+                setBackgroundColor(Color.parseColor("#141218"))
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                        val url = request.url.toString()
+                        // Same-document anchors scroll inside the README.
+                        if (url == base || url.startsWith("$base#")) return false
+                        // Everything else opens in the browser; other schemes are dropped.
+                        if (url.startsWith("http://") || url.startsWith("https://")) runCatching { uri.openUri(url) }
+                        return true
+                    }
+                }
+                webChromeClient = object : WebChromeClient() {
+                    override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+                        Log.d("ReadmeWeb", "${m.message()} (${m.sourceId()}:${m.lineNumber()})")
+                        return true
+                    }
+                    override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                        fullscreen.show(view, callback)
+                    }
+                    override fun onHideCustomView() { fullscreen.hide() }
+                }
+                loadDataWithBaseURL(base, html, "text/html", "UTF-8", null)
+            }
+        },
+        update = { view ->
+            if (view.tag != html) {
+                view.tag = html
+                view.loadDataWithBaseURL(base, html, "text/html", "UTF-8", null)
+            }
+        },
+        onRelease = { it.destroy() },
+    )
 }
 
-/** Inline spans as an AnnotatedString: bold, italic, monospace code, clickable links and image links. */
-@Composable
-private fun inlineSpans(spans: List<Markdown.Inline>, repo: String?): androidx.compose.ui.text.AnnotatedString {
-    val scheme = MaterialTheme.colorScheme
-    val linkStyle = TextLinkStyles(style = SpanStyle(color = scheme.primary, textDecoration = TextDecoration.Underline))
-    val codeStyle = SpanStyle(fontFamily = FontFamily.Monospace, background = scheme.surfaceVariant, color = scheme.onSurfaceVariant)
-    return remember(spans, repo, scheme.primary, scheme.surfaceVariant) {
-        buildAnnotatedString {
-            for (s in spans) when (s) {
-                is Markdown.Inline.Text -> append(s.text)
-                is Markdown.Inline.Bold -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(s.text) }
-                is Markdown.Inline.Italic -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(s.text) }
-                is Markdown.Inline.Code -> withStyle(codeStyle) { append(s.text) }
-                is Markdown.Inline.Link -> {
-                    val url = Readme.resolveLink(repo, s.url)
-                    if (url != null) withLink(LinkAnnotation.Url(url, linkStyle)) { append(s.text) } else append(s.text)
-                }
-                is Markdown.Inline.Image -> {
-                    val url = Readme.resolveImage(repo, s.url) ?: Readme.resolveLink(repo, s.url)
-                    val label = "[${s.alt.ifEmpty { "image" }}]"
-                    if (url != null) withLink(LinkAnnotation.Url(url, linkStyle)) { append(label) } else append(label)
-                }
-            }
-        }
+/** Unwraps the Activity behind a Compose [Context] (it is usually a ContextThemeWrapper). */
+private fun Context.findActivity(): Activity? {
+    var c: Context? = this
+    while (c is ContextWrapper) {
+        if (c is Activity) return c
+        c = c.baseContext
+    }
+    return null
+}
+
+/** Puts a fullscreen video element (from YouTube/video fullscreen) over the Activity and takes it down again. */
+private class FullscreenVideo(private val activity: Activity?) {
+    private var view: View? = null
+    private var callback: WebChromeClient.CustomViewCallback? = null
+    private var host: FrameLayout? = null
+
+    fun show(v: View, cb: WebChromeClient.CustomViewCallback) {
+        val root = activity?.findViewById<FrameLayout>(android.R.id.content) ?: return
+        hide()
+        view = v
+        callback = cb
+        host = root
+        root.addView(v, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+    }
+
+    fun hide() {
+        val v = view
+        val root = host
+        if (v != null && root != null) root.removeView(v)
+        val cb = callback
+        view = null
+        callback = null
+        host = null
+        cb?.onCustomViewHidden()
     }
 }
