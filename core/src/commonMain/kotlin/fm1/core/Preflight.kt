@@ -29,7 +29,8 @@ object Preflight {
      * [jedecId] is the flash chip ID if the running firmware reported it (null = unknown); [chipClass] is the
      * catalog's chip compatibility tag for the package ("old", "new" or "any").
      */
-    fun check(current: Identity?, pkg: FirmwarePackage, chipClass: String = "any", jedecId: Int? = null, mboot: MbootInfo? = null): List<Problem> {
+    fun check(current: Identity?, pkg: FirmwarePackage, chipClass: String = "any", jedecId: Int? = null, mboot: MbootInfo? = null,
+        direct: Boolean = false): List<Problem> {
         val out = ArrayList<Problem>()
         if (current == null) {
             out += Problem(Severity.BLOCK, "no-device", "No FM-1 found. Connect it over USB and turn it on.")
@@ -52,7 +53,7 @@ object Preflight {
         }
         if (current.text.startsWith("FM-1_8")) {
             out += Problem(Severity.BLOCK, "fm1-open", "The unit runs M-VAVE's FM1 Open, which only accepts its own updater. Use the FM1 Open workbench to return to stock V15 first.")
-        } else if (!current.isStock && !isStockProduct(pkg.product)) {
+        } else if (!current.isStock && !isStockProduct(pkg.product) && !direct) {
             out += Problem(Severity.BLOCK, "custom-over-custom", "Installing one custom firmware straight over another has bricked units. Install stock V15 first, then this firmware.")
         }
         if (current.text == pkg.product) {

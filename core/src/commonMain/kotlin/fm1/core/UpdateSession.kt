@@ -39,6 +39,8 @@ class UpdateSession(
     private val maxRetries: Int = 3,
     /** m-bootloader's package: staging is the whole job. The staged installer writes the boot area and restarts the unit; it never acts as a step-2 loader. */
     private val installerOnly: Boolean = false,
+    /** Custom over custom is allowed: m-bootloader is installed (or the user chose to skip official V15). */
+    private val direct: Boolean = false,
     private val onEvent: (UpdateEvent) -> Unit = {},
 ) {
     private class Stalled(val phase: Phase) : Exception()
@@ -72,7 +74,7 @@ class UpdateSession(
                 if (id == null) return UpdateResult.Refused(
                     listOf(Problem(Severity.BLOCK, "no-answer", "The FM-1 did not answer the identity request.")))
                 log("Identity: ${id.text}")
-                val problems = if (installerOnly) Preflight.checkBootloader(id, pkg) else Preflight.check(id, pkg, chipClass)
+                val problems = if (installerOnly) Preflight.checkBootloader(id, pkg) else Preflight.check(id, pkg, chipClass, direct = direct)
                 if (Preflight.blocked(problems)) return UpdateResult.Refused(problems)
 
                 current = Phase.STAGING

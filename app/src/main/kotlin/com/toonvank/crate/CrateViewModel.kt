@@ -456,7 +456,18 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     fun chip(v: Boolean?) { newChip = v; prefs.edit().putString("chip", when (v) { true -> "new"; false -> "old"; null -> null }).apply() }
     private val midi = MidiTransport(app)
     private val sim = Simulated.transport(AppScope.scope)
-    private val host = PhoneHost(app, packages, { catalog }, { Simulated.expect(it) }) { r -> edit { it.installed(r) }; rescan() }
+    /** User's choice in Settings: write custom firmware directly instead of via official V15. */
+    var skipViaStock by mutableStateOf(prefs.getBoolean("skip_via_stock", false)); private set
+    fun skipViaStock(on: Boolean) { skipViaStock = on; prefs.edit().putBoolean("skip_via_stock", on).apply() }
+    /** m-bootloader is known to be in the boot area: set when installed or read back, cleared when stock V15 replaces it. */
+    var mbootPresent by mutableStateOf(prefs.getBoolean("mboot_installed", false)); private set
+    private fun markMboot(on: Boolean) {
+        if (on != mbootPresent) mbootPresent = on
+        prefs.edit().putBoolean("mboot_installed", on).apply()
+    }
+    private val host = PhoneHost(app, packages, { catalog }, { Simulated.expect(it) },
+        { r -> edit { it.installed(r) }; rescan(); if (r.sha256 == STOCK_SHA) markMboot(false) },
+        { skipViaStock || mbootPresent }, { mbootPresent })
     val installer = Installer(AppScope.scope, sim ?: midi, phoneJournal(app), host, { catalog }, { newChip }, ::now)
     val flow get() = host.flow
 
@@ -552,6 +563,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
             val returned = if (result.isSuccess) { romStatus = "Restarting FM-1"; romProgress = null; awaitUnitReturn() } else false
             result.onSuccess { info ->
                 mbootInstalled = info.installed; mbootChecked = true
+                markMboot(info.installed != null)
                 if (target == null) {
                     message = "Could not determine the latest m-flasher version. Check the connection and try again."
                 } else {
@@ -593,6 +605,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
             result.onSuccess { r ->
                 backups = withContext(Dispatchers.IO) { runCatching { backupStore.list() }.getOrDefault(emptyList()) }
                 mbootInstalled = r.installedAfter; mbootChecked = true
+                if (r.installedAfter != null) markMboot(true)
                 romStatus = "Restarting FM-1"; romProgress = null
                 val returned = awaitUnitReturn()
                 val v = r.installedAfter.shortVersion
@@ -623,6 +636,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
                     // Quick MIDI hint; the ROM read remains authoritative when writing.
                     val known = BootFlash.BootIdentity("fm1", mboot.version)
                     mbootInstalled = known; mbootChecked = true
+                    markMboot(true)
                 }
             } finally { probing = false }
         }

@@ -47,6 +47,10 @@ interface InstallHost {
     /** Simulated units want to know what they will be asked to take. */
     fun expect(pkg: FirmwarePackage) {}
     fun installed(r: InstallRecord)
+    /** Write custom firmware straight over custom firmware instead of via official V15 (m-bootloader updates itself). */
+    fun skipViaStock(): Boolean = false
+    /** The boot area holds m-bootloader, so skipping the V15 hop is the safe route and not only the user's choice. */
+    fun mbootInstalled(): Boolean = false
 }
 
 /**
@@ -54,7 +58,8 @@ interface InstallHost {
  * [scope] must outlive the screens: leaving one never stops a write.
  */
 class Installer(private val scope: CoroutineScope, val transport: Transport, private val journal: InstallJournal, private val host: InstallHost,
-    private val catalog: () -> Catalog?, private val newChip: () -> Boolean?, private val now: () -> Long, private val timing: Timing = Timing()) {
+    private val catalog: () -> Catalog?, private val newChip: () -> Boolean?, private val now: () -> Long, private val timing: Timing = Timing(),
+    private val stockSha: String = STOCK_SHA) {
     @Volatile var flow: Flow? = null
         private set(v) { field = v; host.show(v) }
     private var job: Job? = null
@@ -72,15 +77,19 @@ class Installer(private val scope: CoroutineScope, val transport: Transport, pri
                 flow = Flow.Preparing(t, "Looking for your FM-1", null)
                 val p = probeDevice(transport)
                 val id = when (p) { is Probe.Running -> p.identity; is Probe.InUpdateMode -> Identity(p.identity ?: "ota-unknown"); else -> null }
-                val viaStock = p is Probe.Running && !p.identity.isStock && !Preflight.isStockProduct(pkg.product) && !p.identity.text.startsWith("FM-1_8")
+                // m-bootloader installed on the unit keeps the boot area: writing a custom firmware over another is safe then.
+                val customOverCustom = p is Probe.Running && !p.identity.isStock && !Preflight.isStockProduct(pkg.product) && !p.identity.text.startsWith("FM-1_8")
+                val viaStock = customOverCustom && !host.skipViaStock()
+                val skipStock = customOverCustom && !viaStock
                 val stock = if (viaStock) { flow = Flow.Preparing(t, "Getting the official V15", null); stockPackage() } else null
                 val jedec = when (newChip()) { true -> 0xB36014; false -> 0x856014; null -> null }
-                val notes = ArrayList(Preflight.check(if (viaStock) Identity("FM-1_015") else id, pkg, t.chip, jedec, (p as? Probe.InUpdateMode)?.mboot))
-                if (viaStock) {
+                val notes = ArrayList(Preflight.check(if (viaStock) Identity("FM-1_015") else id, pkg, t.chip, jedec, (p as? Probe.InUpdateMode)?.mboot, direct = skipStock))
+                if (customOverCustom) {
                     notes.add(0, Problem(Severity.WARN, "leaving", "Sounds and songs you saved in the firmware that is on it now may be lost. Back them up with its own editor first."))
-                    notes.add(Problem(Severity.INFO, "via-stock", "Your FM-1 gets the official V15 first, then ${t.title}: two writes. Installing one custom firmware straight over another has left units stuck."))
+                    if (viaStock) notes.add(Problem(Severity.INFO, "via-stock", "Your FM-1 gets the official V15 first, then ${t.title}: two writes. Installing one custom firmware straight over another has left units stuck."))
+                    else if (host.mbootInstalled()) notes.add(Problem(Severity.INFO, "mboot-direct", "m-bootloader is installed: the firmware is written directly, your bootloader stays in place."))
                 }
-                if (!t.listed && pkg.sha256 != STOCK_SHA) notes.add(Problem(Severity.WARN, "unlisted", "This file is not on The Firmware Hub's list, so nobody has checked it. Install it only if you trust where it came from."))
+                if (!t.listed && pkg.sha256 != stockSha) notes.add(Problem(Severity.WARN, "unlisted", "This file is not on The Firmware Hub's list, so nobody has checked it. Install it only if you trust where it came from."))
                 flow = Flow.Confirm(t, pkg, notes + host.power(), stock)
             } catch (e: CancellationException) { throw e
             } catch (e: Exception) { flow = Flow.Error(e.message ?: "Something went wrong", t) }
@@ -89,7 +98,7 @@ class Installer(private val scope: CoroutineScope, val transport: Transport, pri
     private fun progress(t: Target, f: Float) { scope.launch { (flow as? Flow.Preparing)?.let { if (it.target == t && it.text == "Getting the firmware") flow = Flow.Preparing(t, it.text, f) } } }
 
     /** Whoever fetched it, only the one pinned file counts as official. */
-    private suspend fun stockPackage() = FirmwarePackage.parse(host.stock()).also { if (it.sha256 != STOCK_SHA) throw VerifyException("That is not M-VAVE's official V15") }
+    private suspend fun stockPackage() = FirmwarePackage.parse(host.stock()).also { if (it.sha256 != stockSha) throw VerifyException("That is not M-VAVE's official V15") }
     fun prepareStock() = prepare(Target("Official V15", Library.STOCK_ID, "15", "any", true)) { stockPackage().raw }
 
     fun confirm() { val f = flow as? Flow.Confirm ?: return; if (!Preflight.blocked(f.problems)) run(f.target, f.pkg, f.stock) }
@@ -100,7 +109,7 @@ class Installer(private val scope: CoroutineScope, val transport: Transport, pri
     fun resume() {
         val j = interrupted() ?: return
         val e = catalog()?.entries?.firstOrNull { it.sha256 == j.sha256 }
-        prepare(Target(j.title, e?.id ?: if (j.sha256 == STOCK_SHA) Library.STOCK_ID else null, e?.version, e?.chip ?: "any", e != null || j.sha256 == STOCK_SHA)) {
+        prepare(Target(j.title, e?.id ?: if (j.sha256 == stockSha) Library.STOCK_ID else null, e?.version, e?.chip ?: "any", e != null || j.sha256 == stockSha)) {
             host.kept(j.sha256)?.takeIf { sha256Hex(it) == j.sha256 } ?: throw VerifyException("The package of that install is no longer here. Choose the same firmware again, or the official V15")
         }
     }
@@ -127,7 +136,7 @@ class Installer(private val scope: CoroutineScope, val transport: Transport, pri
                 }
                 fun record(id: String?, name: String, version: String?, p: FirmwarePackage) = host.installed(InstallRecord(id, name, version, p.product, p.sha256, now()))
                 var onStock = false
-                val result = if (stock == null) { journal.begin(pkg, t.title); host.expect(pkg); UpdateSession(transport, pkg, t.chip, timing = timing, onEvent = on).run() }
+                val result = if (stock == null) { journal.begin(pkg, t.title); host.expect(pkg); UpdateSession(transport, pkg, t.chip, timing = timing, onEvent = on, direct = host.skipViaStock()).run() }
                 else when (val r = Switcher(transport, stock, pkg, t.chip, timing, onHop = { h, p ->
                     if (h == 2 && hop == 1) record(Library.STOCK_ID, "Official V15", "15", stock)
                     hop = h; journal.begin(p, if (h == 1) "Official V15" else t.title); host.expect(p); phase = Phase.CHECKING; frac = null

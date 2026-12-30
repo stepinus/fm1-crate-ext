@@ -300,6 +300,10 @@ fun SettingsScreen(vm: CrateViewModel) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for ((v, n) in listOf(null to "Not sure", false to "First", true to "Newer")) FilterChip(vm.newChip == v, { vm.chip(v) }, { Text(n) }) }
         }
         Panel {
+            Toggle("Skip the official V15 step", "Write custom firmware directly when m-bootloader (m-flasher) is installed. Keeps the bootloader; without it leave this off (two writes via official V15 are safer).", vm.skipViaStock, vm::skipViaStock)
+            if (vm.mbootPresent) Text("m-bootloader is installed on your FM-1: the official V15 step is skipped automatically while it stays in place.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
+        Panel {
             Toggle("New versions", "A daily check for your favourites and what is on your FM-1", vm.alerts, vm::alerts)
             if (Emulator.available) Toggle("Previews at full clock speed", "240 MHz like the real chip. Off runs at half that: easier on the battery", vm.fullSpeed, vm::speed)
         }
