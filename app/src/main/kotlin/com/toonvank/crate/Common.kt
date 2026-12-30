@@ -40,7 +40,7 @@ private val broken = HashSet<String>()
 
 /** The firmware's picture: from its maker's repository, else the hub's thumbnail, else its initials. */
 @Composable
-fun Cover(e: CatalogEntry?, modifier: Modifier = Modifier, name: String = e?.name ?: "?") {
+fun Cover(e: CatalogEntry?, modifier: Modifier = Modifier, name: String = e?.name ?: "?", contentScale: ContentScale = ContentScale.Crop) {
     val urls = e?.images ?: emptyList()
     var i by remember(e?.id) { mutableIntStateOf(urls.indexOfFirst { it !in broken }.let { if (it < 0) urls.size else it }) }
     val tint = accent(e)
@@ -50,7 +50,7 @@ fun Cover(e: CatalogEntry?, modifier: Modifier = Modifier, name: String = e?.nam
             style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .5f),
         )
         urls.getOrNull(i)?.let { u ->
-            AsyncImage(u, "Picture of $name", Modifier.matchParentSize(), contentScale = ContentScale.Crop, onError = { broken += u; i++ })
+            AsyncImage(u, "Picture of $name", Modifier.matchParentSize(), contentScale = contentScale, onError = { broken += u; i++ })
         }
     }
 }

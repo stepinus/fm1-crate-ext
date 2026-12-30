@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -203,22 +204,30 @@ private fun LibraryCover(vm: CrateViewModel, e: CatalogEntry, state: String, onE
     val c = MaterialTheme.colorScheme
     val badge = vm.badge(e)
     BoxWithConstraints(Modifier.width(280.dp).fillMaxHeight()) {
-        val coverHeight = (maxHeight * 0.32f).coerceIn(130.dp, 180.dp)
+        val limit = maxHeight * 0.45f
+        val coverHeight = minOf(maxWidth, limit).coerceAtLeast(minOf(200.dp, limit))
         Surface({ vm.open(Screen.Detail(e.id)) }, Modifier.fillMaxSize(), shape = RoundedCornerShape(36.dp), color = c.surfaceContainer) {
             Column(Modifier.fillMaxSize()) {
-                Box {
-                    Cover(e, Modifier.fillMaxWidth().height(coverHeight).clip(RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)))
+                Box(Modifier.fillMaxWidth().height(coverHeight)) {
+                    Cover(e, Modifier.fillMaxSize().clip(RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)), contentScale = ContentScale.Fit)
                     vm.downloads[e.id]?.let { p -> CircularWavyProgressIndicator({ p }, Modifier.align(Alignment.Center)) }
                 }
                 Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp), Arrangement.spacedBy(6.dp)) {
                     Text(e.name, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text("by ${e.author}" + (version(e.version)?.let { " · $it" } ?: ""), style = MaterialTheme.typography.labelMedium, color = c.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (badge != null) Tag(badge)
-                    Text(e.what, style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant, maxLines = 8, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    if (tags.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        for (t in tags.take(8)) Tag(t)
-                        if (tags.size > 8) Tag("+${tags.size - 8}")
+                    Text(e.what, style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                    Text("Tags", style = MaterialTheme.typography.labelMedium, color = c.onSurfaceVariant)
+                    if (tags.isNotEmpty()) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            for (t in tags.take(8)) Tag(t)
+                            if (tags.size > 8) Tag("+${tags.size - 8}")
+                        }
+                    } else {
+                        AssistChip(onEditTags, { Text("Add tags", style = MaterialTheme.typography.labelMedium) },
+                            Modifier.height(32.dp), leadingIcon = { Icon(Icons.Rounded.Label, null, Modifier.size(16.dp)) })
                     }
+                    Spacer(Modifier.weight(1f))
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         when {
                             target != null && targetProgress != null -> CircularWavyProgressIndicator({ targetProgress }, Modifier.size(18.dp))
