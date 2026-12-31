@@ -42,7 +42,7 @@ private val Tab.icon: ImageVector
     get() = when (this) {
         Tab.DISCOVER -> Icons.Rounded.Explore
         Tab.QUEUE -> Icons.AutoMirrored.Rounded.PlaylistPlay
-        Tab.SHELF -> Icons.Rounded.Bookmarks
+        Tab.SCREEN -> Icons.Rounded.Cast
         Tab.UNIT -> Icons.Rounded.Piano
     }
 
@@ -79,7 +79,7 @@ fun Root(vm: CrateViewModel) {
                         when (vm.tab) {
                             Tab.DISCOVER -> DiscoverScreen(vm, grid)
                             Tab.QUEUE -> LibraryScreen(vm)
-                            Tab.SHELF -> ShelfScreen(vm)
+                            Tab.SCREEN -> ScreenScreen(vm)
                             Tab.UNIT -> UnitScreen(vm)
                         }
                     }

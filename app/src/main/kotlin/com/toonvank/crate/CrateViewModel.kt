@@ -19,6 +19,7 @@ import fm1.core.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -33,7 +34,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.time.LocalDate
 
-enum class Tab(val label: String) { DISCOVER("Discover"), QUEUE("Library"), SHELF("Collection"), UNIT("My FM-1") }
+enum class Tab(val label: String) { DISCOVER("Discover"), QUEUE("Library"), SCREEN("Screen"), UNIT("My FM-1") }
 
 /** How the library shows its firmwares: even List rows or Covers in a horizontal row. */
 enum class LibraryView { LIST, COVERS }
@@ -224,7 +225,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         val c = snapshotFlow { catalog }.filterNotNull().first()
         val ids = sharedIds(text, c.fm1)
         edit { l -> ids.fold(l) { a, id -> a.flag(id, "wish", true, now()) } }
-        if (ids.size == 1) open(Screen.Detail(ids[0])) else if (ids.isNotEmpty()) { stack.clear(); tab = Tab.SHELF }
+        if (ids.size == 1) open(Screen.Detail(ids[0])) else if (ids.isNotEmpty()) { stack.clear(); tab = Tab.DISCOVER }
         message = when (ids.size) { 0 -> "No firmware from the hub in that text"; 1 -> "On your wishlist"; else -> "${ids.size} firmwares on your wishlist" }
     }
     fun toggleFav(id: String) = edit { val on = !it.mark(id).fav; it.flag(id, "fav", on, now()).let { l -> if (on) l.flag(id, "skip", false, now()) else l } }
@@ -844,6 +845,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     private fun romWake() = app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "crate:rom")
     fun makeBackup() {
         if (romBusy || installer.busy) return
+        disconnectScreen()
         romBusy = true; romStatus = "Preparing backup"; romProgress = null
         val name = unitName(); val product = unitProduct()
         AppScope.scope.launch {
@@ -862,6 +864,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     }
     fun restoreBackup(meta: BackupMeta) {
         if (romBusy || installer.busy) return
+        disconnectScreen()
         romBusy = true; romStatus = "Preparing restore"; romProgress = null
         val name = unitName(); val product = unitProduct()
         AppScope.scope.launch {
@@ -879,6 +882,45 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
             if (result.isSuccess) check()
         }
     }
+
+    // ---- the FM-1's screen ----
+    private var screenMirror: ScreenMirrorSession? = null
+    private var screenCollect: Job? = null
+    var screen by mutableStateOf(ScreenUiState()); private set
+
+    /** Starts streaming the FM-1's display over USB-MIDI (one port user at a time). */
+    fun connectScreen() {
+        val cur = screenMirror
+        if (cur != null) {
+            val st = screen.status
+            if (st == ScreenStatus.CONNECTING || st == ScreenStatus.STREAMING || st == ScreenStatus.TEXT_ONLY) return
+            disconnectScreen()
+        }
+        val s = ScreenMirrorSession(sim ?: midi, AppScope.scope)
+        screenMirror = s
+        screenCollect = viewModelScope.launch { s.state.collect { screen = it } }
+        s.start()
+    }
+
+    /** Stops streaming: sends mirror-off and closes the link. Safe to call when not connected. */
+    fun disconnectScreen() {
+        screenCollect?.cancel(); screenCollect = null
+        val s = screenMirror; screenMirror = null
+        s?.stop()
+        screen = screen.copy(
+            status = ScreenStatus.DISCONNECTED,
+            message = if (s != null) "Disconnected" else screen.message,
+        )
+    }
+
+    fun resetScreen() {
+        disconnectScreen()
+        screen = ScreenUiState()
+    }
+
+    fun refreshScreen() { screenMirror?.refresh() }
+
+    fun screenFrame(): IntArray? = screenMirror?.frame()
 
     // ---- m-flasher (m-bootloader) install / update ----
     private val bootFeed by lazy { BootloaderFeed(File(app.filesDir, "mboot-release-cache.json")) }
@@ -901,6 +943,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     /** Enters ROM mode, reads the installed bootloader identity, then asks to install/update or reports up to date. */
     fun checkMboot() {
         if (romBusy || installer.busy) return
+        disconnectScreen()
         romBusy = true; romStatus = "Checking m-flasher version"; romProgress = null
         AppScope.scope.launch {
             val wake = romWake(); runCatching { wake.acquire(16 * 60_000L) }
@@ -935,6 +978,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     fun confirmMboot() {
         val pending = mbootPending ?: return
         if (romBusy || installer.busy) return
+        disconnectScreen()
         mbootPending = null
         romBusy = true; romStatus = "Preparing m-flasher"; romProgress = null
         val target = pending.target
@@ -992,6 +1036,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun install(e: CatalogEntry) {
         val src = e.packageSource ?: return
+        disconnectScreen()
         prefetchReadme(e)
         installer.prepare(Target(e.name, e.id, e.version, e.chip, true)) { p -> withContext(Dispatchers.IO) { packages.download(src, e.sha256!!, e.size, p).readBytes() } }
     }
@@ -1000,7 +1045,10 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
             .onSuccess { (f, p) ->
                 rescan()
                 val e = catalog?.fm1?.firstOrNull { it.sha256 == p.sha256 }; val name = e?.name ?: p.product
-                if (preview) open(Screen.Preview(name, p.sha256, e?.id)) else installer.prepare(Target(name, e?.id, e?.version, e?.chip ?: "any", e != null)) { withContext(Dispatchers.IO) { f.readBytes() } }
+                if (preview) open(Screen.Preview(name, p.sha256, e?.id)) else {
+                    disconnectScreen()
+                    installer.prepare(Target(name, e?.id, e?.version, e?.chip ?: "any", e != null)) { withContext(Dispatchers.IO) { f.readBytes() } }
+                }
             }.onFailure { message = "That is not an FM-1 firmware (.fwsc)" }
     }
     fun preview(e: CatalogEntry) = fetch(e) { open(Screen.Preview(e.name, e.sha256!!, e.id)) }
