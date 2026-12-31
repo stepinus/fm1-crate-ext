@@ -84,4 +84,18 @@ class TutorOverlayTest {
         val corner = TutorOverlay.halo(TutorRect(0f, 0f, 10f, 10f), w, h, pad = 100f)!!
         assertTrue(corner.left >= 0f && corner.top >= 0f)
     }
+
+    @Test fun tagSitsNextToTheControlAndNeverCoversIt() {
+        val face = TutorOverlay.faceLayout(w, h)
+        for (name in listOf("PLAY", "K1", "OCT-", "LCD")) {
+            val a = face.getValue(name)
+            val t = TutorOverlay.tag(a, w, h, tagWidth = 300f, tagHeight = 80f, margin = 24f, gap = 12f)!!
+            assertFalse(t.intersects(a), "tag covers $name: $t vs $a")
+            assertTrue(t.left >= 24f && t.right <= w - 24f && t.top >= 24f && t.bottom <= h - 24f)
+        }
+        assertNull(TutorOverlay.tag(null, w, h, 300f, 80f, 24f, 12f))
+        // A control near the bottom edge: the tag stays inside the screen.
+        val bottom = TutorOverlay.tag(TutorRect(0f, h - 40f, w, h), w, h, 300f, 80f, 24f, 12f)!!
+        assertTrue(bottom.top >= 24f && bottom.bottom <= h - 24f)
+    }
 }

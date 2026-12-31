@@ -203,10 +203,13 @@ object TutorAgent {
         apiKey: String,
         model: String,
         systemPrompt: String? = null,
+        goal: TutorGoal = TutorGoal.LIVE,
         maxSections: Int = MAX_SECTIONS,
         readPage: (String) -> String = { PageReader.read(it) },
         promptExecutor: PromptExecutor? = null,
     ): TutorCourse = runBlocking {
+        // Tutor only teaches x0x-family firmware; refuse anything else instead of inventing a lesson.
+        require(Tutor.supportsFirmware(entryName)) { Tutor.X0X_ONLY }
         val llm = model(model)
         val executor = promptExecutor ?: executor(baseUrl, apiKey)
         try {
@@ -217,7 +220,7 @@ object TutorAgent {
             val planned = runCatching {
                 ask(
                     executor, llm, "fm1-tutor-planner",
-                    TutorPrompt.planSystem(systemPrompt, MAX_PAGES, maxSections),
+                    TutorPrompt.planSystem(systemPrompt, MAX_PAGES, maxSections, goal),
                     TutorPrompt.agentUser(entryName, author, version, readme, links),
                     ToolRegistry { tool(ReadPageTool(cachedRead, MAX_PAGES)) },
                     MAX_PAGES * 3 + 4,
@@ -233,27 +236,32 @@ object TutorAgent {
             val sections = plan.sections.take(maxSections.coerceIn(1, 12))
 
             // 2) One writer agent per section: its own prompt, its own run, its own readPage budget.
-            val modules = ArrayList<TutorModule>()
+            val steps = ArrayList<TutorStep>()
             var lastError: Throwable? = planned.exceptionOrNull()
             val titles = sections.map { it.title.ifBlank { entryName } }
             for ((index, section) in sections.withIndex()) {
                 val outcome = runCatching {
                     val raw = ask(
                         executor, llm, "fm1-tutor-section-${index + 1}",
-                        TutorPrompt.sectionSystem(systemPrompt, WRITER_PAGES),
-                        TutorPrompt.sectionUser(entryName, author, version, plan.title, titles, section, readme, links),
+                        TutorPrompt.sectionSystem(systemPrompt, WRITER_PAGES, goal),
+                        TutorPrompt.sectionUser(entryName, author, version, plan.title, titles, section, readme, links, goal),
                         ToolRegistry { tool(ReadPageTool(cachedRead, WRITER_PAGES)) },
                         WRITER_PAGES * 3 + 4,
                     )
                     Tutor.parse(raw)
                 }
-                outcome.onSuccess { part -> modules += part.modules }
+                outcome.onSuccess { part ->
+                    // A section writer returns steps JSON; tag steps that do not name a module themselves.
+                    val moduleTitle = section.title.ifBlank { entryName }
+                    steps += part.steps.map { s -> if (s.module.isBlank()) s.copy(module = moduleTitle) else s }
+                }
                 outcome.onFailure { lastError = it }
             }
-            if (modules.isEmpty()) throw lastError ?: IllegalStateException("The tutor did not return any section")
+            if (steps.isEmpty()) throw lastError ?: IllegalStateException("The tutor did not return any section")
             Tutor.sanitize(
-                TutorCourse(title = plan.title.trim().ifBlank { entryName }, firmware = entryName, modules = modules),
+                TutorCourse(title = plan.title.trim().ifBlank { entryName }, firmware = entryName, steps = steps),
                 System.currentTimeMillis(),
+                goal = goal.id,
             )
         } finally {
             if (promptExecutor == null) runCatching { executor.close() }

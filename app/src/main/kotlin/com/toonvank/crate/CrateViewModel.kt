@@ -378,6 +378,8 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     var tutorModel by mutableStateOf(prefs.getString("tutor_model", "").orEmpty().ifBlank { Tutor.DEFAULT_MODEL }); private set
     /** The owner's own system prompt for the tutor agents; empty means the built-in default. */
     var tutorSystemPrompt by mutableStateOf(prefs.getString("tutor_system_prompt", "").orEmpty()); private set
+    /** What the owner wants from the lesson: LIVE, PRODUCTION or OTHER (saved as `tutor_goal`). */
+    var tutorGoal by mutableStateOf(TutorGoal.parse(prefs.getString("tutor_goal", null))); private set
     var tutorEntry by mutableStateOf<CatalogEntry?>(null); private set
     var tutor by mutableStateOf<TutorCourse?>(null); private set
     var tutorLoading by mutableStateOf(false); private set
@@ -385,11 +387,50 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     var tutorError by mutableStateOf<String?>(null); private set
     var tutorIndex by mutableStateOf(0); private set
 
-    fun saveTutorSettings(url: String, key: String, model: String, systemPrompt: String = tutorSystemPrompt) {
+    fun saveTutorSettings(url: String, key: String, model: String, systemPrompt: String = tutorSystemPrompt, goal: TutorGoal = tutorGoal) {
         tutorUrl = url.trim().ifBlank { Tutor.DEFAULT_ENDPOINT }; tutorKey = key.trim(); tutorModel = model.trim().ifBlank { Tutor.DEFAULT_MODEL }
         tutorSystemPrompt = systemPrompt.trim()
+        tutorGoal = goal
         prefs.edit().putString("tutor_url", tutorUrl).putString("tutor_key", tutorKey).putString("tutor_model", tutorModel)
-            .putString("tutor_system_prompt", tutorSystemPrompt).apply()
+            .putString("tutor_system_prompt", tutorSystemPrompt).putString("tutor_goal", tutorGoal.id).apply()
+    }
+    fun chooseTutorGoal(goal: TutorGoal) {
+        if (tutorGoal == goal) return
+        tutorGoal = goal
+        prefs.edit().putString("tutor_goal", goal.id).apply()
+        // Switching the goal while a tutor is open swaps in the matching bundled lesson right away.
+        tutorEntry?.let { e -> if (Tutor.supports(e)) bundledTutor(goal)?.let { tutor = it; tutorIndex = 0; tutorError = null } }
+    }
+
+    /** Bundled lesson files shipped in `assets/tutor/`: LIVE, PRODUCTION and the general tour (OTHER). */
+    private fun bundledAsset(goal: TutorGoal): String = when (goal) {
+        TutorGoal.LIVE -> "tutor/x0x_live.json"
+        TutorGoal.PRODUCTION -> "tutor/x0x_production.json"
+        TutorGoal.OTHER -> "tutor/x0x_tour.json"
+    }
+    private val tutorBundled = HashMap<String, TutorCourse>()
+
+    /** Loads and sanitizes a hand-written lesson JSON from app assets; null when that goal has no bundled file. */
+    fun bundledTutor(goal: TutorGoal = tutorGoal): TutorCourse? {
+        val asset = bundledAsset(goal)
+        tutorBundled[asset]?.let { return it }
+        val text = runCatching { app.assets.open(asset).bufferedReader().use { it.readText() } }.getOrNull() ?: return null
+        val course = runCatching { Tutor.sanitize(Tutor.parse(text), System.currentTimeMillis(), goal = goal.id) }
+            .getOrNull()?.takeIf { it.steps.isNotEmpty() } ?: return null
+        tutorBundled[asset] = course
+        return course
+    }
+
+    /** The main path: open the bundled x0x lesson for the chosen goal without any network call. */
+    fun loadBundledTutor(e: CatalogEntry? = tutorEntry, goal: TutorGoal = tutorGoal): Boolean {
+        if (e == null) return false
+        if (!Tutor.supports(e)) { tutorError = Tutor.X0X_ONLY; tutor = null; return false }
+        tutorEntry = e
+        val course = bundledTutor(goal) ?: return false
+        tutor = course
+        tutorIndex = 0
+        tutorError = null
+        return true
     }
     fun tutorConfigured(): Boolean = (tutorUrl.startsWith("http://") || tutorUrl.startsWith("https://")) && (tutorKey.isNotBlank() || localEndpoint(tutorUrl))
     private fun localEndpoint(url: String): Boolean = runCatching { java.net.URI(url.trim()).host?.let { it == "localhost" || it == "127.0.0.1" || it == "10.0.2.2" || it.startsWith("192.168.") || it.startsWith("10.") } == true }.getOrDefault(false)
@@ -398,20 +439,38 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         tutorEntry = e
         tutorError = null
         tutorLoading = false; tutorProgress = null
-        val cached = tutorStore.read(e.id)
-        tutor = cached
         tutorIndex = 0
+        // Tutor teaches x0x only: other firmwares are refused with a clear message, nothing is generated.
+        if (!Tutor.supports(e)) {
+            tutor = null
+            tutorError = Tutor.X0X_ONLY
+            open(Screen.Tutor(e.id))
+            return
+        }
+        // Main path: the hand-written bundled JSON for the chosen goal, loaded from assets.
+        val bundled = bundledTutor(tutorGoal)
+        val cached = bundled ?: tutorStore.read(e.id)?.takeIf { it.goal.isBlank() || it.goal == tutorGoal.id }
+        tutor = cached
         open(Screen.Tutor(e.id))
-        prepareReadme(e)
         // The tutor shows the lesson over the running FM-1: make sure the firmware package is on the phone.
         val need = e.sha256
         if (Emulator.available && need != null && e.packageSource != null && !packages.has(need)) fetch(e)
-        if (cached == null && tutorConfigured() && (tutorKey.isNotBlank() || localEndpoint(tutorUrl))) generateTutor(e)
+        // AI generation is only an optional fallback for firmwares without a bundled lesson.
+        if (bundled == null) {
+            prepareReadme(e)
+            if (cached == null && tutorConfigured() && (tutorKey.isNotBlank() || localEndpoint(tutorUrl))) generateTutor(e)
+        }
     }
 
     fun generateTutor(e: CatalogEntry? = tutorEntry, force: Boolean = false) {
         if (e == null || tutorLoading) return
-        if (!force && tutor?.modules?.isNotEmpty() == true) return
+        if (!Tutor.supports(e)) { tutorError = Tutor.X0X_ONLY; return }
+        // Bundled lessons are the default: unless explicitly forced, never call the AI for x0x.
+        if (!force && bundledTutor(tutorGoal) != null) {
+            if (tutor?.steps?.isNotEmpty() != true) { loadBundledTutor(e); return }
+            return
+        }
+        if (!force && tutor?.steps?.isNotEmpty() == true) return
         tutorError = null
         if (!tutorConfigured()) { tutorError = "Add an OpenAI-compatible endpoint in Settings first."; return }
         if (tutorKey.isBlank() && !localEndpoint(tutorUrl)) { tutorError = "Add the API key in Settings first."; return }
@@ -429,7 +488,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
                     tutorProgress = "Asking the agent for a lesson…"
                     // Koog agents: a planner reads the manual with readPage (plain HTTP) and plans sections,
                     // then each section is written by its own agent, all with the owner's system prompt.
-                    TutorAgent.generate(e.name, e.author, e.version, doc, links, tutorUrl, tutorKey, tutorModel, systemPrompt = tutorSystemPrompt)
+                    TutorAgent.generate(e.name, e.author, e.version, doc, links, tutorUrl, tutorKey, tutorModel, systemPrompt = tutorSystemPrompt, goal = tutorGoal)
                 }
                 tutor = result
                 tutorIndex = 0

@@ -9,6 +9,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,6 +19,37 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import fm1.core.Tutor
 import fm1.core.TutorCourse
+import fm1.core.TutorGoal
+
+/** What each learning goal means for the lesson, shown under the LIVE / PRODUCTION / OTHER chips. */
+fun tutorGoalDescription(goal: TutorGoal): String = when (goal) {
+    TutorGoal.LIVE ->
+        "Лайв 2–3 минуты: house/techno сет (124–130 BPM, 4-on-floor, offbeat hat, 16 шагов), который проходит через все функции x0x — транспорт, паттерны, кик/перк/бас/лид, фильтр, огибающие, FX, переходы."
+    TutorGoal.PRODUCTION ->
+        "Создать трек: саунд-дизайн → паттерн → бас/аккорды → аранжировка → FX/микс."
+    TutorGoal.OTHER ->
+        "Обзор: управление, движки и основные функции x0x без обязательного трека."
+}
+
+/** Three chips to pick what the owner wants from the lesson; saved as `tutor_goal`. */
+@Composable
+fun TutorGoalPicker(current: TutorGoal, onPick: (TutorGoal) -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            TutorGoal.entries.forEach { g ->
+                FilterChip(
+                    selected = current == g,
+                    onClick = { onPick(g) },
+                    label = { Text(g.title) },
+                    leadingIcon = if (current == g) {
+                        { Icon(Icons.Rounded.Check, null, Modifier.size(16.dp)) }
+                    } else null,
+                )
+            }
+        }
+        Text(tutorGoalDescription(current), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
 
 /** OpenAI-compatible endpoint + API key used only for generating lessons. Also shown in Settings. */
 @Composable
@@ -29,7 +61,10 @@ fun TutorSettingsPanel(vm: CrateViewModel, onSaved: (() -> Unit)? = null) {
     var saved by remember { mutableStateOf(false) }
     Panel {
         Text("Tutor", style = MaterialTheme.typography.titleLarge)
-        Text("An OpenAI-compatible endpoint writes short interactive lessons from each firmware's README: a planner reads the manual, then each section is written by its own agent. Steps are played on the virtual FM-1 in the app. The key is stored only on this phone.", style = MaterialTheme.typography.bodyMedium)
+        Text("Встроенные уроки по x0x (LIVE, PRODUCTION, обзор) уже лежат в приложении как JSON-файлы и работают без сети и API-ключа. Endpoint и ключ ниже нужны только для необязательной AI-генерации уроков по README прошивки; ключ хранится только на этом телефоне.", style = MaterialTheme.typography.bodyMedium)
+        Text(Tutor.X0X_ONLY, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        Text("Цель обучения", style = MaterialTheme.typography.titleSmall)
+        TutorGoalPicker(vm.tutorGoal, { vm.chooseTutorGoal(it); saved = false })
         OutlinedTextField(url, { url = it; saved = false }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(18.dp), label = { Text("Endpoint") }, placeholder = { Text(Tutor.DEFAULT_ENDPOINT) })
         OutlinedTextField(key, { key = it; saved = false }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(18.dp), label = { Text("API key") }, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
         OutlinedTextField(model, { model = it; saved = false }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(18.dp), label = { Text("Model") }, placeholder = { Text(Tutor.DEFAULT_MODEL) })
@@ -41,7 +76,7 @@ fun TutorSettingsPanel(vm: CrateViewModel, onSaved: (() -> Unit)? = null) {
             placeholder = { Text("Write the lesson in English, calmly and briefly…") },
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button({ vm.saveTutorSettings(url, key, model, systemPrompt); saved = true; onSaved?.invoke() }) { Text(if (saved) "Saved" else "Save tutor settings") }
+            Button({ vm.saveTutorSettings(url, key, model, systemPrompt, vm.tutorGoal); saved = true; onSaved?.invoke() }) { Text(if (saved) "Saved" else "Save tutor settings") }
             if (saved) Text("Ready", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
         }
     }
@@ -50,14 +85,16 @@ fun TutorSettingsPanel(vm: CrateViewModel, onSaved: (() -> Unit)? = null) {
 /**
  * The tutor: once a lesson exists it is played on the full-screen virtual FM-1 (see [TutorStage]):
  * the firmware runs on the emulator, each step's action is applied to it through the emulator's
- * MIDI API, and an annotation card with highlight, progress and next/prev sits over the controls.
- * Before a lesson exists this screen only offers to generate one.
+ * MIDI API, and small translucent annotations with highlight, progress and next/prev sit over the
+ * controls without blocking them. Before a lesson exists this screen only offers to generate one.
+ * Tutor teaches x0x only; other firmwares see a short note instead of the generator.
  */
 @Composable
 fun TutorScreen(vm: CrateViewModel, id: String) {
     val e = vm.tutorEntry?.takeIf { it.id == id } ?: vm.entry(id)
     val course = vm.tutor
-    if (course != null && course.modules.isNotEmpty()) {
+    val supported = e == null || Tutor.supports(e)
+    if (course != null && course.modules.isNotEmpty() && supported) {
         TutorStage(vm, e, course)
         return
     }
@@ -73,18 +110,30 @@ fun TutorScreen(vm: CrateViewModel, id: String) {
                 if (e != null) Text(e.name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
         }
+        if (!supported) {
+            Panel {
+                Text(Tutor.X0X_ONLY, style = MaterialTheme.typography.titleLarge)
+                Text("Tutor пока умеет учить только прошивки семейства x0x (x0x, X0X-RMX): у них одна раскладка и один набор функций. Для остальных прошивок уроки не строятся.", style = MaterialTheme.typography.bodyMedium)
+            }
+            TutorSettingsPanel(vm)
+            Spacer(Modifier.height(12.dp))
+            return@Column
+        }
         Panel {
-            Text(if (vm.tutorLoading) "Building a lesson" else "Learn this firmware", style = MaterialTheme.typography.titleLarge)
+            Text(if (vm.tutorLoading) "Building a lesson" else "Урок x0x", style = MaterialTheme.typography.titleLarge)
             if (vm.tutorLoading) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(vm.tutorProgress ?: "Reading the README…", style = MaterialTheme.typography.bodyMedium)
             } else {
-                Text("Tutor turns this firmware's README into a short, hands-on lesson and plays each step on the virtual FM-1 right in the app, with the control to touch highlighted. You can also follow along on your own FM-1.", style = MaterialTheme.typography.bodyMedium)
+                Text("Встроенный урок x0x идёт по шагам на виртуальной FM-1: подсказки и чипы появляются рядом с нужной кнопкой или ручкой, экран не блокируется. Шаг можно сделать самому или нажать «Выполнить за меня» — движок сыграет действия через эмулятор. Физический FM-1 можно держать рядом и повторять.", style = MaterialTheme.typography.bodyMedium)
+                Text("Цель обучения", style = MaterialTheme.typography.titleSmall)
+                TutorGoalPicker(vm.tutorGoal, { vm.chooseTutorGoal(it) })
                 vm.tutorError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
-                if (!vm.tutorConfigured()) {
-                    Text("Add your API key for ${Tutor.DEFAULT_ENDPOINT} first (the endpoint and model are already filled in).", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Button({ if (e != null) vm.loadBundledTutor(e, vm.tutorGoal) }, enabled = e != null && !vm.tutorLoading) { Text("Открыть урок") }
+                Text("Уроки LIVE / PRODUCTION / OTHER встроены в приложение (assets/tutor). AI-генерация ниже — необязательный запасной путь.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (vm.tutorConfigured()) {
+                    OutlinedButton({ if (e != null) vm.generateTutor(e, force = true) }, enabled = e != null && !vm.tutorLoading) { Text("Сгенерировать через AI") }
                 }
-                Button({ if (e != null) vm.generateTutor(e, force = true) }, enabled = e != null && !vm.tutorLoading) { Text(if (vm.tutorConfigured()) "Generate lesson" else "Generate lesson (add key)") }
             }
         }
         TutorSettingsPanel(vm)

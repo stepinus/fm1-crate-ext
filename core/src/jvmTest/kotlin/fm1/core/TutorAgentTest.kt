@@ -187,11 +187,11 @@ class TutorAgentTest {
             writer = { s, _ -> s.assistant(module("Fallback section")) },
         )
         val course = TutorAgent.generate(
-            "Elixir", "Dan Majka", "1.7.1", "README", listOf("https://example.com/manual/"),
+            "X0X", "Charles Vestal", "1.4", "README", listOf("https://example.com/manual/"),
             "https://api.example.com/v1", "test", "m",
             readPage = { "page" }, promptExecutor = fake,
         )
-        assertEquals("Elixir", course.title)
+        assertEquals("X0X", course.title)
         assertEquals(listOf("Fallback section"), course.modules.map { it.title })
         assertEquals(2, fake.systems.size, "planner + one fallback writer")
 
@@ -304,5 +304,48 @@ class TutorAgentTest {
         assertEquals("llama-3.1-8b", m.id)
         assertNotNull(m.provider)
         assertEquals("gpt-4o-mini", TutorAgent.model("  ").id)
+    }
+
+    @Test fun eachGoalReachesThePlannerAndEveryWriterAndIsStoredOnTheCourse() = runBlocking {
+        for (goal in TutorGoal.entries) {
+            val fake = Scripted(
+                planner = { s, _ -> s.assistant(plan) },
+                writer = { s, p -> s.assistant(module(if ("G2 chain patterns" in promptText(p)) "S2 Patterns" else "S1 Start")) },
+            )
+            val course = TutorAgent.generate(
+                "X0X", "Charles Vestal", "1.4", "README", listOf("https://example.com/manual/"),
+                "https://api.example.com/v1", "test", "m",
+                goal = goal, readPage = { "page" }, promptExecutor = fake,
+            )
+            assertEquals(goal.id, course.goal)
+            // Planner and every writer carry the goal's musical scenario and the x0x-only note.
+            assertTrue(fake.systems.isNotEmpty())
+            for (s in fake.systems) {
+                assertTrue(TutorPrompt.goalGuide(goal).take(50) in s, "goal guide missing for $goal")
+                assertTrue("supports only the x0x firmware" in s, "x0x note missing for $goal")
+            }
+            assertTrue(fake.users.any { "Learning goal: ${TutorPrompt.goalBrief(goal).take(20)}" in it }, "goal brief missing in writer user message")
+        }
+        // The three scenarios are distinct and concrete.
+        assertTrue("124–130 BPM" in TutorPrompt.goalGuide(TutorGoal.LIVE) && "4-on-the-floor" in TutorPrompt.goalGuide(TutorGoal.LIVE))
+        assertTrue("Stage 1, sound design" in TutorPrompt.goalGuide(TutorGoal.PRODUCTION) && "Stage 4, arrangement" in TutorPrompt.goalGuide(TutorGoal.PRODUCTION))
+        assertTrue(TutorPrompt.goalGuide(TutorGoal.OTHER) != TutorPrompt.goalGuide(TutorGoal.LIVE))
+    }
+
+    @Test fun nonX0xFirmwareIsRefusedBeforeAnyAgentRuns() = runBlocking {
+        val fake = Scripted(
+            planner = { s, _ -> s.assistant(plan) },
+            writer = { s, _ -> s.assistant(module("x")) },
+        )
+        val error = runCatching {
+            TutorAgent.generate(
+                "Elixir", "Dan Majka", "1.7.1", "README", listOf("https://example.com/manual/"),
+                "https://api.example.com/v1", "test", "m",
+                readPage = { "page" }, promptExecutor = fake,
+            )
+        }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException, "expected a refusal, got $error")
+        assertEquals(Tutor.X0X_ONLY, error?.message)
+        assertTrue(fake.systems.isEmpty() && fake.users.isEmpty(), "no model call should run for a non-x0x firmware")
     }
 }

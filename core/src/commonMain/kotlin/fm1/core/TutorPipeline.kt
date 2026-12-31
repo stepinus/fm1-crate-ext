@@ -29,6 +29,28 @@ sealed interface TutorOp {
     ) : TutorOp
 }
 
+/**
+ * What the owner wants out of the lesson. Saved as `tutor_goal`; the planner and every section
+ * writer build the course around it.
+ * - [LIVE]: a 2–3 minute live performance that walks through every x0x function (house/techno).
+ * - [PRODUCTION]: make a track from scratch: sound design, pattern, bass/chords, arrangement, FX/mix.
+ * - [OTHER]: a general tour of the controls and main features.
+ */
+enum class TutorGoal(val id: String, val title: String) {
+    LIVE("live", "LIVE"),
+    PRODUCTION("production", "PRODUCTION"),
+    OTHER("other", "OTHER");
+
+    companion object {
+        val DEFAULT: TutorGoal = LIVE
+        fun parse(raw: String?): TutorGoal {
+            val s = raw?.trim()?.lowercase().orEmpty()
+            return entries.firstOrNull { it.id == s || it.name.lowercase() == s } ?: DEFAULT
+        }
+        fun of(id: String?): TutorGoal = parse(id)
+    }
+}
+
 /** Keyboard notes F3..G5 (27 keys) as the FM-1 emulator numbers them: key id = 14 + index. */
 object TutorNote {
     private val pattern = Regex("^([A-G])([#B]?)(-?\\d)$")
@@ -67,6 +89,17 @@ object TutorNote {
 
     /** Emulator key id: 14 + keyboard index. */
     fun keyId(note: String): Int? = keyIndex(note)?.let { 14 + it }
+
+    /** Keyboard index 0..26 back to its note name (F3..G5, sharps spelled with #). */
+    fun nameForKeyIndex(index: Int): String? {
+        if (index !in 0 until KEY_COUNT) return null
+        val midi = LOWEST_MIDI + index
+        val names = listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+        return names[midi % 12] + ((midi / 12) - 1)
+    }
+
+    /** Note name for an emulator key id 14..40; null outside the keyboard. */
+    fun nameFor(keyId: Int): String? = nameForKeyIndex(keyId - 14)
 }
 
 /**
@@ -94,31 +127,48 @@ object TutorPipeline {
 
     fun knobId(control: String): Int? = KNOB_IDS[control.trim().uppercase()]
     fun buttonId(control: String): Int? = BUTTON_IDS[control.trim().uppercase()]
+    fun buttonLabel(id: Int): String? = BUTTON_IDS.entries.firstOrNull { it.value == id }?.key
 
     /** Knob ordinal 1..7 (as the model writes `turn`) to its encoder id and control name. */
     fun knobAt(ordinal: Int): Pair<String, Int>? = KNOBS.getOrNull(ordinal - 1)
 
     fun knobLabel(encoder: Int): String? = KNOBS.firstOrNull { it.second == encoder }?.first
 
-    /** The ops for one step, in order. */
+    /** The ops for one step, in order. Steps from JSON carry canonical `actions`; legacy `demo` is the same list. */
     fun ops(step: TutorStep): List<TutorOp> {
         val out = ArrayList<TutorOp>()
-        for (a in step.demo) {
-            a.note?.let { note ->
-                TutorNote.keyId(note)?.let { id ->
-                    out += TutorOp.Press(id = id, label = note, holdMs = 180, gapMs = 220, note = note)
+        for (raw in step.actions) {
+            val a = Tutor.normalizeAction(raw) ?: continue
+            when (a.op) {
+                "turn" -> {
+                    val encoder = a.id ?: continue
+                    out += TutorOp.Turn(
+                        encoder = encoder,
+                        label = a.label ?: knobLabel(encoder) ?: "KNOB",
+                        clicks = a.clicks ?: 1,
+                        gapMs = a.gapMs ?: 240,
+                    )
                 }
-            }
-            a.turn?.let { ordinal ->
-                knobAt(ordinal)?.let { (name, encoder) ->
-                    out += TutorOp.Turn(encoder = encoder, label = name, clicks = (a.clicks ?: 1).coerceIn(-8, 8).let { if (it == 0) 1 else it })
+                "note" -> {
+                    val id = a.id ?: TutorNote.keyId(a.note ?: "") ?: continue
+                    out += TutorOp.Press(
+                        id = id, label = a.label ?: a.note ?: "NOTE", holdMs = a.holdMs ?: 180,
+                        gapMs = a.gapMs ?: 220, note = a.note,
+                    )
                 }
-            }
-            a.key?.let { raw ->
-                val key = Tutor.normalizeControl(raw) ?: return@let
-                when {
-                    buttonId(key) != null -> if (a.down != false) out += TutorOp.Press(id = buttonId(key)!!, label = key)
-                    knobId(key) != null && a.turn == null -> out += TutorOp.Turn(encoder = knobId(key)!!, label = key, clicks = (a.clicks ?: 1).coerceIn(-8, 8).let { if (it == 0) 1 else it })
+                "key" -> {
+                    val id = a.id ?: continue
+                    out += TutorOp.Press(
+                        id = id, label = a.label ?: a.note ?: TutorNote.nameFor(id) ?: "KEY",
+                        holdMs = a.holdMs ?: 180, gapMs = a.gapMs ?: 220, note = a.note,
+                    )
+                }
+                "press" -> {
+                    val id = a.id ?: continue
+                    out += TutorOp.Press(
+                        id = id, label = a.label ?: buttonLabel(id) ?: "BUTTON $id",
+                        holdMs = a.holdMs ?: 90, gapMs = a.gapMs ?: 150,
+                    )
                 }
             }
         }
@@ -138,5 +188,55 @@ object TutorPipeline {
             is TutorOp.Turn -> "turn ${op.label} ${if (op.clicks >= 0) "+" else ""}${op.clicks}"
             is TutorOp.Press -> if (op.note != null) "play ${op.note}" else "press ${op.label}"
         }
+    }
+}
+
+/**
+ * Watches what the owner does on the virtual FM-1 by hand and credits it against a step's
+ * expected ops, in order. The app only reports gestures made on the on-screen controls, never the
+ * pipeline's own key/turn calls, so a demonstration can never count as the owner's action.
+ *
+ * A press matches a [TutorOp.Press] with the same key id (buttons 0..13 and keyboard 14..40).
+ * Turns accumulate in one direction until the expected number of detents is reached. Unrelated
+ * or wrong-direction gestures are ignored; the matcher completes once every op is matched.
+ */
+class TutorMatcher(expected: List<TutorOp>) {
+    private val ops: List<TutorOp> = expected.toList()
+    private var at = 0
+    private var turned = 0
+
+    /** How many expected ops have been matched so far. */
+    val matched: Int get() = at
+    val total: Int get() = ops.size
+
+    /** True when the step has no expected ops or all of them were matched. */
+    val done: Boolean get() = at >= ops.size
+
+    /** The op still expected next, or null when done. */
+    val next: TutorOp? get() = ops.getOrNull(at)
+
+    /** Reports a press the owner made on a pad or key. Returns [done]. */
+    fun onPress(id: Int): Boolean {
+        if (done) return true
+        val op = ops[at]
+        if (op is TutorOp.Press && op.id == id) {
+            at++
+            turned = 0
+        }
+        return done
+    }
+
+    /** Reports a knob drag the owner made (`clicks` > 0 clockwise). Returns [done]. */
+    fun onTurn(encoder: Int, clicks: Int): Boolean {
+        if (done || clicks == 0) return done
+        val op = ops[at]
+        if (op !is TutorOp.Turn || op.encoder != encoder) return done
+        if ((op.clicks > 0) != (clicks > 0)) return done
+        turned += clicks
+        if (kotlin.math.abs(turned) >= kotlin.math.abs(op.clicks)) {
+            at++
+            turned = 0
+        }
+        return done
     }
 }

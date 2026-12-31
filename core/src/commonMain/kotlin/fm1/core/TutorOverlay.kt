@@ -114,4 +114,33 @@ object TutorOverlay {
         val t = top.coerceIn(margin, max(margin, height - margin - ch))
         return TutorRect(left, t, left + cw, t + ch)
     }
+
+    /**
+     * A small label chip next to a control: just above the anchor when there is room, else just
+     * below it, centred on the anchor and kept inside the screen margins. It never covers the
+     * anchor when either side has room. Null without an anchor.
+     */
+    fun tag(
+        anchor: TutorRect?,
+        width: Float,
+        height: Float,
+        tagWidth: Float,
+        tagHeight: Float,
+        margin: Float,
+        gap: Float,
+    ): TutorRect? {
+        if (anchor == null) return null
+        val tw = min(tagWidth, max(0f, width - 2 * margin))
+        val th = min(tagHeight, max(0f, height - 2 * margin))
+        val aboveTop = anchor.top - gap - th
+        val belowTop = anchor.bottom + gap
+        val rawTop = when {
+            aboveTop >= margin -> aboveTop
+            belowTop + th <= height - margin -> belowTop
+            else -> if (anchor.centerY > height / 2f) aboveTop else belowTop
+        }
+        val left = (anchor.centerX - tw / 2f).coerceIn(margin, max(margin, width - margin - tw))
+        val top = rawTop.coerceIn(margin, max(margin, height - margin - th))
+        return TutorRect(left, top, left + tw, top + th)
+    }
 }

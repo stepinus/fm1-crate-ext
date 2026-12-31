@@ -29,18 +29,20 @@ class TutorRouterAILiveTest {
     @Test fun plannerAndWriterRunOnDeepseekFlash() {
         if (System.getenv("FM1_LIVE_TESTS") != "1") return
         val readme = """
-            # FM-1 Blip
-            A tiny pocket synth firmware. Press PLAY to start the sequencer. Turn K1 to change the tempo.
-            Press REC to arm recording, then play the keyboard (F3 to G5). Press HOME to get back to the first screen.
+            # X0X
+            A groovebox: 909 and 808 drums, two 303s, a breakbeat player. Press PLAY to start the sequencer.
+            White keys 1-16 are the steps; black keys choose the drum sound. Turn ALGO to switch engines.
+            Press HOME to show patterns and mute parts. Press REC to record knob moves.
         """.trimIndent()
         val manual = """
-            # FM-1 Blip manual
-            Controls: PLAY starts and stops the pattern, REC arms recording, HOME returns to the main screen.
-            K1 is tempo; SELECT and PRESET move between patterns. The keyboard runs from F3 to G5 and plays notes while the sequencer runs.
-            Practice: press PLAY, turn K1 twice, then play a C4 on the keyboard.
+            # X0X manual
+            Controls: PLAY starts and stops the pattern, REC records knob moves, HOME shows patterns and mutes parts.
+            ALGO switches between 909, 808, 303A, 303B and BREAK. White keys 1-16 are the 16 steps; OCT+ shows steps 17-32.
+            EDIT with K1 is filter cutoff and K2 resonance; ENV with a step accents it; SEQ sets pattern length.
+            Practice: kick on steps 1, 5, 9, 13, clap on 5 and 13, open hat on 3, 7, 11, 15, then press PLAY.
         """.trimIndent()
         val course = TutorAgent.generate(
-            entryName = "FM-1 Blip",
+            entryName = "X0X",
             author = "Test Maker",
             version = "1.0",
             readme = readme,

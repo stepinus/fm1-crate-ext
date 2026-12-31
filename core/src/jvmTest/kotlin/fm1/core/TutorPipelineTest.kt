@@ -2,6 +2,7 @@ package fm1.core
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -94,5 +95,43 @@ class TutorPipelineTest {
     @Test fun defaultEndpointAndModelPointAtRouteraiWithDeepseekFlash() {
         assertEquals("https://routerai.ru/api/v1", Tutor.DEFAULT_ENDPOINT)
         assertEquals("~deepseek/deepseek-v4-flash-latest", Tutor.DEFAULT_MODEL)
+    }
+
+    @Test fun goalDefaultsAndParsesFromStoredId() {
+        assertEquals(TutorGoal.LIVE, TutorGoal.DEFAULT)
+        assertEquals(TutorGoal.LIVE, TutorGoal.parse("live"))
+        assertEquals(TutorGoal.PRODUCTION, TutorGoal.parse("PRODUCTION"))
+        assertEquals(TutorGoal.OTHER, TutorGoal.parse(" other "))
+        assertEquals(TutorGoal.LIVE, TutorGoal.parse(null))
+        assertEquals(TutorGoal.LIVE, TutorGoal.parse("nonsense"))
+    }
+
+    @Test fun matcherCreditsTheOwnersMatchingPressAndTurnInOrder() {
+        // Expected: press PLAY (id 12), then turn K1 (encoder 2) +2 clicks.
+        val ops = TutorPipeline.ops(step(highlight = "PLAY", TutorAction(key = "PLAY", down = true), TutorAction(turn = 4, clicks = 2)))
+        val m = TutorMatcher(ops)
+        assertFalse(m.done)
+        assertEquals(0, m.matched)
+        // Wrong pad and a knob turn while a press is expected are ignored.
+        assertFalse(m.onPress(11))
+        assertFalse(m.onTurn(2, 2))
+        assertFalse(m.onPress(12))
+        assertEquals(1, m.matched)
+        // Turn the wrong knob, or the right knob the wrong way: ignored.
+        assertFalse(m.onTurn(3, 2))
+        assertFalse(m.onTurn(2, -1))
+        // One click is not enough for +2; the second completes the step.
+        assertFalse(m.onTurn(2, 1))
+        assertTrue(m.onTurn(2, 1))
+        assertTrue(m.done)
+    }
+
+    @Test fun matcherCompletesImmediatelyForASinglePressAndEmptyOpsAreDone() {
+        val single = TutorMatcher(TutorPipeline.ops(step(highlight = "K1")))
+        assertFalse(single.done)
+        assertTrue(single.onTurn(2, 1))
+        assertTrue(single.done)
+        val empty = TutorMatcher(emptyList())
+        assertTrue(empty.done && empty.total == 0)
     }
 }

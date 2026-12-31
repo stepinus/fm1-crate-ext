@@ -3,6 +3,7 @@ package fm1.core
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -139,5 +140,25 @@ class TutorTest {
     @Test fun chatUrlAppendsOnlyOnce() {
         assertEquals("https://api.openai.com/v1/chat/completions", TutorApi.chatUrl("https://api.openai.com/v1/"))
         assertEquals("https://api.openai.com/v1/chat/completions", TutorApi.chatUrl("https://api.openai.com/v1/chat/completions"))
+    }
+
+    @Test fun tutorSupportsOnlyX0xFirmware() {
+        assertTrue(Tutor.supportsFirmware("X0X"))
+        assertTrue(Tutor.supportsFirmware("x0x"))
+        assertTrue(Tutor.supportsFirmware("X0X-RMX"))
+        assertFalse(Tutor.supportsFirmware("Elixir"))
+        assertFalse(Tutor.supportsFirmware("TRIBE"))
+        assertFalse(Tutor.supportsFirmware("SLOOP 3"))
+        assertFalse(Tutor.supportsFirmware(null))
+        assertFalse(Tutor.supports(null))
+        assertEquals("Tutor пока только для x0x", Tutor.X0X_ONLY)
+    }
+
+    @Test fun sanitizeKeepsTheGoalId() {
+        val raw = """{"modules":[{"title":"S","steps":[{"text":"Press PLAY","highlight":"PLAY"}]}]}"""
+        val withGoal = Tutor.sanitize(Tutor.parse(raw), goal = "production")
+        assertEquals("production", withGoal.goal)
+        val explicit = Tutor.sanitize(Tutor.sanitize(Tutor.parse(raw), goal = "live"), goal = "production")
+        assertEquals("live", explicit.goal)
     }
 }
