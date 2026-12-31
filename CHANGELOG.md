@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.0-beta.2 (31 December 2026)
+
+Assistant reliability and LOOM-8 guidance:
+
+- The LOOM-8 manual (wiki-derived control reference) is now embedded in the assistant system prompt, so the model knows the device layout, button/encoder/menu behaviour and LCP capabilities instead of guessing.
+- The agent step budget is raised from 8 to 36 iterations; long multi-step tasks no longer die with `AIAgentMaxNumberOfIterationsReachedException`.
+- LCP diagnostics: when a device answers but LCP is unavailable, the tool returns a structured reason (late HELLO, float32/int32/fw mismatch, stock firmware without LCP) plus `lcp:true/false`, and the client LCP timeout is 1200 ms. On a stock LOOM-8 v0.47 the answer is "LCP unavailable" because stock firmware does not implement LCP; the client parser is fine. Full control needs the LOOM-8 Control 0.47 firmware (fork release `stepinus/fm1-loom-control`, tag `lc-0.47-mirror-ble.1`).
+- Assistant tool prompts and LCP tool guidance updated: stock-stock recipe is exactly 16 operations with `fm1_status` + `fm1_lcp_status`, toggle is a flip that reads the mask first, read-only LCP polls are exempt from the repeat guard, track map corrected (Conductor=8, AUX_PUNCH=9, AUX_FX1=10, AUX_FX2=11), `smpl` tool exposed, JSON args covered by tests.
+- LOOM-8 sample bank unchanged (no audio samples bundled or attached).
+- Tests: 367 jvmTest, 0 failures/errors/skipped.
+
 ## 0.7.0-beta.1 (31 December 2026)
 
 The Assistant tab: chat with an OpenAI-compatible model (RouterAI by default) that can drive a
