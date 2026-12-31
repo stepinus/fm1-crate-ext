@@ -45,11 +45,15 @@ data class TutorAction(
 
 /**
  * One step of a tutor course: what the annotation says and what the engine does.
- * JSON: `{"id","title","text","targets":[...],"actions":[...],"highlight","expect","autoCredit","humanHint","source","module"}`
+ * JSON: `{"id","title","text","targets":[...],"actions":[...],"menu","enter":[...],"highlight","expect","autoCredit","humanHint","source","module"}`
  * - `text` is the annotation body; `title` an optional short heading.
  * - `targets` are the controls to point at (the first one, or `highlight`, is the main anchor).
  * - `actions` are the ordered ops [TutorPipeline] plays for "Выполнить за меня" and matches the
  *   owner's own gestures against when `autoCredit` is true.
+ * - `menu` is the canonical x0x menu the step runs in (HOME, SONG, EDIT, SEQ, ARP, LFO, FX, GLO);
+ *   `enter` is the route of controls to press from the HOME root to reach it. Every auto-run step
+ *   is prefixed by [TutorPipeline.prologue] (reset to HOME + route to `menu`), so a step always
+ *   starts in the right menu even if the owner switched screens in between.
  */
 @Serializable
 data class TutorStep(
@@ -64,6 +68,10 @@ data class TutorStep(
     val autoCredit: Boolean = true,
     val humanHint: String? = null,
     val module: String = "",
+    /** Canonical target menu of the step, e.g. "EDIT" or "HOME"; null means HOME. */
+    val menu: String? = null,
+    /** Route from the HOME root to [menu] as control names ([] for HOME, ["HOME"] for SONG, ["EDIT"], ...). */
+    val enter: List<String> = emptyList(),
 ) {
     /** Legacy name for the same ordered actions (`demo` in old lessons and tests). */
     val demo: List<TutorAction> get() = actions
@@ -178,6 +186,30 @@ object Tutor {
     private fun clamp(v: Int?, lo: Int, hi: Int, def: Int): Int = (v ?: def).coerceIn(lo, hi)
 
     /**
+     * Canonicalizes a screen name from a lesson ("pattern", "mixer", "generator", "settings",
+     * "edit:1", "HOME") into one of [TutorPipeline.MENUS], or null when it is not a menu of x0x.
+     */
+    fun normalizeMenu(raw: String?): String? {
+        val s = raw?.trim()?.uppercase()?.replace("−", "-")?.replace("–", "-") ?: return null
+        if (s.isEmpty()) return null
+        val tail = s.substringAfterLast(':').substringAfterLast('/').trim()
+        for (c in listOf(tail, s)) {
+            TutorPipeline.MENUS.firstOrNull { it == c }?.let { return it }
+            when (c.replace(" ", "").replace("_", "").replace("-", "")) {
+                "PATTERN", "PATTERNS", "MAIN" -> return "HOME"
+                "SONGS", "ARRANGE", "ARRANGEMENT" -> return "SONG"
+                "PART", "PARTS", "SOUND", "SOUNDS", "TRACK", "KIT" -> return "EDIT"
+                "STEP", "STEPS", "SEQUENCER" -> return "SEQ"
+                "GEN", "GENERATOR", "GRID", "GRIDS", "TB3PO" -> return "ARP"
+                "MIX", "MIXER", "MASTER" -> return "LFO"
+                "REVERB", "DELAY", "EFFECTS", "EFFECT" -> return "FX"
+                "GLOBAL", "SETTING", "SETTINGS", "CONFIG" -> return "GLO"
+            }
+        }
+        return null
+    }
+
+    /**
      * Canonicalizes one raw action from a JSON step (or a legacy `demo` entry) into the schema's
      * press/turn/note/key shape, or null when it names no control the FM-1 has. Shared by
      * [sanitize] (data files, AI output) and [TutorPipeline] (when a step is used without sanitize).
@@ -285,6 +317,16 @@ object Tutor {
             val highlight = normalizeControl(raw.highlight) ?: targets.firstOrNull()
             val finalTargets = if (targets.isEmpty() && highlight != null) listOf(highlight) else targets
             val id = raw.id.trim().ifEmpty { "s${count + 1}" }
+            // Target menu: canonical name; a missing menu is derived from the last menu control in `enter`.
+            // `enter` is the route from the HOME root; HOME itself needs no route.
+            val rawEnter = raw.enter.mapNotNull { normalizeControl(it) }
+            val menu = normalizeMenu(raw.menu) ?: rawEnter.asReversed().firstNotNullOfOrNull { normalizeMenu(it) }
+            val enter = when {
+                menu == null -> emptyList()
+                menu == "HOME" -> emptyList()
+                rawEnter.isNotEmpty() -> rawEnter
+                else -> TutorPipeline.routeFor(menu)
+            }
             steps += TutorStep(
                 text = text.take(MAX_TEXT),
                 highlight = highlight,
@@ -297,6 +339,8 @@ object Tutor {
                 autoCredit = raw.autoCredit,
                 humanHint = raw.humanHint?.trim()?.takeIf { it.isNotEmpty() }?.take(MAX_TEXT),
                 module = raw.module.trim().take(MAX_TITLE),
+                menu = menu,
+                enter = enter,
             )
             count++
         }
@@ -335,6 +379,22 @@ object Tutor {
     private fun strings(o: JsonObject, key: String): List<String> =
         (o[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } } ?: emptyList()
 
+    /** A field that may be one string or an array of strings (e.g. `"enter":["EDIT"]` or `"enter":"EDIT"`). */
+    private fun stringOrStrings(o: JsonObject, key: String): List<String> {
+        val raw = o[key] ?: return emptyList()
+        return when (raw) {
+            is JsonArray -> raw.mapNotNull { e ->
+                when (e) {
+                    is JsonPrimitive -> e.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                    is JsonObject -> (e["key"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                    else -> null
+                }
+            }
+            is JsonPrimitive -> raw.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }?.let { listOf(it) } ?: emptyList()
+            else -> emptyList()
+        }
+    }
+
     private fun parseAction(o: JsonObject): TutorAction = TutorAction(
         op = str(o, "op") ?: str(o, "type"),
         id = int(o, "id"),
@@ -364,6 +424,8 @@ object Tutor {
             autoCredit = bool(o, "autoCredit") ?: bool(o, "autocredit") ?: true,
             humanHint = str(o, "humanHint") ?: str(o, "hint") ?: str(o, "human_hint"),
             module = str(o, "module") ?: module,
+            menu = str(o, "menu") ?: str(o, "screen"),
+            enter = stringOrStrings(o, "enter"),
         )
     }
 

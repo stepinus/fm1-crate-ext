@@ -1,0 +1,258 @@
+@file:OptIn(ExperimentalLayoutApi::class)
+
+package com.toonvank.crate
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import fm1.core.CatalogEntry
+import fm1.core.Fm1Capabilities
+import fm1.core.Fm1Target
+import fm1.core.Fm1Transport
+import fm1.core.LinkLost
+import fm1.core.MidiByteLink
+import fm1.core.PhysicalFm1Transport
+import fm1.core.SysexLink
+import fm1.core.TutorCourse
+import fm1.core.TutorOp
+import fm1.core.TutorPipeline
+import fm1.core.TutorRunner
+import fm1.core.TutorStep
+
+/**
+ * [Fm1Transport] over the running emulator ([EmuSession]): every op is accepted, the same calls
+ * the overlay's touch controls make (`key`/`turn`, ids as in [TutorPipeline]).
+ */
+class EmuFm1Transport(private val x: EmuSession) : Fm1Transport {
+    override val target: Fm1Target get() = Fm1Target.EMULATOR
+    override val capabilities: Fm1Capabilities = Fm1Capabilities(
+        buttons = true, encoders = true, keys = true, notes = true, transport = true, menuGuard = true,
+    )
+
+    override suspend fun press(id: Int, down: Boolean): Boolean {
+        x.key(id, down)
+        return true
+    }
+
+    override suspend fun turn(encoder: Int, clicks: Int): Boolean {
+        x.turn(encoder, clicks)
+        return true
+    }
+}
+
+/**
+ * [Fm1Transport] over the USB-MIDI link to a real FM-1. The x0x firmware is a class-compliant
+ * USB-MIDI device: it accepts real-time Start/Stop and notes on each part's channel, nothing else.
+ * So keyboard keys and PLAY work, while face buttons and encoders are reported as unsupported
+ * (never faked) — see [PhysicalFm1Transport] for the exact protocol and its firmware references.
+ */
+class PhysicalMidiTransport(
+    private val link: SysexLink,
+    channel: Int = 1,
+) : Fm1Transport {
+    private val midi = PhysicalFm1Transport(MidiByteLink { bytes -> link.send(bytes) }, channel = channel)
+
+    override val target: Fm1Target get() = midi.target
+    override val capabilities: Fm1Capabilities get() = midi.capabilities
+    val playing: Boolean get() = midi.playing
+
+    override suspend fun press(id: Int, down: Boolean): Boolean = try {
+        midi.press(id, down)
+    } catch (e: LinkLost) {
+        false
+    }
+
+    override suspend fun turn(encoder: Int, clicks: Int): Boolean = try {
+        midi.turn(encoder, clicks)
+    } catch (e: LinkLost) {
+        false
+    }
+
+    override suspend fun close() {
+        runCatching { link.close() }
+    }
+}
+
+/** The physical-FM-1 switch shown in Tutor settings and Settings. */
+@Composable
+fun TutorPhysicalPanel(vm: CrateViewModel) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Физический FM-1", style = MaterialTheme.typography.titleSmall)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Switch(checked = vm.tutorPhysical, onCheckedChange = vm::useTutorPhysical)
+            Text(if (vm.tutorPhysical) "Tutor играет на реальном FM-1 (USB-MIDI)" else "Tutor играет на эмуляторе", style = MaterialTheme.typography.bodyMedium)
+        }
+        if (vm.tutorPhysical) {
+            vm.tutorPhysicalStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton({ vm.connectPhysicalTutor() }, enabled = vm.tutorPhysicalTransport == null) { Text("Подключить") }
+                if (vm.tutorPhysicalTransport != null) OutlinedButton({ vm.disconnectPhysicalTutor() }) { Text("Отключить") }
+            }
+            Text(
+                "По USB-MIDI прошивка x0x принимает только ноты (клавиши 14–40 → MIDI 53–79 на канале 303A), Start/Stop (PLAY) и часы. " +
+                    "Кнопки меню и энкодеры она по MIDI не принимает, поэтому переход в меню шага и повороты ручек в физическом режиме " +
+                    "показываются как подсказка «сделай на устройстве».",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** What the owner must do by hand for the ops the physical unit ignored. */
+fun physicalManualHint(step: TutorStep, skipped: List<TutorOp>): String? {
+    if (skipped.isEmpty()) return null
+    val parts = ArrayList<String>()
+    if (skipped.any { it is TutorOp.Press && it.id in 0..13 }) {
+        val nav = (TutorPipeline.resetOps() + TutorPipeline.prologue(step).drop(TutorPipeline.RESET_ROUTE.size))
+            .filterIsInstance<TutorOp.Press>().map { it.label }
+        parts += "меню: ${nav.joinToString(" → ")}"
+    }
+    val buttons = skipped.filterIsInstance<TutorOp.Press>().filter { it.id in 0..13 && it.label !in TutorPipeline.MENUS }.map { it.label }.distinct()
+    if (buttons.isNotEmpty()) parts += "нажми на устройстве: ${buttons.joinToString(", ")}"
+    val knobs = skipped.filterIsInstance<TutorOp.Turn>().map { "${it.label} ${if (it.clicks >= 0) "+" else ""}${it.clicks}" }.distinct()
+    if (knobs.isNotEmpty()) parts += "поверни на устройстве: ${knobs.joinToString(", ")}"
+    val keys = skipped.filterIsInstance<TutorOp.Press>().filter { it.id in 14..40 }.map { it.label }.distinct()
+    if (keys.isNotEmpty()) parts += "клавиши: ${keys.joinToString(", ")}"
+    return if (parts.isEmpty()) null else "Сделай на FM-1 вручную — ${parts.joinToString(" · ")}"
+}
+
+/**
+ * Tutor on a real, physical FM-1: same lesson and steps, but played over USB-MIDI through
+ * [Fm1Transport] instead of the emulator. Every "Выполнить за меня" first runs
+ * [TutorPipeline.prologue] (reset to HOME + route to the step's menu) and then the step's actions.
+ * Because the x0x firmware has no MIDI navigation or CC, the prologue and button/knob ops are
+ * reported skipped and the owner gets exact manual instructions; notes and PLAY/Stop really are
+ * sent to the device. There is no reverse channel (x0x sends no button/knob events), so manual
+ * steps are credited by pressing Next, not by gesture detection.
+ */
+@Composable
+fun TutorPhysicalStage(vm: CrateViewModel, e: CatalogEntry?, course: TutorCourse) {
+    val steps = remember(course) { course.steps }
+    if (steps.isEmpty()) return
+    val idx = vm.tutorIndex.coerceIn(0, steps.lastIndex)
+    val step = steps[idx]
+    val last = idx == steps.lastIndex
+    val menu = TutorPipeline.targetMenu(step)
+    val prologue = remember(step) { TutorPipeline.prologue(step) }
+    val autoOps = remember(step) { TutorPipeline.autoOps(step) }
+    val transport = vm.tutorPhysicalTransport
+
+    var running by remember(idx) { mutableStateOf(false) }
+    var applied by remember(idx) { mutableStateOf<String?>(null) }
+    var hint by remember(idx) { mutableStateOf<String?>(null) }
+    var runKey by remember(idx) { mutableIntStateOf(0) }
+
+    LaunchedEffect(transport, idx, runKey) {
+        val t = transport ?: return@LaunchedEffect
+        if (runKey <= 0) return@LaunchedEffect
+        running = true; applied = null; hint = null
+        try {
+            val result = TutorRunner(t).run(autoOps)
+            applied = if (result.played.isEmpty()) "По MIDI ничего не отправлено"
+            else "Отправлено на FM-1: ${TutorPipeline.describe(result.played)}"
+            hint = physicalManualHint(step, result.skipped)
+        } catch (e: LinkLost) {
+            vm.disconnectPhysicalTutor()
+        } finally {
+            running = false
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).systemBarsPadding().padding(horizontal = 14.dp).padding(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            IconButton(vm::back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+            Column(Modifier.weight(1f)) {
+                Text("Tutor · физический FM-1", style = MaterialTheme.typography.titleLarge)
+                if (e != null) Text(e.name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+            Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                Text("${idx + 1} / ${steps.size}", Modifier.padding(horizontal = 9.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
+            }
+            IconButton({ vm.tutorRestart() }) { Icon(Icons.Rounded.RestartAlt, "Start over") }
+        }
+
+        Panel(Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(if (transport != null) Icons.Rounded.Cable else Icons.Rounded.LinkOff, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                Text(vm.tutorPhysicalStatus ?: if (transport != null) "FM-1 подключён" else "FM-1 не подключён", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            }
+            Text("Шаг идёт в меню: $menu", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text(
+                "Перед действиями шага движок всегда сбрасывает устройство в HOME и ведёт в это меню" +
+                    (if (menu == "HOME") " (HOME → SEQ → HOME)." else " (${(TutorPipeline.resetOps() + prologue.drop(TutorPipeline.RESET_ROUTE.size)).filterIsInstance<TutorOp.Press>().joinToString(" → ") { it.label }}).") +
+                    " Так шаг начинается с нужного экрана, даже если ты ушёл в другое меню или открыт список/вопрос.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (transport == null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button({ vm.connectPhysicalTutor() }) { Text("Подключить FM-1") }
+                    Text("или переключись на эмулятор в настройках Tutor", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+
+        Panel(Modifier.fillMaxWidth()) {
+            Text(step.module.ifBlank { course.title }, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+            if (step.title.isNotBlank()) Text(step.title, style = MaterialTheme.typography.titleMedium)
+            Text(step.text, style = MaterialTheme.typography.bodyMedium)
+            if (!step.expect.isNullOrBlank()) Text("Ожидаем: ${step.expect}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!step.humanHint.isNullOrBlank()) Text("Подсказка: ${step.humanHint}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            step.source?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1) }
+            if (TutorPipeline.ops(step).isNotEmpty()) {
+                Text("Действия шага: ${TutorPipeline.describe(TutorPipeline.ops(step))}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (running) CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 2.dp)
+                Text(
+                    when {
+                        running -> "Отправляю на FM-1…"
+                        applied != null -> applied.orEmpty()
+                        autoOps.isNotEmpty() -> "Сделай сам на FM-1 или «Выполнить за меня»"
+                        else -> "Прочитай и нажми Next"
+                    },
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            if (autoOps.isNotEmpty()) {
+                FilledTonalButton(
+                    { if (transport != null && !running) runKey++ },
+                    enabled = transport != null && !running,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Rounded.TouchApp, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Выполнить за меня")
+                }
+            }
+            hint?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+        }
+
+        Panel(Modifier.fillMaxWidth()) {
+            Text(
+                "Обратной связи по кнопкам нет: x0x не отправляет нажатия кнопок и повороты ручек по MIDI, поэтому ручной шаг засчитывается кнопкой Next, а не автоматически.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton({ vm.tutorMove(-1) }, enabled = idx > 0, modifier = Modifier.weight(1f)) { Text("Back") }
+            Button({ if (last) vm.tutorRestart() else vm.tutorMove(1) }, modifier = Modifier.weight(2f)) { Text(if (last) "Finish · start over" else "Next") }
+        }
+
+        Text("Цель обучения", style = MaterialTheme.typography.titleSmall)
+        TutorGoalPicker(vm.tutorGoal, { vm.chooseTutorGoal(it) })
+    }
+}
