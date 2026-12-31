@@ -151,9 +151,13 @@ class MultiCatalogRepository(
         val due = sources.filter { s ->
             if (!s.enabled) return@filter false
             if (only != null && s.id !in only) return@filter false
-            val last = metas[s.id]?.lastAttempt ?: 0L
+            val m = metas[s.id]
+            val last = m?.lastAttempt ?: 0L
             when {
                 last == 0L -> true
+                // A failed read must never lock the source out for its whole interval: the next
+                // start, "Try again" or refresh has to be able to reach it again.
+                m?.error != null -> true
                 force && !s.isHub -> true
                 else -> time - last >= s.minAgeMs
             }

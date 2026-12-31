@@ -86,6 +86,7 @@ fun Root(vm: CrateViewModel) {
                 }
                 is Screen.Detail -> DetailScreen(vm, s.id)
                 is Screen.Preview -> PreviewScreen(vm, s)
+                is Screen.Tutor -> TutorScreen(vm, s.id)
                 Screen.Dig -> DigScreen(vm)
                 Screen.Settings -> SettingsScreen(vm)
             }

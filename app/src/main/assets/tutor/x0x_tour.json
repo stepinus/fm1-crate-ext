@@ -1,0 +1,256 @@
+{
+  "firmware": "X0X",
+  "goal": "other",
+  "title": "X0X: полный обзор за 10 минут",
+  "steps": [
+    {
+      "id": "tour-01",
+      "module": "Знакомство с X0X",
+      "title": "Что умеет X0X",
+      "text": "X0X превращает FM-1 в грувбокс: 909, 808, две 303 и брейкбит играют одновременно в стерео. Партия выбирается ручкой ALGO, белые клавиши — это шаги 1–16 (на HOME — паттерны), чёрные клавиши — дорожки барабанов, слайсы брейка и мьюты партий.",
+      "targets": ["ALGO", "KEY"],
+      "menu": "HOME",
+      "enter": [],
+      "actions": [],
+      "expect": "На экране 909, паттерн пустой, нижний ряд клавиш показывает шаги.",
+      "autoCredit": false,
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "tour-02",
+      "module": "Знакомство с X0X",
+      "title": "Выбери бас-бочку 909",
+      "text": "Партия 909 уже выбрана. Чёрная клавиша 1 выбирает BD — бас-бочку; при выборе во время игры она не звучит, чтобы случайно не добавить лишний удар.",
+      "targets": ["KEY"],
+      "menu": "HOME",
+      "enter": [],
+      "actions": [
+        {"op": "key", "id": 15, "label": "BLACK 1", "holdMs": 80, "gapMs": 260}
+      ],
+      "expect": "На дисплее выбран BD (кик 909).",
+      "autoCredit": true,
+      "humanHint": "Чёрная клавиша 1 — это F#3, первая чёрная слева.",
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "tour-03",
+      "module": "Знакомство с X0X",
+      "title": "Четыре удара кика",
+      "text": "Поставь кик на шаги 1, 5, 9 и 13 — белые клавиши 1, 5, 9, 13. Повторное нажатие снимает удар, так что всегда можно исправить.",
+      "targets": ["KEY"],
+      "menu": "HOME",
+      "enter": [],
+      "actions": [
+        {"op": "key", "id": 14, "label": "WHITE 1", "holdMs": 70, "gapMs": 180},
+        {"op": "key", "id": 21, "label": "WHITE 5", "holdMs": 70, "gapMs": 180},
+        {"op": "key", "id": 28, "label": "WHITE 9", "holdMs": 70, "gapMs": 180},
+        {"op": "key", "id": 35, "label": "WHITE 13", "holdMs": 70, "gapMs": 220}
+      ],
+      "expect": "Четыре шага кика горят на сетке.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "tour-04",
+      "module": "Знакомство с X0X",
+      "title": "Запусти паттерн",
+      "text": "Нажми PLAY. Кик зазвучит на каждую четверть.",
+      "targets": ["PLAY"],
+      "menu": "HOME",
+      "enter": [],
+      "actions": [
+        {"op": "press", "id": 12, "label": "PLAY", "holdMs": 120, "gapMs": 350}
+      ],
+      "expect": "PLAY горит, слышен ровный кик 4-on-the-floor.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "tour-05",
+      "module": "Знакомство с X0X",
+      "title": "Добавь клэп",
+      "text": "Чёрная клавиша 7 — CP (клэп). Поставь его на белые клавиши 5 и 13 (шаги 5 и 13).",
+      "targets": ["KEY"],
+      "menu": "HOME",
+      "enter": [],
+      "actions": [
+        {"op": "key", "id": 29, "label": "BLACK 7", "holdMs": 70, "gapMs": 200},
+        {"op": "key", "id": 21, "label": "WHITE 5", "holdMs": 70, "gapMs": 180},
+        {"op": "key", "id": 35, "label": "WHITE 13", "holdMs": 70, "gapMs": 200}
+      ],
+      "expect": "Клэп звучит на второй и четвёртой четверти вместе с киком.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "tour-06",
+      "module": "Знакомство с X0X",
+      "title": "Открытый хэт на офбит",
+      "text": "Чёрная клавиша 9 — OH (открытый хэт). Поставь его на белые клавиши 3, 7, 11 и 15 — это офбит между четвертями.",
+      "targets": ["KEY"],
+      "menu": "HOME",
+      "enter": [],
+      "actions": [
+        {"op": "key", "id": 34, "label": "BLACK 9", "holdMs": 70, "gapMs": 200},
+        {"op": "key", "id": 18, "label": "WHITE 3", "holdMs": 70, "gapMs": 160},
+        {"op": "key", "id": 25, "label": "WHITE 7", "holdMs": 70, "gapMs": 160},
+        {"op": "key", "id": 32, "label": "WHITE 11", "holdMs": 70, "gapMs": 160},
+        {"op": "key", "id": 38, "label": "WHITE 15", "holdMs": 70, "gapMs": 200}
+      ],
+      "expect": "Хэт шипит между ударами кика, грув оживает.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "tour-07",
+      "module": "303 и брейк",
+      "title": "Линия 303A через ARP",
+      "text": "Поверни ALGO на два щелчка по часовой до 303A. Нажми ARP — TB-3PO напишет линию; OCT+ генерирует новый вариант, OCT- меняет текущий.",
+      "targets": ["ALGO", "ARP", "OCT+"],
+      "menu": "ARP",
+      "enter": ["ARP"],
+      "actions": [
+        {"op": "turn", "id": 1, "label": "ALGO", "clicks": 2, "gapMs": 300},
+        {"op": "press", "id": 10, "label": "ARP", "holdMs": 80, "gapMs": 220},
+        {"op": "press", "id": 1, "label": "OCT+", "holdMs": 80, "gapMs": 260},
+        {"op": "press", "id": 1, "label": "OCT+", "holdMs": 80, "gapMs": 260}
+      ],
+      "expect": "303A играет кислотную линию в унисон с ритмом.",
+      "autoCredit": true,
+      "humanHint": "Если линия не нравится, жми OCT+ ещё — generator выдаёт новый вариант.",
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "tour-08",
+      "module": "303 и брейк",
+      "title": "Характер 303: фильтр и резонанс",
+      "text": "Нажми EDIT — откроется звук партии. K1 закрывает и открывает фильтр, K2 задаёт резонанс. Крути медленно, чтобы слышать каждый шаг.",
+      "targets": ["EDIT", "K1", "K2"],
+      "menu": "EDIT",
+      "enter": ["EDIT"],
+      "actions": [
+        {"op": "press", "id": 6, "label": "EDIT", "holdMs": 80, "gapMs": 220},
+        {"op": "turn", "id": 2, "label": "K1", "clicks": 3, "gapMs": 260},
+        {"op": "turn", "id": 3, "label": "K2", "clicks": 2, "gapMs": 280}
+      ],
+      "expect": "Звук 303 стал ярче и резче.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "tour-09",
+      "module": "303 и брейк",
+      "title": "Добавь брейк",
+      "text": "Поверни ALGO ещё на два щелчка до BREAK. Нажми белые клавиши 1–16, чтобы брейк играл через весь бар; здесь показаны первые восемь.",
+      "targets": ["ALGO", "KEY"],
+      "menu": "HOME",
+      "enter": [],
+      "actions": [
+        {"op": "turn", "id": 1, "label": "ALGO", "clicks": 2, "gapMs": 300},
+        {"op": "key", "id": 14, "label": "WHITE 1", "holdMs": 60, "gapMs": 120},
+        {"op": "key", "id": 16, "label": "WHITE 2", "holdMs": 60, "gapMs": 120},
+        {"op": "key", "id": 18, "label": "WHITE 3", "holdMs": 60, "gapMs": 120},
+        {"op": "key", "id": 20, "label": "WHITE 4", "holdMs": 60, "gapMs": 120},
+        {"op": "key", "id": 21, "label": "WHITE 5", "holdMs": 60, "gapMs": 120},
+        {"op": "key", "id": 23, "label": "WHITE 6", "holdMs": 60, "gapMs": 120},
+        {"op": "key", "id": 25, "label": "WHITE 7", "holdMs": 60, "gapMs": 120},
+        {"op": "key", "id": 26, "label": "WHITE 8", "holdMs": 60, "gapMs": 180}
+      ],
+      "expect": "Брейк слышен поверх кика и 303.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "tour-10",
+      "module": "303 и брейк",
+      "title": "Мьют партии",
+      "text": "Нажми HOME — экран паттерна со всеми пятью партиями. Чёрные клавиши 1–5 запускают мьют партий; чёрная клавиша 5 — это BREAK.",
+      "targets": ["HOME", "KEY"],
+      "menu": "HOME",
+      "enter": [],
+      "actions": [
+        {"op": "press", "id": 8, "label": "HOME", "holdMs": 80, "gapMs": 260},
+        {"op": "key", "id": 24, "label": "BLACK 5", "holdMs": 70, "gapMs": 320}
+      ],
+      "expect": "Брейк замолчал, остальные партии играют; повторный мьют вернёт его.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "tour-11",
+      "module": "Запись и песня",
+      "title": "Запиши движение фильтра",
+      "text": "ALGO верни на 303A (два щелчка против часовой), открой EDIT и нажми REC. Крути K1 плавно один-два бара, затем снова REC. Свип теперь играет при каждом повторе паттерна.",
+      "targets": ["ALGO", "EDIT", "REC", "K1"],
+      "menu": "EDIT",
+      "enter": ["EDIT"],
+      "actions": [
+        {"op": "turn", "id": 1, "label": "ALGO", "clicks": -2, "gapMs": 300},
+        {"op": "press", "id": 6, "label": "EDIT", "holdMs": 80, "gapMs": 200},
+        {"op": "press", "id": 13, "label": "REC", "holdMs": 80, "gapMs": 260},
+        {"op": "turn", "id": 2, "label": "K1", "clicks": 2, "gapMs": 280},
+        {"op": "press", "id": 13, "label": "REC", "holdMs": 80, "gapMs": 220}
+      ],
+      "expect": "REC горит во время движения K1 и гаснет после записи.",
+      "autoCredit": true,
+      "humanHint": "Короче и музыкальнее — один медленный проход K1 за бар.",
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "tour-12",
+      "module": "Запись и песня",
+      "title": "Скопируй паттерн во второй",
+      "text": "На HOME удерживай SAVE и нажми белую клавишу 2 — паттерн 1 скопируется во 2. Затем нажми белую клавишу 2, чтобы переключиться; паттерн сменится на следующем баре. Добавь в копию снейр (чёрная клавиша 2, белые 14–16) как филл.",
+      "targets": ["HOME", "SAVE", "KEY"],
+      "menu": "HOME",
+      "enter": [],
+      "actions": [
+        {"op": "press", "id": 8, "label": "HOME", "holdMs": 80, "gapMs": 220},
+        {"op": "key", "id": 16, "label": "WHITE 2", "holdMs": 70, "gapMs": 300},
+        {"op": "key", "id": 17, "label": "BLACK 2", "holdMs": 70, "gapMs": 200}
+      ],
+      "expect": "Загорелся паттерн 2; паттерн 1 остался нетронутым.",
+      "autoCredit": false,
+      "humanHint": "Копирование — это удержание SAVE + белая клавиша 2; одиночное нажатие белой 2 просто переключает паттерн. Филл: чёрная 2 (снейр), затем белые 14, 15, 16.",
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "tour-13",
+      "module": "Запись и песня",
+      "title": "Собери песню",
+      "text": "Останови PLAY и нажми HOME дважды — откроется SONG. Белые клавиши записывают бары: нажми 1, 1, 1 и 2 — три бара первого паттерна и один бар второго. PLAY проиграет песню.",
+      "targets": ["HOME", "PLAY", "KEY"],
+      "menu": "SONG",
+      "enter": ["HOME"],
+      "actions": [
+        {"op": "press", "id": 12, "label": "PLAY", "holdMs": 90, "gapMs": 260},
+        {"op": "press", "id": 8, "label": "HOME", "holdMs": 80, "gapMs": 200},
+        {"op": "press", "id": 8, "label": "HOME", "holdMs": 80, "gapMs": 240},
+        {"op": "key", "id": 14, "label": "WHITE 1", "holdMs": 70, "gapMs": 140},
+        {"op": "key", "id": 14, "label": "WHITE 1", "holdMs": 70, "gapMs": 140},
+        {"op": "key", "id": 14, "label": "WHITE 1", "holdMs": 70, "gapMs": 140},
+        {"op": "key", "id": 16, "label": "WHITE 2", "holdMs": 70, "gapMs": 260},
+        {"op": "press", "id": 12, "label": "PLAY", "holdMs": 100, "gapMs": 320}
+      ],
+      "expect": "На SONG четыре бара: 1, 1, 1, 2; звучит мини-трек.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "tour-14",
+      "module": "Запись и песня",
+      "title": "Сохрани проект",
+      "text": "Останови PLAY и нажми SAVE. X0X сохраняет звуки, 32 паттерна, песню, движения ручек и темп; автозапись также срабатывает через несколько секунд после остановки.",
+      "targets": ["SAVE", "PLAY"],
+      "menu": "HOME",
+      "enter": [],
+      "actions": [
+        {"op": "press", "id": 12, "label": "PLAY", "holdMs": 90, "gapMs": 220},
+        {"op": "press", "id": 9, "label": "SAVE", "holdMs": 90, "gapMs": 260}
+      ],
+      "expect": "Серая точка изменений исчезла или появилось AUTOSAVED.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    }
+  ]
+}

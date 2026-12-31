@@ -1,0 +1,361 @@
+{
+  "firmware": "X0X",
+  "goal": "production",
+  "title": "X0X PRODUCTION: сделать трек с нуля",
+  "steps": [
+    {
+      "id": "prod-01",
+      "module": "План и звук",
+      "title": "Маршрут трека",
+      "text": "Сделаем короткий house/techno-трек: сначала тембры (саунд-дизайн), затем ритм и грув, бас и аккорды на 303, потом брейк и перкуссия, автоматизация и микс, в конце — аранжировка в SONG. Всё живёт в одном проекте X0X: 32 паттерна, 5 партий, один SONG.",
+      "targets": ["ALGO", "HOME", "SAVE"],
+      "menu": "HOME",
+      "enter": [],
+      "actions": [],
+      "expect": "X0X на старте открывает 909 с пустым паттерном.",
+      "autoCredit": false,
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "prod-02",
+      "module": "План и звук",
+      "title": "Тембр кика 909",
+      "text": "На 909 выбери чёрной 1 BD (кик) и нажми EDIT. K1–K4 меняют параметры выбранного трека: подбери тон и длину кика так, чтобы он держал низ и не съедал место под бас.",
+      "targets": ["EDIT", "K1", "K2"],
+      "menu": "EDIT",
+      "enter": ["EDIT"],
+      "actions": [
+        {"op": "key", "id": 15, "label": "BLACK 1", "holdMs": 70, "gapMs": 180},
+        {"op": "press", "id": 6, "label": "EDIT", "holdMs": 80, "gapMs": 220},
+        {"op": "turn", "id": 2, "label": "K1", "clicks": 2, "gapMs": 260},
+        {"op": "turn", "id": 3, "label": "K2", "clicks": 2, "gapMs": 280}
+      ],
+      "expect": "Кик звучит плотно и коротко; EDIT показывает звук трека BD.",
+      "autoCredit": true,
+      "humanHint": "Держи ENV и крути ручку, чтобы вернуть параметр к значению по умолчанию.",
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "prod-03",
+      "module": "План и звук",
+      "title": "Ритм-скелет",
+      "text": "Поставь кик на белые 1, 5, 9, 13. Затем чёрной 8 выбери CH и добавь закрытые хэты на «и»: белые 2, 4, 6, 8, 10, 12, 14, 16. Нажми PLAY и послушай пульс.",
+      "targets": ["KEY", "PLAY"],
+      "menu": "HOME",
+      "enter": [],
+      "actions": [
+        {"op": "key", "id": 14, "label": "WHITE 1", "holdMs": 60, "gapMs": 130},
+        {"op": "key", "id": 21, "label": "WHITE 5", "holdMs": 60, "gapMs": 130},
+        {"op": "key", "id": 28, "label": "WHITE 9", "holdMs": 60, "gapMs": 130},
+        {"op": "key", "id": 35, "label": "WHITE 13", "holdMs": 60, "gapMs": 180},
+        {"op": "key", "id": 31, "label": "BLACK 8", "holdMs": 70, "gapMs": 160},
+        {"op": "key", "id": 16, "label": "WHITE 2", "holdMs": 60, "gapMs": 120},
+        {"op": "key", "id": 23, "label": "WHITE 6", "holdMs": 60, "gapMs": 120},
+        {"op": "key", "id": 30, "label": "WHITE 10", "holdMs": 60, "gapMs": 120},
+        {"op": "key", "id": 37, "label": "WHITE 14", "holdMs": 60, "gapMs": 180},
+        {"op": "press", "id": 12, "label": "PLAY", "holdMs": 100, "gapMs": 320}
+      ],
+      "expect": "Ровный 4-on-floor кик с шумом шестнадцатых.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "prod-04",
+      "module": "Грув",
+      "title": "Офбит-хэт и клэп",
+      "text": "Чёрная 9 — OH: поставь на белые 3, 7, 11, 15. Чёрная 7 — CP: поставь на белые 5 и 13. Получился классический house-паттерн: кик на четверти, клэп на 2 и 4, открытый хэт на офбит.",
+      "targets": ["KEY"],
+      "menu": "HOME",
+      "enter": [],
+      "actions": [
+        {"op": "key", "id": 34, "label": "BLACK 9", "holdMs": 70, "gapMs": 160},
+        {"op": "key", "id": 18, "label": "WHITE 3", "holdMs": 60, "gapMs": 120},
+        {"op": "key", "id": 25, "label": "WHITE 7", "holdMs": 60, "gapMs": 120},
+        {"op": "key", "id": 32, "label": "WHITE 11", "holdMs": 60, "gapMs": 120},
+        {"op": "key", "id": 38, "label": "WHITE 15", "holdMs": 60, "gapMs": 160},
+        {"op": "key", "id": 29, "label": "BLACK 7", "holdMs": 70, "gapMs": 160},
+        {"op": "key", "id": 21, "label": "WHITE 5", "holdMs": 60, "gapMs": 120},
+        {"op": "key", "id": 35, "label": "WHITE 13", "holdMs": 60, "gapMs": 180}
+      ],
+      "expect": "Грув стал плотнее, 2 и 4 держит клэп.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "prod-05",
+      "module": "Грув",
+      "title": "Свинг и перкуссия",
+      "text": "На HOME K2 добавляет свинг — начни с малого, чтобы хэты качались. Для перкуссии выбери 909: чёрная 6 (RS) на белые 2 и 10, чёрная 10 (CR) на белую 16. Так паттерн перестанет быть прямым.",
+      "targets": ["HOME", "K2", "KEY"],
+      "menu": "HOME",
+      "enter": [],
+      "actions": [
+        {"op": "press", "id": 8, "label": "HOME", "holdMs": 80, "gapMs": 160},
+        {"op": "turn", "id": 3, "label": "K2", "clicks": 1, "gapMs": 260},
+        {"op": "key", "id": 27, "label": "BLACK 6", "holdMs": 70, "gapMs": 160},
+        {"op": "key", "id": 16, "label": "WHITE 2", "holdMs": 60, "gapMs": 120},
+        {"op": "key", "id": 30, "label": "WHITE 10", "holdMs": 60, "gapMs": 140},
+        {"op": "key", "id": 36, "label": "BLACK 10", "holdMs": 70, "gapMs": 160},
+        {"op": "key", "id": 40, "label": "WHITE 16", "holdMs": 60, "gapMs": 180}
+      ],
+      "expect": "Хэты слегка качаются, добавились лёгкие перкуссионные акценты.",
+      "autoCredit": true,
+      "humanHint": "HOME — экран паттерна; свинг на нём крутится K2, мьюты партий — чёрные 1–5.",
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "prod-06",
+      "module": "Грув",
+      "title": "808: снейр и саб",
+      "text": "Переключись на 808: от 909 поверни ALGO на один щелчок по часовой. Чёрная 2 — снейр 808, поставь на белые 9 и 15. Чёрная 1 — бас-барабан 808: добавь на белые 3 и 11 для низкого подклада.",
+      "targets": ["ALGO", "KEY"],
+      "menu": "HOME",
+      "enter": [],
+      "actions": [
+        {"op": "turn", "id": 1, "label": "ALGO", "clicks": 1, "gapMs": 280},
+        {"op": "key", "id": 17, "label": "BLACK 2", "holdMs": 70, "gapMs": 160},
+        {"op": "key", "id": 28, "label": "WHITE 9", "holdMs": 60, "gapMs": 120},
+        {"op": "key", "id": 38, "label": "WHITE 15", "holdMs": 60, "gapMs": 160},
+        {"op": "key", "id": 15, "label": "BLACK 1", "holdMs": 70, "gapMs": 160},
+        {"op": "key", "id": 18, "label": "WHITE 3", "holdMs": 60, "gapMs": 120},
+        {"op": "key", "id": 32, "label": "WHITE 11", "holdMs": 60, "gapMs": 180}
+      ],
+      "expect": "808 добавляет низ и снейр-ответы; 909 остаётся на месте.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "prod-07",
+      "module": "Бас и аккорды",
+      "title": "Бас-линия 303A",
+      "text": "ALGO ещё на два щелчка — 303A. Нажми ARP (TB-3PO) и OCT+, чтобы получить линию. Затем EDIT: K1 — срез фильтра, K2 — резонанс. Для баса держи фильтр ниже, а резонанс умеренным.",
+      "targets": ["ALGO", "ARP", "EDIT", "K1"],
+      "menu": "EDIT",
+      "enter": ["EDIT"],
+      "actions": [
+        {"op": "turn", "id": 1, "label": "ALGO", "clicks": 2, "gapMs": 280},
+        {"op": "press", "id": 10, "label": "ARP", "holdMs": 80, "gapMs": 220},
+        {"op": "press", "id": 1, "label": "OCT+", "holdMs": 80, "gapMs": 240},
+        {"op": "press", "id": 6, "label": "EDIT", "holdMs": 80, "gapMs": 200},
+        {"op": "turn", "id": 2, "label": "K1", "clicks": 2, "gapMs": 260},
+        {"op": "turn", "id": 3, "label": "K2", "clicks": 1, "gapMs": 260}
+      ],
+      "expect": "303A держит басовую линию под кик.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "prod-08",
+      "module": "Бас и аккорды",
+      "title": "Аккорды/стабы на 303B",
+      "text": "ALGO ещё на один щелчок — 303B. Нажми ARP и OCT+, чтобы получить вторую линию. EDIT: подними K1 повыше и добавь K2 резонанса — 303B звучит как стаб-аккорд поверх баса.",
+      "targets": ["ALGO", "ARP", "EDIT", "K1"],
+      "menu": "EDIT",
+      "enter": ["EDIT"],
+      "actions": [
+        {"op": "turn", "id": 1, "label": "ALGO", "clicks": 1, "gapMs": 260},
+        {"op": "press", "id": 10, "label": "ARP", "holdMs": 80, "gapMs": 220},
+        {"op": "press", "id": 1, "label": "OCT+", "holdMs": 80, "gapMs": 240},
+        {"op": "press", "id": 6, "label": "EDIT", "holdMs": 80, "gapMs": 200},
+        {"op": "turn", "id": 2, "label": "K1", "clicks": 3, "gapMs": 260},
+        {"op": "turn", "id": 3, "label": "K2", "clicks": 2, "gapMs": 280}
+      ],
+      "expect": "Высокая линия дополняет бас, трек стал музыкальнее.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "prod-09",
+      "module": "Бас и аккорды",
+      "title": "Своя нота на шаге 303",
+      "text": "Выбери 303 и нажми SEQ — экран шагов партии. Удерживая белый шаг и крутя K1, задаёшь ему ноту. Так можно поправить автолинию: например, поднять или опустить одну ноту, чтобы она шла по гармонии.",
+      "targets": ["SEQ", "K1", "KEY"],
+      "menu": "SEQ",
+      "enter": ["SEQ"],
+      "actions": [
+        {"op": "press", "id": 11, "label": "SEQ", "holdMs": 80, "gapMs": 220},
+        {"op": "turn", "id": 2, "label": "K1", "clicks": 2, "gapMs": 280}
+      ],
+      "expect": "SEQ показывает сетку шагов 303; нота выбранного шага изменилась.",
+      "autoCredit": false,
+      "humanHint": "Удерживай белую клавишу шага и крути K1, чтобы менять ноту; зажми ещё один шаг дальше — нота станет длиннее.",
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "prod-10",
+      "module": "Бас и аккорды",
+      "title": "Длина 32–64 шага",
+      "text": "На SEQ у 303 есть LENGTH: поверни K1 по часовой, чтобы увеличить длину до 32 или 64 шагов. OCT+ показывает следующую страницу шагов 17–64 — длинная линия делает бас более живым.",
+      "targets": ["SEQ", "K1", "OCT+"],
+      "menu": "SEQ",
+      "enter": ["SEQ"],
+      "actions": [
+        {"op": "press", "id": 11, "label": "SEQ", "holdMs": 80, "gapMs": 200},
+        {"op": "turn", "id": 2, "label": "K1", "clicks": 3, "gapMs": 280},
+        {"op": "press", "id": 1, "label": "OCT+", "holdMs": 80, "gapMs": 260}
+      ],
+      "expect": "LENGTH вырос (до 64 максимум), OCT+ открыл вторую страницу шагов.",
+      "autoCredit": false,
+      "humanHint": "LENGTH свой у каждой партии: у 909, 808 и 303 он задаётся на их экране SEQ.",
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "prod-11",
+      "module": "Вариации",
+      "title": "Акценты и слайды",
+      "text": "Акцент: удерживай ENV и нажми белый шаг — он зазвучит ярче. Слайд на 303: удерживай LFO и нажми клавишу-шаг — нота скользит в следующую. Пара акцентов и слайдов превращает ровную линию в кислотную.",
+      "targets": ["ENV", "LFO", "KEY"],
+      "menu": "HOME",
+      "enter": [],
+      "actions": [],
+      "expect": "Акцентированные шаги громче, у 303 слышны слайды.",
+      "autoCredit": false,
+      "humanHint": "ENV + белая клавиша — акцент; LFO + клавиша на 303 — слайд.",
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "prod-12",
+      "module": "Вариации",
+      "title": "Вероятность и p-lock",
+      "text": "Чтобы паттерн не приедался, дай отдельным шагам вероятность: удерживай шаг и крути SELECT — часть нот будет играть не каждый бар. А на EDIT удерживай шаг и крути ручку, чтобы дать шагу собственную настройку звука (p-lock).",
+      "targets": ["SELECT", "EDIT", "KEY"],
+      "menu": "EDIT",
+      "enter": ["EDIT"],
+      "actions": [],
+      "expect": "На SEQ у шагов видны значения вероятности; p-lock меняет звук только выбранного шага.",
+      "autoCredit": false,
+      "humanHint": "Вероятность — hold шага + SELECT; p-lock — hold шага + ручка на EDIT.",
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "prod-13",
+      "module": "Вариации",
+      "title": "Брейк как слой",
+      "text": "Поверни ALGO с 303B на один щелчок — BREAK. Нажми белые 1–16: брейк играет через бар. В треке он может быть припевным слоем или переходом; потом приглуши его на HOME чёрной 5.",
+      "targets": ["ALGO", "KEY"],
+      "menu": "HOME",
+      "enter": [],
+      "actions": [
+        {"op": "turn", "id": 1, "label": "ALGO", "clicks": 1, "gapMs": 260},
+        {"op": "key", "id": 14, "label": "WHITE 1", "holdMs": 60, "gapMs": 100},
+        {"op": "key", "id": 16, "label": "WHITE 2", "holdMs": 60, "gapMs": 100},
+        {"op": "key", "id": 18, "label": "WHITE 3", "holdMs": 60, "gapMs": 100},
+        {"op": "key", "id": 20, "label": "WHITE 4", "holdMs": 60, "gapMs": 100},
+        {"op": "key", "id": 21, "label": "WHITE 5", "holdMs": 60, "gapMs": 100},
+        {"op": "key", "id": 23, "label": "WHITE 6", "holdMs": 60, "gapMs": 100},
+        {"op": "key", "id": 25, "label": "WHITE 7", "holdMs": 60, "gapMs": 100},
+        {"op": "key", "id": 26, "label": "WHITE 8", "holdMs": 60, "gapMs": 100},
+        {"op": "key", "id": 28, "label": "WHITE 9", "holdMs": 60, "gapMs": 100},
+        {"op": "key", "id": 30, "label": "WHITE 10", "holdMs": 60, "gapMs": 140}
+      ],
+      "expect": "Брейк звучит слоем; на HOME его можно замьютить чёрной 5.",
+      "autoCredit": true,
+      "humanHint": "Добей белые 11–16 для целого бара.",
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "prod-14",
+      "module": "Микс",
+      "title": "Микшер партий",
+      "text": "Нажми LFO и листай до PARTS. Чёрные 1–5 выбирают партию (909, 808, 303A, 303B, BREAK); K1 — громкость, K3 — реверб, K4 — дилей. Убери лишний низ у 808, подними 303A на пару дБ относительно кика.",
+      "targets": ["LFO", "K1", "K3", "K4"],
+      "menu": "LFO",
+      "enter": ["LFO"],
+      "actions": [
+        {"op": "press", "id": 5, "label": "LFO", "holdMs": 80, "gapMs": 240},
+        {"op": "key", "id": 19, "label": "BLACK 3", "holdMs": 70, "gapMs": 180},
+        {"op": "turn", "id": 2, "label": "K1", "clicks": 1, "gapMs": 240},
+        {"op": "turn", "id": 4, "label": "K3", "clicks": 2, "gapMs": 240},
+        {"op": "turn", "id": 5, "label": "K4", "clicks": 1, "gapMs": 240}
+      ],
+      "expect": "Баланс партий выровнен, у 303A появились реверб и дилей.",
+      "autoCredit": false,
+      "humanHint": "LFO жми несколько раз до PARTS; чёрные 1–5 — выбор партии в микшере.",
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "prod-15",
+      "module": "Микс",
+      "title": "FX-шина: реверб и дилей",
+      "text": "FX открывает общие реверб и дилей. Сначала поставь короткий дилей, потом добавь реверб — эффекты должны соединять партии, а не размывать кик.",
+      "targets": ["FX", "K1", "K2"],
+      "menu": "FX",
+      "enter": ["FX"],
+      "actions": [
+        {"op": "press", "id": 2, "label": "FX", "holdMs": 80, "gapMs": 220},
+        {"op": "turn", "id": 2, "label": "K1", "clicks": 2, "gapMs": 240},
+        {"op": "turn", "id": 3, "label": "K2", "clicks": 1, "gapMs": 260}
+      ],
+      "expect": "Пространство появилось, микс остался плотным.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "prod-16",
+      "module": "Микс",
+      "title": "Автоматизация: запиши фильтр",
+      "text": "Выбери 303A, нажми EDIT и REC. Плавно крути K1 один-два бара и останови запись REC. Свип фильтра теперь — часть паттерна: это дешёвый способ сделать аранжировку живой.",
+      "targets": ["ALGO", "EDIT", "REC", "K1"],
+      "menu": "EDIT",
+      "enter": ["EDIT"],
+      "actions": [
+        {"op": "turn", "id": 1, "label": "ALGO", "clicks": 2, "gapMs": 260},
+        {"op": "press", "id": 6, "label": "EDIT", "holdMs": 80, "gapMs": 200},
+        {"op": "press", "id": 13, "label": "REC", "holdMs": 80, "gapMs": 240},
+        {"op": "turn", "id": 2, "label": "K1", "clicks": 2, "gapMs": 280},
+        {"op": "press", "id": 13, "label": "REC", "holdMs": 80, "gapMs": 240}
+      ],
+      "expect": "REC записал движение K1; при повторе паттерна фильтр едет сам.",
+      "autoCredit": true,
+      "humanHint": "Стереть движение ручки: удерживай SAVE и крути ручку.",
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "prod-17",
+      "module": "Аранжировка",
+      "title": "Вторая часть: копия и филл",
+      "text": "Останови PLAY. На HOME удерживай SAVE и нажми белую 2 — паттерн 1 скопируется во 2. Нажми белую 2, чтобы переключиться на него, добавь филл: чёрная 2 (снейр) + белые 14, 15, 16. Теперь у трека есть тема A и вариация B.",
+      "targets": ["HOME", "SAVE", "KEY"],
+      "menu": "HOME",
+      "enter": [],
+      "actions": [
+        {"op": "press", "id": 12, "label": "PLAY", "holdMs": 90, "gapMs": 220},
+        {"op": "press", "id": 8, "label": "HOME", "holdMs": 80, "gapMs": 180},
+        {"op": "key", "id": 16, "label": "WHITE 2", "holdMs": 70, "gapMs": 300},
+        {"op": "key", "id": 17, "label": "BLACK 2", "holdMs": 70, "gapMs": 180},
+        {"op": "key", "id": 37, "label": "WHITE 14", "holdMs": 60, "gapMs": 120},
+        {"op": "key", "id": 38, "label": "WHITE 15", "holdMs": 60, "gapMs": 120},
+        {"op": "key", "id": 40, "label": "WHITE 16", "holdMs": 60, "gapMs": 180}
+      ],
+      "expect": "Активен паттерн 2; паттерн 1 не изменился.",
+      "autoCredit": false,
+      "humanHint": "Копия — удержание SAVE + белая 2; одиночная белая 2 переключает паттерн на следующем баре.",
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    },
+    {
+      "id": "prod-18",
+      "module": "Аранжировка",
+      "title": "Собери SONG и сохрани",
+      "text": "Нажми HOME дважды — SONG. Запиши белыми клавишами структуру: 1, 1, 1, 2, 2, 2 (три бара темы, три — вариации с филлом). Нажми PLAY и послушай трек целиком. Останови, нажми SAVE, а затем сохрани проект в .x0b через backup-страницу.",
+      "targets": ["HOME", "PLAY", "KEY", "SAVE"],
+      "menu": "SONG",
+      "enter": ["HOME"],
+      "actions": [
+        {"op": "press", "id": 8, "label": "HOME", "holdMs": 80, "gapMs": 180},
+        {"op": "press", "id": 8, "label": "HOME", "holdMs": 80, "gapMs": 220},
+        {"op": "key", "id": 14, "label": "WHITE 1", "holdMs": 60, "gapMs": 120},
+        {"op": "key", "id": 14, "label": "WHITE 1", "holdMs": 60, "gapMs": 120},
+        {"op": "key", "id": 14, "label": "WHITE 1", "holdMs": 60, "gapMs": 120},
+        {"op": "key", "id": 16, "label": "WHITE 2", "holdMs": 60, "gapMs": 120},
+        {"op": "key", "id": 16, "label": "WHITE 2", "holdMs": 60, "gapMs": 120},
+        {"op": "key", "id": 16, "label": "WHITE 2", "holdMs": 60, "gapMs": 160},
+        {"op": "press", "id": 12, "label": "PLAY", "holdMs": 100, "gapMs": 360},
+        {"op": "press", "id": 12, "label": "PLAY", "holdMs": 90, "gapMs": 220},
+        {"op": "press", "id": 9, "label": "SAVE", "holdMs": 90, "gapMs": 260}
+      ],
+      "expect": "SONG из шести баров играет целиком; проект сохранён.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-x0x/manual/"
+    }
+  ]
+}

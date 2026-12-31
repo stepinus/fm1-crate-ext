@@ -41,6 +41,7 @@ enum class LibraryView { LIST, COVERS }
 sealed interface Screen {
     data class Detail(val id: String) : Screen
     data class Preview(val title: String, val sha: String, val id: String?) : Screen
+    data class Tutor(val id: String) : Screen
     data object Dig : Screen
     data object Settings : Screen
 }
@@ -370,6 +371,228 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     private fun rescan() { viewModelScope.launch { stored = withContext(Dispatchers.IO) { packages.all().map { it.name.removeSuffix(".fwsc") }.toSet() } } }
 
     // ---- firmware READMEs ----
+    // ---- tutor: a generated, step-by-step lesson for one firmware ----
+    private val tutorStore = TutorStore(File(app.filesDir, "tutor"))
+    /** Remote-first loader for the bundled x0x courses, with disk cache in filesDir/tutor. */
+    private val tutorCourses = TutorCourses(
+        dir = File(app.filesDir, "tutor"),
+        asset = { id -> runCatching { app.assets.open("tutor/$id.json").bufferedReader().use { it.readText() } }.getOrNull() },
+        log = { android.util.Log.i("FM1Tutor", it) },
+    )
+    init {
+        // Best-effort warm-up of the three bundled lessons; offline just keeps cache/assets.
+        viewModelScope.launch(Dispatchers.IO) { runCatching { tutorCourses.prefetch() } }
+    }
+    var tutorUrl by mutableStateOf(prefs.getString("tutor_url", "").orEmpty().ifBlank { Tutor.DEFAULT_ENDPOINT }); private set
+    var tutorKey by mutableStateOf(prefs.getString("tutor_key", "").orEmpty()); private set
+    var tutorModel by mutableStateOf(prefs.getString("tutor_model", "").orEmpty().ifBlank { Tutor.DEFAULT_MODEL }); private set
+    /** The owner's own system prompt for the tutor agents; empty means the built-in default. */
+    var tutorSystemPrompt by mutableStateOf(prefs.getString("tutor_system_prompt", "").orEmpty()); private set
+    /** What the owner wants from the lesson: LIVE, PRODUCTION or OTHER (saved as `tutor_goal`). */
+    var tutorGoal by mutableStateOf(TutorGoal.parse(prefs.getString("tutor_goal", null))); private set
+    var tutorEntry by mutableStateOf<CatalogEntry?>(null); private set
+    var tutor by mutableStateOf<TutorCourse?>(null); private set
+    var tutorLoading by mutableStateOf(false); private set
+    var tutorProgress by mutableStateOf<String?>(null); private set
+    var tutorError by mutableStateOf<String?>(null); private set
+    var tutorIndex by mutableStateOf(0); private set
+
+    fun saveTutorSettings(url: String, key: String, model: String, systemPrompt: String = tutorSystemPrompt, goal: TutorGoal = tutorGoal) {
+        tutorUrl = url.trim().ifBlank { Tutor.DEFAULT_ENDPOINT }; tutorKey = key.trim(); tutorModel = model.trim().ifBlank { Tutor.DEFAULT_MODEL }
+        tutorSystemPrompt = systemPrompt.trim()
+        tutorGoal = goal
+        prefs.edit().putString("tutor_url", tutorUrl).putString("tutor_key", tutorKey).putString("tutor_model", tutorModel)
+            .putString("tutor_system_prompt", tutorSystemPrompt).putString("tutor_goal", tutorGoal.id).apply()
+    }
+    fun chooseTutorGoal(goal: TutorGoal) {
+        if (tutorGoal == goal) return
+        tutorGoal = goal
+        prefs.edit().putString("tutor_goal", goal.id).apply()
+        // Switching the goal while a tutor is open swaps in the matching lesson right away,
+        // then refreshes it remote-first in the background.
+        tutorEntry?.let { e -> if (Tutor.supports(e)) refreshTutorCourse(e, goal) }
+    }
+
+    // ---- Tutor on a physical FM-1 (USB-MIDI) ----
+    /** true: the lesson runs against a real FM-1 over USB-MIDI; false: the emulator. Saved as `tutor_physical`. */
+    var tutorPhysical by mutableStateOf(prefs.getBoolean("tutor_physical", false)); private set
+    /** Human status of the physical link: the connected device name or what went wrong. */
+    var tutorPhysicalStatus by mutableStateOf<String?>(null); private set
+    /** The open physical transport, or null while no unit is connected. */
+    var tutorPhysicalTransport by mutableStateOf<Fm1Transport?>(null); private set
+    var tutorPhysicalDevice by mutableStateOf<String?>(null); private set
+    private var tutorPhysicalLink: SysexLink? = null
+    private var tutorPhysicalConnecting = false
+
+    /** Switches Tutor between the emulator and a real FM-1; opening the physical mode connects right away. */
+    fun useTutorPhysical(on: Boolean) {
+        tutorPhysical = on
+        prefs.edit().putBoolean("tutor_physical", on).apply()
+        if (on) connectPhysicalTutor() else disconnectPhysicalTutor()
+    }
+
+    /** Opens the USB-MIDI link to the real FM-1 (x0x is a class-compliant USB-MIDI device). */
+    fun connectPhysicalTutor() {
+        if (tutorPhysicalLink != null || tutorPhysicalConnecting) return
+        tutorPhysicalConnecting = true
+        tutorPhysicalStatus = "Ищу FM-1 на USB-MIDI…"
+        AppScope.scope.launch {
+            val match: (DeviceDesc) -> Boolean = { d -> d.looksLikeFm1() && !d.isLoader && !d.name.contains("Update", true) }
+            val link = runCatching { midi.open(3_000, match) }.getOrNull()
+            tutorPhysicalConnecting = false
+            if (link == null) {
+                tutorPhysicalStatus = "FM-1 не найден: подключи его по USB, включи и нажми «Подключить»"
+                return@launch
+            }
+            tutorPhysicalLink = link
+            val name = link.desc?.name ?: "FM-1"
+            tutorPhysicalDevice = name
+            tutorPhysicalTransport = PhysicalMidiTransport(link)
+            tutorPhysicalStatus = "Подключён: $name"
+        }
+    }
+
+    fun disconnectPhysicalTutor() {
+        tutorPhysicalTransport = null
+        tutorPhysicalDevice = null
+        runCatching { tutorPhysicalLink?.close() }
+        tutorPhysicalLink = null
+        tutorPhysicalStatus = if (tutorPhysical) "Не подключён" else null
+    }
+
+    /** Bundled lesson files shipped in `assets/tutor/`: LIVE, PRODUCTION and the general tour (OTHER). */
+    private fun bundledAsset(goal: TutorGoal): String = when (goal) {
+        TutorGoal.LIVE -> "tutor/x0x_live.json"
+        TutorGoal.PRODUCTION -> "tutor/x0x_production.json"
+        TutorGoal.OTHER -> "tutor/x0x_tour.json"
+    }
+    private val tutorBundled = HashMap<String, TutorCourse>()
+
+    /** Loads and sanitizes a hand-written lesson JSON from app assets; null when that goal has no bundled file. */
+    fun bundledTutor(goal: TutorGoal = tutorGoal): TutorCourse? {
+        val asset = bundledAsset(goal)
+        tutorBundled[asset]?.let { return it }
+        val text = runCatching { app.assets.open(asset).bufferedReader().use { it.readText() } }.getOrNull() ?: return null
+        val course = runCatching { Tutor.sanitize(Tutor.parse(text), System.currentTimeMillis(), goal = goal.id) }
+            .getOrNull()?.takeIf { it.steps.isNotEmpty() } ?: return null
+        tutorBundled[asset] = course
+        return course
+    }
+
+    /** The main path: open the bundled x0x lesson for the chosen goal; remote-first, no modal errors. */
+    fun loadBundledTutor(e: CatalogEntry? = tutorEntry, goal: TutorGoal = tutorGoal): Boolean {
+        if (e == null) return false
+        if (!Tutor.supports(e)) { tutorError = Tutor.X0X_ONLY; tutor = null; return false }
+        tutorEntry = e
+        val course = tutorCourses.cached(TutorCourses.assetFor(goal), goal) ?: bundledTutor(goal) ?: return false
+        tutor = course
+        tutorIndex = 0
+        tutorError = null
+        // Refresh from the repository in the background; a failure keeps what is already shown.
+        refreshTutorCourse(e, goal, showImmediate = false)
+        return true
+    }
+
+    /**
+     * Shows the cached (or bundled) course for [goal] at once, then tries the repository on a
+     * background thread and swaps in the remote lesson when it validates. Network problems are
+     * only logged; the screen keeps the offline course.
+     */
+    private fun refreshTutorCourse(e: CatalogEntry, goal: TutorGoal, showImmediate: Boolean = true) {
+        val id = TutorCourses.assetFor(goal)
+        if (showImmediate) {
+            (tutorCourses.cached(id, goal) ?: bundledTutor(goal))?.let { tutor = it }
+            tutorIndex = 0
+            tutorError = null
+        }
+        viewModelScope.launch {
+            val course = withContext(Dispatchers.IO) { tutorCourses.load(id, goal) } ?: return@launch
+            if (tutorEntry?.id == e.id && tutorGoal == goal && stack.lastOrNull() == Screen.Tutor(e.id)) {
+                tutor = course
+                tutorIndex = tutorIndex.coerceIn(0, (course.stepCount - 1).coerceAtLeast(0))
+            }
+        }
+    }
+    fun tutorConfigured(): Boolean = (tutorUrl.startsWith("http://") || tutorUrl.startsWith("https://")) && (tutorKey.isNotBlank() || localEndpoint(tutorUrl))
+    private fun localEndpoint(url: String): Boolean = runCatching { java.net.URI(url.trim()).host?.let { it == "localhost" || it == "127.0.0.1" || it == "10.0.2.2" || it.startsWith("192.168.") || it.startsWith("10.") } == true }.getOrDefault(false)
+
+    fun openTutor(e: CatalogEntry) {
+        tutorEntry = e
+        tutorError = null
+        tutorLoading = false; tutorProgress = null
+        tutorIndex = 0
+        // Tutor teaches x0x only: other firmwares are refused with a clear message, nothing is generated.
+        if (!Tutor.supports(e)) {
+            tutor = null
+            tutorError = Tutor.X0X_ONLY
+            open(Screen.Tutor(e.id))
+            return
+        }
+        // Main path: the hand-written JSON for the chosen goal. Show the disk cache (or bundled
+        // asset) at once, then refresh it from the repository in the background.
+        val bundled = bundledTutor(tutorGoal)
+        val cached = tutorCourses.cached(TutorCourses.assetFor(tutorGoal), tutorGoal) ?: bundled
+            ?: tutorStore.read(e.id)?.takeIf { it.goal.isBlank() || it.goal == tutorGoal.id }
+        tutor = cached
+        open(Screen.Tutor(e.id))
+        refreshTutorCourse(e, tutorGoal, showImmediate = false)
+        if (tutorPhysical) connectPhysicalTutor()
+        // The tutor shows the lesson over the running FM-1: make sure the firmware package is on the phone.
+        val need = e.sha256
+        if (Emulator.available && need != null && e.packageSource != null && !packages.has(need)) fetch(e)
+        // AI generation is only an optional fallback for firmwares without a bundled lesson.
+        if (bundled == null) {
+            prepareReadme(e)
+            if (cached == null && tutorConfigured() && (tutorKey.isNotBlank() || localEndpoint(tutorUrl))) generateTutor(e)
+        }
+    }
+
+    fun generateTutor(e: CatalogEntry? = tutorEntry, force: Boolean = false) {
+        if (e == null || tutorLoading) return
+        if (!Tutor.supports(e)) { tutorError = Tutor.X0X_ONLY; return }
+        // Bundled lessons are the default: unless explicitly forced, never call the AI for x0x.
+        if (!force && bundledTutor(tutorGoal) != null) {
+            if (tutor?.steps?.isNotEmpty() != true) { loadBundledTutor(e); return }
+            return
+        }
+        if (!force && tutor?.steps?.isNotEmpty() == true) return
+        tutorError = null
+        if (!tutorConfigured()) { tutorError = "Add an OpenAI-compatible endpoint in Settings first."; return }
+        if (tutorKey.isBlank() && !localEndpoint(tutorUrl)) { tutorError = "Add the API key in Settings first."; return }
+        tutorLoading = true; tutorProgress = "Reading documentation…"
+        viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val repo = Readme.normalizeRepo(e.repo)
+                    val cached = runCatching { readmeStore.read(e.repo, e.id) }.getOrNull()
+                    val readme = cached ?: repo?.let { runCatching { readmeStore.fetch(it).also { text -> readmeStore.write(it, text, e.id) } }.getOrNull() }
+                    val doc = (readme ?: listOfNotNull(e.what, e.cheat, e.name).joinToString("\n")).trim()
+                    if (doc.isBlank()) throw IllegalStateException("No README or description was found for this firmware.")
+                    tutorProgress = "Reading the manual…"
+                    val links = TutorManual.links(doc, repo, 6)
+                    tutorProgress = "Asking the agent for a lesson…"
+                    // Koog agents: a planner reads the manual with readPage (plain HTTP) and plans sections,
+                    // then each section is written by its own agent, all with the owner's system prompt.
+                    TutorAgent.generate(e.name, e.author, e.version, doc, links, tutorUrl, tutorKey, tutorModel, systemPrompt = tutorSystemPrompt, goal = tutorGoal)
+                }
+                tutor = result
+                tutorIndex = 0
+                tutorStore.write(e.id, result)
+            } catch (t: Throwable) {
+                tutorError = t.message ?: "Could not generate the lesson"
+            } finally {
+                tutorLoading = false; tutorProgress = null
+            }
+        }
+    }
+
+    fun tutorMove(delta: Int) {
+        val total = tutor?.stepCount ?: 0
+        if (total <= 0) return
+        tutorIndex = (tutorIndex + delta).coerceIn(0, total - 1)
+    }
+    fun tutorRestart() { tutorIndex = 0 }
+
     val readmeStore = ReadmeStore(File(app.filesDir, "readmes"))
     /** README text already on hand, keyed by [Readme.cacheKey] (normalized repo) or [Readme.entryKey]. */
     private val readmes = mutableStateMapOf<String, String>()

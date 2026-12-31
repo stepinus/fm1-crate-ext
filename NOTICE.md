@@ -18,6 +18,10 @@ It is not affiliated with M-VAVE, The Firmware Hub or any firmware maker.
   the `fm1-uboot-*.boot` images are bundled unchanged for future use.
 - **Space Grotesk** (c) 2020 The Space Grotesk Project Authors, SIL OFL 1.1 (`third_party/OFL-SpaceGrotesk.txt`).
   The web and desktop versions contain its WebAssembly build and its `worklet.js`, unchanged.
+- **Unbounded** (c) 2022 The Unbounded Project Authors, SIL OFL 1.1 (`app/src/main/assets/licenses/OFL-Unbounded.txt`).
+  Display face of the Android app and the tutor overlay, bundled as a variable font (`app/src/main/res/font/unbounded.ttf`).
+- **Onest** (c) 2021 The Onest Project Authors, SIL OFL 1.1 (`app/src/main/assets/licenses/OFL-Onest.txt`).
+  Text face of the Android app and the tutor overlay, bundled as a variable font (`app/src/main/res/font/onest.ttf`).
 - **marked** (c) 2011-2025 Christopher Jeffrey and MarkedJS contributors, MIT, https://github.com/markedjs/marked
   v15.0.12 (`third_party/MIT-marked.txt`, `app/src/main/assets/readme/marked.min.js`). Renders firmware READMEs as GFM
   in the app's README viewer.

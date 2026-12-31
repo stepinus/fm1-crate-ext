@@ -19,8 +19,8 @@ android {
         applicationId = "com.toonvank.crate"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 4
+        versionName = "0.3.0-beta.3"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
     signingConfigs {
@@ -41,6 +41,19 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17; isCoreLibraryDesugaringEnabled = false }
     buildFeatures { compose = true; buildConfig = true }
     sourceSets { getByName("debug") { kotlin.directories.add("../core/src/sim/kotlin") } }
+    // Koog (the tutor agent) brings Jetty/Netty/OpenTelemetry metadata jars; their index, licence
+    // and signature files clash when the APK is merged and are not needed at run time.
+    packaging {
+        resources {
+            excludes += setOf(
+                "META-INF/INDEX.LIST",
+                "META-INF/DEPENDENCIES",
+                "META-INF/io.netty.versions.properties",
+                "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/AL2.0", "META-INF/LGPL2.1",
+                "META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA",
+            )
+        }
+    }
 }
 
 dependencies {

@@ -14,10 +14,18 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 
-// One variable font file: the weight has to be asked for.
+// One variable font file each: the weight has to be asked for. Unbounded is the display face
+// (geometric, slightly retro-futurist, with Cyrillic); Onest is the text face (calm, Cyrillic).
 @OptIn(ExperimentalTextApi::class)
-private fun grotesk(w: FontWeight) = Font(R.font.space_grotesk, w, variationSettings = FontVariation.Settings(FontVariation.weight(w.weight)))
-private val Grotesk = FontFamily(grotesk(FontWeight.Normal), grotesk(FontWeight.Medium), grotesk(FontWeight.Bold))
+private fun unbounded(w: FontWeight) = Font(R.font.unbounded, w, variationSettings = FontVariation.Settings(FontVariation.weight(w.weight)))
+@OptIn(ExperimentalTextApi::class)
+private fun onest(w: FontWeight) = Font(R.font.onest, w, variationSettings = FontVariation.Settings(FontVariation.weight(w.weight)))
+val Unbounded = FontFamily(
+    unbounded(FontWeight.Normal), unbounded(FontWeight.Medium), unbounded(FontWeight.SemiBold), unbounded(FontWeight.Bold),
+)
+val Onest = FontFamily(
+    onest(FontWeight.Normal), onest(FontWeight.Medium), onest(FontWeight.SemiBold), onest(FontWeight.Bold),
+)
 
 private val Dark = darkColorScheme(
     primary = Color(0xFFC6F05A), onPrimary = Color(0xFF243600), primaryContainer = Color(0xFF364E00), onPrimaryContainer = Color(0xFFD5FF6B),
@@ -46,12 +54,21 @@ fun CrateTheme(content: @Composable () -> Unit) {
         colorScheme = scheme,
         motionScheme = MotionScheme.expressive(),
         typography = t.copy(
-            displaySmall = t.displaySmall.copy(fontFamily = Grotesk, fontWeight = FontWeight.Bold),
-            headlineLarge = t.headlineLarge.copy(fontFamily = Grotesk, fontWeight = FontWeight.Bold),
-            headlineMedium = t.headlineMedium.copy(fontFamily = Grotesk, fontWeight = FontWeight.Bold),
-            headlineSmall = t.headlineSmall.copy(fontFamily = Grotesk, fontWeight = FontWeight.Bold),
-            titleLarge = t.titleLarge.copy(fontFamily = Grotesk, fontWeight = FontWeight.Bold),
-            titleMedium = t.titleMedium.copy(fontFamily = Grotesk, fontWeight = FontWeight.Bold),
+            displayLarge = t.displayLarge.copy(fontFamily = Unbounded, fontWeight = FontWeight.Bold),
+            displayMedium = t.displayMedium.copy(fontFamily = Unbounded, fontWeight = FontWeight.Bold),
+            displaySmall = t.displaySmall.copy(fontFamily = Unbounded, fontWeight = FontWeight.Bold),
+            headlineLarge = t.headlineLarge.copy(fontFamily = Unbounded, fontWeight = FontWeight.Bold),
+            headlineMedium = t.headlineMedium.copy(fontFamily = Unbounded, fontWeight = FontWeight.Bold),
+            headlineSmall = t.headlineSmall.copy(fontFamily = Unbounded, fontWeight = FontWeight.Bold),
+            titleLarge = t.titleLarge.copy(fontFamily = Unbounded, fontWeight = FontWeight.Bold),
+            titleMedium = t.titleMedium.copy(fontFamily = Unbounded, fontWeight = FontWeight.SemiBold),
+            titleSmall = t.titleSmall.copy(fontFamily = Unbounded, fontWeight = FontWeight.Medium),
+            bodyLarge = t.bodyLarge.copy(fontFamily = Onest),
+            bodyMedium = t.bodyMedium.copy(fontFamily = Onest),
+            bodySmall = t.bodySmall.copy(fontFamily = Onest),
+            labelLarge = t.labelLarge.copy(fontFamily = Onest, fontWeight = FontWeight.Medium),
+            labelMedium = t.labelMedium.copy(fontFamily = Onest, fontWeight = FontWeight.Medium),
+            labelSmall = t.labelSmall.copy(fontFamily = Onest, fontWeight = FontWeight.Medium),
         ),
         content = content,
     )
