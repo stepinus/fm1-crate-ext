@@ -178,6 +178,31 @@ object Tutor {
     fun firmwareOfEntry(entry: CatalogEntry?): Fm1Firmware =
         if (entry != null && isLoom8(entry.id, entry.name, entry.repo)) Fm1Firmware.LOOM8 else Fm1Firmware.X0X
 
+    /**
+     * Label of the button that opens the Tutor for [firmware]. Never says "x0x" on a LOOM-8
+     * firmware; an unknown/generic family gets the neutral "Тутор FM-1".
+     */
+    fun tutorLabel(firmware: Fm1Firmware): String = when (firmware) {
+        Fm1Firmware.LOOM8 -> "Тутор LOOM-8"
+        Fm1Firmware.X0X -> "Тутор x0x"
+    }
+
+    /** Label of the Tutor button from catalog entry names (id/name/repo); null names give the generic label. */
+    fun tutorLabel(vararg names: String?): String = when {
+        isLoom8(*names) -> "Тутор LOOM-8"
+        isX0x(*names) -> "Тутор x0x"
+        else -> "Тутор FM-1"
+    }
+
+    /** Label of the button for a catalog entry, following its firmware family. */
+    fun tutorLabel(entry: CatalogEntry?): String = tutorLabel(firmwareOfEntry(entry))
+
+    /** Label of the hardware-tutor entry ("physical FM-1") for [firmware]. */
+    fun physicalLabel(firmware: Fm1Firmware): String = when (firmware) {
+        Fm1Firmware.LOOM8 -> "Тутор на FM-1 · LOOM-8"
+        Fm1Firmware.X0X -> "Тутор на FM-1 · x0x"
+    }
+
     /** How a model may spell a control: "button:PLAY", "knob 1", "OCT−", "oct-", "key:PLAY". */
     fun normalizeControl(raw: String?): String? {
         val s = raw?.trim()?.uppercase()?.replace("−", "-")?.replace("–", "-") ?: return null

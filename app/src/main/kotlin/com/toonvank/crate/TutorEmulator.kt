@@ -394,6 +394,14 @@ fun TutorStage(vm: CrateViewModel, e: CatalogEntry?, course: TutorCourse) {
                         modifier = Modifier.align(Alignment.End),
                     )
                 }
+                GhostButton(
+                    "ТУТОР НА FM-1 · АППАРАТНЫЙ",
+                    { vm.useTutorPhysical(true) },
+                    accent = true,
+                    underlined = true,
+                    fontSize = 11.sp,
+                    modifier = Modifier.align(Alignment.End),
+                )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     GhostButton(
                         "← НАЗАД",
@@ -416,9 +424,10 @@ fun TutorStage(vm: CrateViewModel, e: CatalogEntry?, course: TutorCourse) {
 
 private val TutorInk = Color(0xFFFFFBEF)
 private val TutorAmber = Color(0xFFFFB454)
-private const val TutorDimAlpha = 0.36f
+/** Darker dim (0.60) so the light annotation stays readable over the bright FM-1 face. */
+private val TutorDimAlpha = TutorOverlay.DIM_ALPHA
 
-private val tutorShadow = Shadow(Color.Black.copy(alpha = .85f), Offset(0f, 2f), blurRadius = 8f)
+private val tutorShadow = Shadow(Color.Black.copy(alpha = .96f), Offset(0f, 2f), blurRadius = 10f)
 private val EyebrowStyle = TextStyle(
     fontFamily = Onest, fontWeight = FontWeight.SemiBold, fontSize = 10.5.sp,
     letterSpacing = 1.6.sp, color = TutorAmber, shadow = tutorShadow,
@@ -429,15 +438,15 @@ private val TitleStyle = TextStyle(
 )
 private val BodyStyle = TextStyle(
     fontFamily = Onest, fontWeight = FontWeight.Normal, fontSize = 14.sp,
-    lineHeight = 19.5.sp, color = TutorInk.copy(alpha = .94f), shadow = tutorShadow,
+    lineHeight = 19.5.sp, color = TutorInk, shadow = tutorShadow,
 )
 private val MetaStyle = TextStyle(
     fontFamily = Onest, fontWeight = FontWeight.Medium, fontSize = 11.sp,
-    lineHeight = 15.sp, color = TutorInk.copy(alpha = .66f), shadow = tutorShadow,
+    lineHeight = 15.sp, color = TutorInk.copy(alpha = .85f), shadow = tutorShadow,
 )
 private val DemoStyle = TextStyle(
     fontFamily = Onest, fontWeight = FontWeight.SemiBold, fontSize = 11.sp,
-    lineHeight = 15.sp, letterSpacing = 0.3.sp, color = TutorAmber.copy(alpha = .9f), shadow = tutorShadow,
+    lineHeight = 15.sp, letterSpacing = 0.3.sp, color = TutorAmber.copy(alpha = .95f), shadow = tutorShadow,
 )
 
 /**

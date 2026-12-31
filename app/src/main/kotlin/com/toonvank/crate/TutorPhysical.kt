@@ -27,6 +27,7 @@ import fm1.core.Loom8ScreenState
 import fm1.core.MidiByteLink
 import fm1.core.PhysicalFm1Transport
 import fm1.core.SysexLink
+import fm1.core.Tutor
 import fm1.core.TutorCourse
 import fm1.core.TutorOp
 import fm1.core.TutorPipeline
@@ -113,6 +114,42 @@ class PhysicalMidiTransport(
     }
 }
 
+/** Label of a firmware chip in the tutor hardware selector. */
+fun tutorFirmwareChipLabel(fw: Fm1Firmware): String = if (fw == Fm1Firmware.LOOM8) "LOOM-8 v0.46" else "x0x"
+
+/** Firmware selector chips shared by the Settings panel, the Tutor screen and the physical stage. */
+@Composable
+fun TutorFirmwareSelector(vm: CrateViewModel, modifier: Modifier = Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Прошивка FM-1:", style = MaterialTheme.typography.labelMedium)
+        Fm1Firmware.entries.forEach { fw ->
+            FilterChip(
+                selected = vm.tutorPhysicalFirmware == fw,
+                onClick = { vm.useTutorPhysicalFirmware(fw) },
+                label = { Text(tutorFirmwareChipLabel(fw)) },
+            )
+        }
+    }
+}
+
+/** Firmware status + selector: detected firmware/version, or the explicit default/hint when detection failed. */
+@Composable
+fun TutorFirmwareDetectionLine(vm: CrateViewModel, modifier: Modifier = Modifier) {
+    val selected = vm.tutorPhysicalFirmware
+    val detected = vm.tutorPhysicalDetected
+    val text = when {
+        detected != null -> detected.describe(selected)
+        vm.tutorPhysicalTransport != null -> "Подключён ${selected.title}: прошивка не определена, выбран сохранённый вариант"
+        vm.usbFm1Name != null -> "FM-1 на USB: ${vm.usbFm1Name}. Прошивка определится при подключении (LOOM-8 SR HELLO или USB-имя)."
+        else -> "FM-1 не подключён. Выбран ${selected.title}; при подключении прошивка определится автоматически."
+    }
+    Text(
+        text, modifier,
+        style = MaterialTheme.typography.bodySmall,
+        color = if (detected?.firmware != null && detected.firmware != selected) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+    )
+}
+
 /** The physical-FM-1 switch shown in Tutor settings and Settings. */
 @Composable
 fun TutorPhysicalPanel(vm: CrateViewModel) {
@@ -120,22 +157,21 @@ fun TutorPhysicalPanel(vm: CrateViewModel) {
         Text("Физический FM-1", style = MaterialTheme.typography.titleSmall)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Switch(checked = vm.tutorPhysical, onCheckedChange = vm::useTutorPhysical)
-            Text(if (vm.tutorPhysical) "Tutor играет на реальном FM-1 (USB-MIDI)" else "Tutor играет на эмуляторе", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                if (vm.tutorPhysical) "Tutor играет на реальном FM-1 (USB-MIDI)"
+                else if (vm.usbFm1Name != null) "FM-1 на USB: ${vm.usbFm1Name} — включи, чтобы учиться на устройстве"
+                else "Tutor играет на эмуляторе",
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
         if (vm.tutorPhysical) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Прошивка FM-1:", style = MaterialTheme.typography.labelMedium)
-                Fm1Firmware.entries.forEach { fw ->
-                    FilterChip(
-                        selected = vm.tutorPhysicalFirmware == fw,
-                        onClick = { vm.useTutorPhysicalFirmware(fw) },
-                        label = { Text(if (fw == Fm1Firmware.LOOM8) "LOOM-8 v0.46" else "x0x") },
-                    )
-                }
-            }
+            TutorFirmwareSelector(vm)
+            TutorFirmwareDetectionLine(vm)
             vm.tutorPhysicalStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton({ vm.connectPhysicalTutor() }, enabled = vm.tutorPhysicalTransport == null) { Text("Подключить") }
+                Button({ vm.connectPhysicalTutor() }, enabled = vm.tutorPhysicalTransport == null) {
+                    Text(if (vm.usbFm1Name != null) "Подключить FM-1 (${vm.usbFm1Name})" else "Подключить")
+                }
                 if (vm.tutorPhysicalTransport != null) OutlinedButton({ vm.disconnectPhysicalTutor() }) { Text("Отключить") }
             }
             Text(
@@ -150,6 +186,65 @@ fun TutorPhysicalPanel(vm: CrateViewModel) {
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+/**
+ * Prominent hardware-tutor entry for the Tutor screen and "My FM-1": shows the attached FM-1 and
+ * the detected firmware/version, and one tap starts the physical stage ([TutorPhysicalStage]).
+ */
+@Composable
+fun TutorHardwarePanel(vm: CrateViewModel, e: CatalogEntry?) {
+    val connected = vm.tutorPhysicalTransport != null
+    val device = vm.tutorPhysicalDevice ?: vm.usbFm1Name
+    val fw = vm.tutorPhysicalFirmware
+    Panel(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(Icons.Rounded.School, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+            Column(Modifier.weight(1f)) {
+                Text("Тутор на FM-1 · аппаратный", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    when {
+                        connected -> "Подключён: $device · ${fw.title}"
+                        device != null -> "FM-1 на USB: $device · нажми кнопку — прошивка определится сама"
+                        else -> "FM-1 не подключён: подключи по USB-MIDI и включи"
+                    },
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+        if (connected) TutorFirmwareDetectionLine(vm)
+        TutorFirmwareSelector(vm)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(
+                {
+                    if (e != null && Tutor.supports(e)) vm.startPhysicalTutor(e)
+                    else if (vm.tutorEntry != null) vm.startPhysicalTutor(vm.tutorEntry)
+                    else vm.connectPhysicalTutor()
+                },
+                enabled = (e == null || Tutor.supports(e) || connected) && !(e == null && vm.tutorEntry == null && connected),
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(Icons.Rounded.Cable, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                val canOpen = (e != null && Tutor.supports(e)) || vm.tutorEntry != null
+                Text(
+                    when {
+                        connected && canOpen -> "Открыть тутор на FM-1"
+                        connected -> "FM-1 подключён"
+                        else -> "Тутор на FM-1"
+                    }
+                )
+            }
+            if (connected) OutlinedButton({ vm.disconnectPhysicalTutor() }) { Text("Отключить") }
+            else if (device != null || vm.usbFm1Name != null) OutlinedButton({ vm.connectPhysicalTutor() }) { Text("Подключить") }
+        }
+        Text(
+            "Аппаратный тутор ведёт урок на реальном FM-1 по USB-MIDI. Официальная LOOM-8 v0.46 (LED/SR) " +
+                "поддерживает удалённые кнопки и экран; x0x — только ноты и PLAY/Stop. Прошивка определяется " +
+                "автоматически по SR HELLO или USB-имени, выбор ниже можно поправить вручную. Эмулятор при этом не ломается — переключение обратно в настройках Tutor.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -227,7 +322,7 @@ fun TutorPhysicalStage(vm: CrateViewModel, e: CatalogEntry?, course: TutorCourse
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             IconButton(vm::back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
             Column(Modifier.weight(1f)) {
-                Text("Tutor · физический FM-1", style = MaterialTheme.typography.titleLarge)
+                Text(Tutor.physicalLabel(firmware), style = MaterialTheme.typography.titleLarge)
                 if (e != null) Text(e.name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
             Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
@@ -241,6 +336,8 @@ fun TutorPhysicalStage(vm: CrateViewModel, e: CatalogEntry?, course: TutorCourse
                 Icon(if (transport != null) Icons.Rounded.Cable else Icons.Rounded.LinkOff, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
                 Text(vm.tutorPhysicalStatus ?: if (transport != null) "FM-1 подключён" else "FM-1 не подключён", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             }
+            TutorFirmwareDetectionLine(vm)
+            if (transport == null || vm.tutorPhysicalDetected?.firmware == null) TutorFirmwareSelector(vm)
             Text("Шаг идёт в меню: $menu", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Text(
                 "Перед действиями шага движок всегда сбрасывает устройство в HOME и ведёт в это меню" +

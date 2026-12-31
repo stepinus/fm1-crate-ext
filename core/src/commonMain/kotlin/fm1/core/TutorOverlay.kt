@@ -147,6 +147,13 @@ object TutorOverlay {
     /** The label of the tiny manual link in the annotation; the raw URL is never shown. */
     const val MANUAL_LABEL: String = "Мануал ↗"
 
+    /**
+     * Opacity of the full-screen black dim outside the spotlight window. 0.60 is dark enough
+     * that the light annotation text stays readable over the bright FM-1 face, while the
+     * spotlight window still shows the target control at full brightness.
+     */
+    const val DIM_ALPHA: Float = 0.60f
+
     /** The point where the ray from a rectangle's centre towards ([towardX], [towardY]) leaves it. */
     fun boundaryPoint(rect: TutorRect, towardX: Float, towardY: Float): Pair<Float, Float> {
         val dx = towardX - rect.centerX

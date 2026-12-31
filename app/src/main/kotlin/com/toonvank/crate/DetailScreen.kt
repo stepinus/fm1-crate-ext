@@ -113,7 +113,7 @@ fun DetailScreen(vm: CrateViewModel, id: String) {
                 OutlinedButton({ vm.openTutor(canon) }, Modifier.fillMaxWidth().height(52.dp)) {
                     Icon(Icons.Rounded.School, null, Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Tutor — learn x0x")
+                    Text(Tutor.tutorLabel(canon))
                 }
             } else {
                 Text(Tutor.X0X_ONLY, Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)

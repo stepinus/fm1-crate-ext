@@ -92,6 +92,32 @@ class TutorUiContractTest {
         assertTrue(spot.width - a.width <= 24.01f && spot.height - a.height <= 24.01f)
     }
 
+    @Test fun dimAlphaIsDarkEnoughToReadTheAnnotationOverTheFace() {
+        // 0.36 was too light: the bright FM-1 face washed out the light annotation text.
+        // The dim must stay clearly darker than the old value while the spotlight window remains
+        // a hole in the same even-odd dim (not a card, not a new layer).
+        assertTrue(TutorOverlay.DIM_ALPHA in 0.55f..0.65f, "dim alpha ${TutorOverlay.DIM_ALPHA} must be ~0.60")
+        assertTrue(TutorOverlay.DIM_ALPHA > 0.36f, "the overlay must be darker than 0.36")
+    }
+
+    @Test fun tutorButtonLabelsFollowTheFirmwareFamily() {
+        // LOOM-8 must never be labelled "x0x tutor"; x0x keeps its name; unknown names are generic.
+        val loom = Tutor.tutorLabel(Fm1Firmware.LOOM8)
+        assertTrue("LOOM-8" in loom, "LOOM-8 tutor label: $loom")
+        assertFalse("x0x" in loom.lowercase(), "LOOM-8 label must not mention x0x: $loom")
+        assertEquals(loom, Tutor.tutorLabel("LOOM-8", "fm1-loom"))
+        assertEquals(loom, Tutor.tutorLabel("fm1-loom"))
+        val x0x = Tutor.tutorLabel(Fm1Firmware.X0X)
+        assertTrue("x0x" in x0x.lowercase(), "x0x label: $x0x")
+        assertEquals(x0x, Tutor.tutorLabel("X0X", "x0x-rmx"))
+        assertEquals("Тутор FM-1", Tutor.tutorLabel("Some Firmware"))
+        // The hardware-tutor entries also carry the firmware family.
+        assertTrue("LOOM-8" in Tutor.physicalLabel(Fm1Firmware.LOOM8))
+        assertFalse("x0x" in Tutor.physicalLabel(Fm1Firmware.LOOM8).lowercase())
+        assertTrue("x0x" in Tutor.physicalLabel(Fm1Firmware.X0X).lowercase())
+        assertTrue("FM-1" in Tutor.physicalLabel(Fm1Firmware.LOOM8))
+    }
+
     @Test fun annotationCopyHasNoRawCommandsAndNoBareUrl() {
         // The manual is a tiny text link, never the raw URL.
         assertEquals("Мануал ↗", TutorOverlay.MANUAL_LABEL)

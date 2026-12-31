@@ -42,6 +42,14 @@ class TutorStageContractTest {
         val src = appSource("TutorEmulator.kt") ?: return
         assertTrue("PathFillType.EvenOdd" in src, "the dim needs an even-odd spotlight window")
         assertTrue("TutorDimAlpha" in src, "the whole screen must be dimmed")
+        // The dim uses the shared darker alpha (0.60) from TutorOverlay, not the old 0.36.
+        assertTrue("TutorOverlay.DIM_ALPHA" in src, "the stage must use TutorOverlay.DIM_ALPHA")
+        assertFalse("0.36f" in src, "the old light 0.36 dim must be gone")
+        val shadowAlpha = Regex("tutorShadow\\s*=\\s*Shadow\\(Color\\.Black\\.copy\\(alpha = \\.([0-9]+)f\\)").find(src)
+            ?.groupValues?.get(1)?.toFloatOrNull()
+        assertTrue(shadowAlpha != null && shadowAlpha >= 0.9f, "text shadow must stay strong on the darker dim, was $shadowAlpha")
+        val shadowBlur = Regex("blurRadius = ([0-9.]+)f").find(src)?.groupValues?.get(1)?.toFloatOrNull()
+        assertTrue(shadowBlur != null && shadowBlur >= 8f, "text shadow blur: $shadowBlur")
         assertTrue("TutorOverlay.callout(" in src && "TutorOverlay.connector(" in src, "annotation + leader line geometry")
         assertTrue("quadraticBezierTo" in src || "quadraticTo" in src, "the leader line is drawn as a curve")
         assertFalse("Surface(" in src, "the tutor overlay must not use Material Surface cards")
@@ -49,6 +57,48 @@ class TutorStageContractTest {
         assertFalse(material.containsMatchIn(src), "the tutor overlay still uses Material kit: ${material.find(src)?.value}")
         assertTrue("GhostButton(" in src && "GhostIcon(" in src, "minimal ghost controls")
         assertTrue("BasicText(" in src && "indication = null" in src, "text-only controls without Material ripple/fill")
+    }
+
+    @Test fun physicalTutorIsVisibleFromTutorUnitAndSettingsAndShowsDetection() {
+        val tutor = appSource("TutorScreen.kt") ?: return
+        val phys = appSource("TutorPhysical.kt") ?: return
+        val unit = appSource("UnitScreens.kt") ?: return
+        val stage = appSource("TutorEmulator.kt") ?: return
+        val vm = appSource("CrateViewModel.kt") ?: return
+        // Visible entry points: Tutor screen, My FM-1, Settings (TutorPhysicalPanel) and the overlay.
+        assertTrue("TutorHardwarePanel(" in tutor, "Tutor screen must offer the physical FM-1 tutor")
+        assertTrue("TutorHardwarePanel(" in unit, "My FM-1 must offer the physical FM-1 tutor")
+        assertTrue("TutorHardwarePanel(" in phys && "TutorPhysicalPanel(" in phys, "shared hardware panel/entry")
+        assertTrue("Тутор на FM-1" in phys, "the entry is labelled 'Тутор на FM-1'")
+        assertTrue("ТУТОР НА FM-1" in stage, "the emulator overlay must offer the hardware tutor")
+        assertTrue("TutorSettingsPanel(" in tutor, "Settings keeps the Tutor settings")
+        // Shows the connected device and leads to TutorPhysicalStage.
+        assertTrue("usbFm1Name" in vm && "tutorPhysicalDevice" in vm, "connected device name is in state")
+        assertTrue("TutorPhysicalStage(" in tutor, "the entry leads to the physical stage")
+        assertTrue("TutorFirmwareDetectionLine(" in phys, "UI shows detected firmware/version or hint")
+        assertTrue("TutorFirmwareSelector(" in phys, "explicit firmware selector with default/hint")
+        // Detection: SR HELLO probe + USB name heuristic auto-sets tutor_physical_firmware.
+        assertTrue("Fm1FirmwareDetector.detect(" in vm, "connection probes the firmware")
+        assertTrue("Loom8SysEx.srHello()" in (coreSource("FirmwareDetect.kt") ?: ""), "probe uses LOOM-8 SR HELLO")
+        assertTrue("putString(\"tutor_physical_firmware\", firmware.id)" in vm, "detected firmware is saved")
+    }
+
+    @Test fun tutorButtonLabelDependsOnFirmwareNotHardcodedX0x() {
+        val detail = appSource("DetailScreen.kt") ?: return
+        assertFalse("learn x0x" in detail, "the Detail tutor button must not hardcode 'learn x0x'")
+        assertTrue("Tutor.tutorLabel(" in detail, "the Detail tutor button follows the entry's firmware")
+        assertTrue("fun tutorLabel(" in (coreSource("Tutor.kt") ?: ""), "labels live in core Tutor")
+        assertFalse("Тутор LOOM-8" in detail && "Тутор x0x" in detail, "no per-firmware branches copied into the UI")
+    }
+
+    private fun coreSource(name: String): String? {
+        var dir: File? = File(System.getProperty("user.dir")).absoluteFile
+        while (dir != null) {
+            val f = File(dir, "core/src/commonMain/kotlin/fm1/core/$name")
+            if (f.isFile) return f.readText()
+            dir = dir.parentFile
+        }
+        return null
     }
 
     @Test fun annotationShowsHumanCopyAndABareTextLinkOnly() {
