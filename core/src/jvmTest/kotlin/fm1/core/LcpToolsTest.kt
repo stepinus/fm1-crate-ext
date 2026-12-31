@@ -525,7 +525,11 @@ class LcpToolsTest {
 
         override suspend fun connect(): DeviceSnapshot = DeviceSnapshot(connected = true)
         override suspend fun disconnect() {}
-        override suspend fun snapshot(): DeviceSnapshot = DeviceSnapshot(connected = true)
+        var snap: DeviceSnapshot = DeviceSnapshot(
+            connected = true, name = "LOOM-8 0.47", firmware = "loom8", version = "v0.47", source = "sr",
+            lcp = available, lcpReason = if (available) "ok" else "no_hello_reply",
+        )
+        override suspend fun snapshot(): DeviceSnapshot = snap
         override suspend fun drainEvents(): List<AssistantEvent> = emptyList()
         override suspend fun press(id: Int, down: Boolean): Boolean = true
         override suspend fun turn(encoder: Int, clicks: Int): Boolean = true
@@ -545,13 +549,113 @@ class LcpToolsTest {
     @Test fun stockLoom8ReportsLcpUnavailableAndNeverSendsCommands() = runBlocking {
         val d = FakeLcpDevice(available = false)
         val s = set(d)
-        val msg = "LCP недоступен: установи LOOM-8 Control"
+        val msg = "LCP недоступен: установи/перешей LOOM-8 Control (0.47)"
         assertContains(s.lcpStatus.execute(ToolArgs.Empty()), msg)
         assertContains(s.lcpMenu.execute(ToolArgs.Empty()), msg)
         assertContains(s.lcpProjectList.execute(ToolArgs.Empty()), msg)
         assertContains(s.lcpSongStop.execute(ToolArgs.Empty()), msg)
         assertContains(s.lcpParamSet.execute(Fm1LcpParamSetArgs(trk = 0, pid = 0, value = 10)), msg)
         assertTrue(d.commands.isEmpty(), "no LCP command may be sent to a stock unit")
+    }
+
+    @Test fun stockLoom8V047StatusIsStructuredAndLatchesLcpOff() = runBlocking {
+        val d = FakeLcpDevice(available = false)
+        val s = set(d)
+        val status = s.lcpStatus.execute(ToolArgs.Empty())
+        assertContains(status, "\"available\":false")
+        assertContains(status, "\"reason\":\"no_hello_reply\"")
+        assertContains(status, "\"name\":\"LOOM-8 0.47\"")
+        assertContains(status, "\"firmware\":\"loom8\"")
+        assertContains(status, "\"version\":\"v0.47\"")
+        assertContains(status, "\"source\":\"sr\"")
+        assertContains(status, "\"helloTimeoutMs\":1200")
+        assertContains(status, "LCP недоступен: установи/перешей LOOM-8 Control (0.47)")
+        assertContains(status, "LOOM-8 Control (0.47)")
+        assertFalse(status.contains("Endpoint"), "LCP unavailability is never an endpoint problem: $status")
+        assertFalse(status.contains("API key"), status)
+        assertFalse(status.contains("Model"), status)
+        // After available:false the tool set refuses any further LCP tool without touching the device.
+        val again = s.lcpMenu.execute(ToolArgs.Empty())
+        assertContains(again, "не повторяй LCP-инструменты")
+        val tempo = s.lcpTempo.execute(Fm1LcpTempoArgs(bpm = 130.0))
+        assertContains(tempo, "не повторяй LCP-инструменты")
+        assertTrue(d.commands.isEmpty(), "latched LCP tools must not send commands")
+    }
+
+    @Test fun control047HelloIsAvailableThroughStatusTool() = runBlocking {
+        val d = FakeLcpDevice(available = true)
+        d.state = d.state.copy(hello = LcpReply.HelloReply(1, 1, 0, 47, Lcp.CAPS_047, 8, 32, 36, d.projGen, d.projSlot, d.revision))
+        d.snap = d.snap.copy(lcp = true, lcpReason = "ok")
+        val out = set(d).lcpStatus.execute(ToolArgs.Empty())
+        assertContains(out, "\"available\":true")
+        assertContains(out, "\"firmware\":\"0.47\"")
+        assertContains(out, "\"caps\":415")
+    }
+
+    @Test fun readOnlyLcpPollsAreNotBlockedByRepeatGuardButMutationsStillAre() = runBlocking {
+        val d = FakeLcpDevice(available = true)
+        val s = set(d)
+        repeat(3) {
+            val st = s.lcpStatus.execute(ToolArgs.Empty())
+            assertContains(st, "\"available\":true")
+            assertFalse(st.contains("повторный вызов"), st)
+        }
+        repeat(3) {
+            val menu = s.lcpMenu.execute(ToolArgs.Empty())
+            assertFalse(menu.contains("повторный вызов"), menu)
+        }
+        val a = Fm1LcpTempoArgs(bpm = 131.0)
+        assertFalse(s.lcpTempo.execute(a).contains("повторный вызов"))
+        assertFalse(s.lcpTempo.execute(a).contains("повторный вызов"))
+        val third = s.lcpTempo.execute(a)
+        assertContains(third, "повторный вызов")
+        assertContains(third, "без прогресса")
+        assertEquals(2, d.commands.count { it.first == Lcp.CMD_TEMPO_SET }, "blocked 3rd mutation must not reach the device")
+    }
+
+    @Test fun lcpUnavailableReasonCodesAndLateHelloAreReported() = runBlocking {
+        val stock = DeviceSnapshot(
+            connected = true, name = "LOOM-8 0.47", firmware = "loom8", version = "v0.47", source = "sr",
+            lcp = false, lcpReason = "no_hello_reply",
+        )
+        val cases = listOf(
+            DeviceSnapshot(connected = false) to "not_connected",
+            DeviceSnapshot(connected = true, firmware = "x0x") to "x0x_firmware",
+            DeviceSnapshot(connected = true, firmware = "loom8", lcp = false, lcpReason = "send_failed") to "send_failed",
+            stock to "no_hello_reply",
+            DeviceSnapshot(connected = true, firmware = "loom8", lcp = true, lcpReason = "ok") to "state_unavailable",
+        )
+        for ((snap, reason) in cases) {
+            val out = LcpH.unavailableJson(snap)
+            assertContains(out, "\"available\":false")
+            assertContains(out, "\"reason\":\"$reason\"")
+            assertFalse(out.contains("Endpoint"), out)
+            assertFalse(out.contains("API key"), out)
+        }
+        val stockOut = LcpH.unavailableJson(stock)
+        assertContains(stockOut, "LOOM-8 Control (0.47)")
+        assertContains(stockOut, "\"helloTimeoutMs\":1200")
+        assertContains(stockOut, "\"name\":\"LOOM-8 0.47\"")
+
+        // A late HELLO_REPLY (after the handshake window) still activates LCP and the snapshot reports lcp:true/ok.
+        val late = LcpState().apply(
+            LcpReply.HelloReply(1, 1, 0, 47, Lcp.CAPS_047, 8, 32, 36, 5, 0, 10),
+            77L,
+        )
+        assertTrue(late.available, "late HELLO_REPLY must flip LCP available")
+        val status = LcpH.statusJson(late)
+        assertContains(status, "\"available\":true")
+        assertContains(status, "\"firmware\":\"0.47\"")
+        val snap = stock.copy(lcp = true, lcpReason = "ok")
+        val snapJson = AssistantToolSet.snapshotJson(snap)
+        assertContains(snapJson, "\"lcp\":true")
+        assertContains(snapJson, "\"lcpReason\":\"ok\"")
+
+        // fm1_status on a stock unit carries the reason so the model can explain it without retrying LCP.
+        val d = FakeLcpDevice(available = false)
+        val statusOut = set(d).status.execute(ToolArgs.Empty())
+        assertContains(statusOut, "\"lcpReason\":\"no_hello_reply\"")
+        assertFalse(statusOut.contains("\"lcp\":true"), "stock unit is never reported as LCP active")
     }
 
     @Test fun ackErrorsAndBasicCommandsUpdateState() = runBlocking {

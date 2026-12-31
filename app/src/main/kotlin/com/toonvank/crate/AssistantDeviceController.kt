@@ -10,6 +10,7 @@ import fm1.core.DeviceDesc
 import fm1.core.DeviceSnapshot
 import fm1.core.Fm1Firmware
 import fm1.core.Fm1FirmwareDetector
+import fm1.core.LCP_HELLO_TIMEOUT_MS
 import fm1.core.LCP_UNAVAILABLE
 import fm1.core.Lcp
 import fm1.core.LcpCmd
@@ -159,8 +160,11 @@ class AssistantDeviceController(
         val name = detection?.deviceName?.takeIf { it.isNotBlank() } ?: usbName
         // LOOM-8 Control: HELLO with caps 0x9F (meter_ms=67); stock LOOM-8 ignores it and stays without LCP.
         var lcpOk = false
+        var lcpReason: String? = if (chosen == Fm1Firmware.LOOM8) null else "not_loom8"
         if (chosen == Fm1Firmware.LOOM8) {
-            lcpOk = tryLcpHandshake(opened)
+            val r = tryLcpHandshake(opened)
+            lcpOk = r.first
+            lcpReason = r.second
         }
         _state.value = DeviceSnapshot(
             connected = true,
@@ -170,6 +174,7 @@ class AssistantDeviceController(
             source = detection?.source?.id ?: "saved",
             capabilities = p.capabilities,
             lcp = lcpOk,
+            lcpReason = lcpReason,
             lastEventAt = now(),
         )
         event("connection", "connected: $name (${chosen.title}${if (version.isNotBlank()) " · $version" else ""})${if (lcpOk) " · LCP active" else ""}")
@@ -188,15 +193,15 @@ class AssistantDeviceController(
 
     /**
      * LCP handshake right after the link opens: sends HELLO (req 1, caps 0x9F, meter_ms 67) and reads
-     * up to ~600 ms for HELLO_REPLY. Stock LOOM-8 ignores it, so the controller stays in SR/LC/mirror
-     * mode and reports LCP unavailable. Non-hello frames seen meanwhile are dropped (the read loop
-     * will poll SR/mirror again).
+     * up to [LCP_HELLO_TIMEOUT_MS] for HELLO_REPLY. Stock LOOM-8 ignores it, so the controller stays in SR/LC/mirror
+     * mode and reports LCP unavailable with the reason kept in [DeviceSnapshot.lcpReason]. Non-hello
+     * frames seen meanwhile are dropped (the read loop will poll SR/mirror again).
      */
-    private suspend fun tryLcpHandshake(opened: SysexLink): Boolean {
+    private suspend fun tryLcpHandshake(opened: SysexLink): Pair<Boolean, String> {
         val req = 1
-        val sent = runCatching { opened.send(Lcp.encode(Lcp.CMD_HELLO, req, LcpCmd.hello())) }.isSuccess
-        if (!sent) return false
-        val deadline = now() + 600
+        val sent = runCatching { opened.send(Lcp.encode(Lcp.CMD_HELLO, req, LcpCmd.hello())) }
+        if (sent.isFailure) return false to "send_failed"
+        val deadline = now() + LCP_HELLO_TIMEOUT_MS
         var hello: LcpReply.HelloReply? = null
         while (now() < deadline) {
             val left = (deadline - now()).coerceAtLeast(1)
@@ -213,13 +218,13 @@ class AssistantDeviceController(
                 break
             }
         }
-        if (hello == null) return false
+        if (hello == null) return false to "no_hello_reply"
         synchronized(lcpSync) {
             lcpReqSeq = req
             lcpActive = true
             lcpStateRef = lcpStateRef.apply(hello, now())
         }
-        return true
+        return true to "ok"
     }
 
     override suspend fun disconnect() = conn.withLock {
@@ -418,12 +423,12 @@ class AssistantDeviceController(
                 }
                 event("lcp", "LOOM-8 Control (LCP) active: $desc")
                 val cur = _state.value
-                if (cur.connected) _state.value = cur.copy(lcp = true)
+                if (cur.connected) _state.value = cur.copy(lcp = true, lcpReason = "ok")
             }
         }
         val h = synchronized(lcpSync) { lcpStateRef.hello }
         if (h != null && _state.value.connected && !_state.value.lcp) {
-            _state.value = _state.value.copy(lcp = true)
+            _state.value = _state.value.copy(lcp = true, lcpReason = "ok")
         }
     }
 

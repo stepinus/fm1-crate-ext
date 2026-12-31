@@ -265,4 +265,42 @@ class LcpCodecTest {
         assertEquals(3, s2.menu.opts?.names?.size)
         assertNotNull(s2.menu.opts?.complete)
     }
+
+    @Test fun helloReplyFromMirrorFork047HasCaps0x19FAndFw47() {
+        // Mirror-enabled Control fork build (fm1-mirror-ble-047) real v0.47 HELLO_REPLY body:
+        // req=1, ver=1, fw 0.47, caps 0x1F|0x03 (CAP_MIRROR), ntrk=8, nscene=32, kit0=36,
+        // projGen=5, slot=0, rev=10. Caps bit 8 must survive the 7-bit pair.
+        // Official lc-0.47 (no CAP_MIRROR) answers caps 0x9F = 0x1F|0x01, same as 0.46 below.
+        val frame = intArrayOf(
+            0xF0, 0x7D, 0x4C, 0x50, 0x01, 0x40,
+            0x01, 0x01, 0x00, 0x2F, 0x1F, 0x03, 0x08, 0x20, 0x24, 0x05, 0x00, 0x0A,
+            0xF7,
+        ).map { it.toByte() }.toByteArray()
+        val reply = Lcp.parse(frame) as? LcpReply.HelloReply ?: error("v0.47 HELLO_REPLY must parse")
+        assertEquals(1, reply.req)
+        assertEquals(0, reply.fwMajor)
+        assertEquals(47, reply.fwMinor)
+        assertEquals(Lcp.CAPS_047, reply.caps)
+        assertEquals(0x19F, reply.caps)
+        assertEquals(Lcp.CAP_MIRROR, reply.caps and Lcp.CAP_MIRROR)
+        assertEquals(8, reply.ntrk); assertEquals(32, reply.nscene); assertEquals(36, reply.kit0)
+        assertEquals(5, reply.projGen); assertEquals(0, reply.projSlot); assertEquals(10, reply.rev)
+        val state = LcpState().apply(reply, 1L)
+        assertTrue(state.available, "v0.47 Control HELLO_REPLY makes LCP available")
+        assertEquals("0.47", LcpH.fwVersion(state.hello))
+        assertEquals(0x19F, state.hello?.caps)
+    }
+
+    @Test fun helloReplyFromControl046StillParsesWithoutMirrorCap() {
+        val frame = intArrayOf(
+            0xF0, 0x7D, 0x4C, 0x50, 0x01, 0x40,
+            0x01, 0x01, 0x00, 0x2E, 0x1F, 0x01, 0x08, 0x20, 0x24, 0x03, 0x00, 0x05,
+            0xF7,
+        ).map { it.toByte() }.toByteArray()
+        val reply = Lcp.parse(frame) as? LcpReply.HelloReply ?: error("v0.46 HELLO_REPLY must parse")
+        assertEquals(46, reply.fwMinor)
+        assertEquals(Lcp.CAPS_046, reply.caps)
+        assertEquals(0, reply.caps and Lcp.CAP_MIRROR, "0.46 Control has no CAP_MIRROR bit")
+        assertTrue(LcpState().apply(reply, 1L).available)
+    }
 }

@@ -26,8 +26,15 @@ object Lcp {
     const val CAP_SHIFT_PRM = 1 shl 5
     const val CAP_PRESETCAT = 1 shl 6
     const val CAP_MENU = 1 shl 7
-    const val CAP_ALL = 0xFF
+    const val CAP_MIRROR = 1 shl 8
+    const val CAP_ALL = 0x1FF
     const val DEFAULT_CAPS = 0x9F // STATE|METERS|DRUM_HITS|AUTO_SNAP|PATSONG|MENU
+    /**
+     * Caps advertised by LOOM-8 Control: official lc-0.46 and lc-0.47 answer 0x9F (no CAP_MIRROR);
+     * the mirror-enabled fork build (fm1-mirror-ble-047) additionally sets CAP_MIRROR -> 0x19F.
+     */
+    const val CAPS_046 = 0x9F
+    const val CAPS_047 = 0x19F
 
     // Controller -> firmware commands
     const val CMD_HELLO = 0x01

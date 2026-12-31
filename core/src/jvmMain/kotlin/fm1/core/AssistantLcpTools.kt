@@ -27,6 +27,45 @@ import kotlinx.serialization.json.putJsonObject
 internal object LcpH {
     fun unavailable(): String = "$LCP_UNAVAILABLE."
 
+    /**
+     * Structured answer for `fm1_lcp_status` when LCP is not available: never a bare sentence, so the
+     * model can tell stock LOOM-8 (no HELLO_REPLY) from x0x/unconnected and stop retrying LCP.
+     */
+    fun unavailableJson(snap: DeviceSnapshot): String {
+        val reason = when {
+            !snap.connected -> "not_connected"
+            snap.firmware == Fm1Firmware.X0X.id -> "x0x_firmware"
+            snap.firmware != Fm1Firmware.LOOM8.id -> "not_loom8"
+            snap.lcp -> "state_unavailable"
+            snap.lcpReason.isNullOrBlank() -> "no_hello_reply"
+            else -> snap.lcpReason!!
+        }
+        val detail = when (reason) {
+            "not_connected" -> "FM-1 не подключён: вызови fm1_connect."
+            "x0x_firmware" -> "прошивка x0x не поддерживает LCP: доступны только ноты и start/stop."
+            "not_loom8" -> "подключена не LOOM-8: LCP есть только в LOOM-8 Control."
+            "send_failed" -> "не удалось отправить LCP HELLO по USB-MIDI; проверь подключение и повтори fm1_connect."
+            "state_unavailable" -> "LCP HELLO был получен, но состояние ещё не пришло; вызови fm1_lcp_get_state."
+            else -> "на LCP HELLO не пришло HELLO_REPLY за $LCP_HELLO_TIMEOUT_MS мс: это стоковая LOOM-8 без Control " +
+                "(кнопки/SR работают, шаги/темп/паттерны по LCP недоступны). Установи/перешей LOOM-8 Control (0.47)."
+        }
+        return buildJsonObject {
+            put("available", false)
+            put("reason", reason)
+            put("text", "$LCP_UNAVAILABLE.")
+            put("detail", detail)
+            put("name", snap.name)
+            put("firmware", snap.firmware)
+            put("version", snap.version)
+            put("source", snap.source)
+            put("lcp", snap.lcp)
+            put("helloReply", false)
+            put("helloTimeoutMs", LCP_HELLO_TIMEOUT_MS.toInt())
+            put("next", "не вызывай LCP-инструменты повторно в этом ходе; сообщи пользователю, что нужна LOOM-8 Control (0.47), " +
+                "и используй только базовые средства (fm1_button, fm1_turn, fm1_note, fm1_play, fm1_stop, fm1_status).")
+        }.toString()
+    }
+
     fun ackError(res: LcpCommandResult, allowPart: Boolean = false): String? {
         res.error?.let { return it }
         if (res.timeout) return "timeout: no LCP reply from the FM-1"
@@ -222,14 +261,15 @@ abstract class LcpArgsTool<T : ToolArgs>(set: AssistantToolSet) : AssistantArgsT
 // ---- status / get_state / menu ----
 
 @LLMDescription(
-    "Returns the cached LCP state of a LOOM-8 Control unit: firmware/caps, project gen/slot, selected track/page, " +
+    "Reads the cached LCP state of a LOOM-8 Control unit: available, firmware/caps, project gen/slot, selected track/page, " +
         "transport (play/rec/song/bpm), scenes, patterns, track names, current params and the mirrored SEL menu. " +
-        "On stock LOOM-8 or x0x it returns 'LCP недоступен: установи LOOM-8 Control'."
+        "If LCP is unavailable it returns structured JSON {available:false, reason, detail, name, version, source, helloTimeoutMs} " +
+        "(stock LOOM-8 without Control, x0x, or not connected); do NOT call LCP tools again after available:false."
 )
-class Fm1LcpStatusTool(set: AssistantToolSet) : LcpNoArgTool(set, "fm1_lcp_status", "Read cached LCP state (LOOM-8 Control).") {
+class Fm1LcpStatusTool(set: AssistantToolSet) : LcpNoArgTool(set, "fm1_lcp_status", "Read cached LCP state (LOOM-8 Control) or a structured unavailable reason.") {
     override suspend fun run(): String {
         val s = state()
-        if (!s.available) return LcpH.unavailable()
+        if (!s.available) return LcpH.unavailableJson(set.device.snapshot())
         return LcpH.statusJson(s)
     }
 }
@@ -551,7 +591,7 @@ class Fm1LcpParamOptionsTool(set: AssistantToolSet) : LcpArgsTool<Fm1LcpParamOpt
 
 @Serializable
 data class Fm1LcpSelectTrackArgs(
-    @property:LLMDescription("Track 0..7, 8/9 drum, 12 WEAVE, 13 MOD (see TRACK_INFO names; 10/11 are not selectable)")
+    @property:LLMDescription("Track 0..7, 8 Conductor (AUX_BRAIN), 9 AUX_PUNCH, 10 AUX_FX1, 11 AUX_FX2, 12 WEAVE, 13 MOD (see TRACK_INFO names)")
     val trk: Int,
 ) : ToolArgs
 

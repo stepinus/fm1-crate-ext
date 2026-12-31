@@ -29,6 +29,8 @@ class AssistantToolSet(val device: AssistantDevice, val maxOps: Int = DEFAULT_MA
     private val lock = Any()
     private var ops = 0
     private val _traces = ArrayList<ToolTrace>()
+    private val callCounts = HashMap<String, Int>()
+    private var lcpUnavailableLatch = false
 
     /** Every tool call made so far this turn, oldest first (for the chat's traces under the reply). */
     val traces: List<ToolTrace> get() = synchronized(lock) { _traces.toList() }
@@ -111,10 +113,23 @@ class AssistantToolSet(val device: AssistantDevice, val maxOps: Int = DEFAULT_MA
     /** Counts one call, enforces the limit, catches tool failures and records the trace. */
     suspend fun track(tool: String, args: String, work: suspend () -> String): String {
         val n = synchronized(lock) { ops++ }
-        val result = if (n >= maxOps) {
-            "Device operation limit reached ($maxOps). Ask the user before continuing."
-        } else {
-            try {
+        val key = tool + "\u0000" + args
+        val guard = synchronized(lock) {
+            when {
+                n >= maxOps -> null
+                tool.startsWith("fm1_lcp_") && lcpUnavailableLatch ->
+                    "$LCP_UNAVAILABLE. LCP уже подтверждён недоступным в этом ходе — не повторяй LCP-инструменты; " +
+                        "сообщи пользователю, что для шагов/темпа/паттернов нужна LOOM-8 Control (0.47)."
+                tool !in REPEAT_EXEMPT && (callCounts[key] ?: 0) >= 2 ->
+                    "повторный вызов $tool с теми же аргументами без прогресса остановлен (3-й раз). " +
+                        "Не повторяй его; измени план или ответь пользователю."
+                else -> null
+            }
+        }
+        val result = when {
+            n >= maxOps -> "Device operation limit reached ($maxOps). Ask the user before continuing."
+            guard != null -> guard
+            else -> try {
                 work()
             } catch (e: CancellationException) {
                 throw e
@@ -122,12 +137,29 @@ class AssistantToolSet(val device: AssistantDevice, val maxOps: Int = DEFAULT_MA
                 "error: ${(e.message ?: e::class.simpleName ?: "unknown").take(200)}"
             }
         }
-        synchronized(lock) { _traces += ToolTrace(tool, args, result.take(2000)) }
+        synchronized(lock) {
+            if (guard == null && n < maxOps && tool !in REPEAT_EXEMPT) callCounts[key] = (callCounts[key] ?: 0) + 1
+            if (tool.startsWith("fm1_lcp_") && (result.contains(LCP_UNAVAILABLE) || result.contains("\"available\":false"))) {
+                lcpUnavailableLatch = true
+            }
+            _traces += ToolTrace(tool, args, result.take(2000))
+        }
         return result
     }
 
     companion object {
         const val DEFAULT_MAX_OPS = 16
+        /**
+         * Read-only / polling tools and mutation tools whose identical repetition is harmless:
+         * they may legitimately be called several times in one turn while state converges.
+         * Mutation tools stay under the repeat guard (3rd identical call is refused).
+         */
+        val REPEAT_EXEMPT = setOf(
+            "fm1_status", "fm1_events", "fm1_wait", "fm1_connect",
+            "fm1_lcp_status", "fm1_lcp_get_state", "fm1_lcp_menu",
+            "fm1_lcp_drum_steps", "fm1_lcp_track_steps", "fm1_lcp_project_list",
+            "fm1_lcp_param_options",
+        )
         val json = Json { ignoreUnknownKeys = true; encodeDefaults = false; explicitNulls = false }
         fun snapshotJson(s: DeviceSnapshot): String = json.encodeToString(DeviceSnapshot.serializer(), s)
         fun eventsText(events: List<AssistantEvent>): String = events.joinToString("\n") { "[${it.kind}] ${it.text}" }
