@@ -24,11 +24,11 @@ import fm1.core.TutorGoal
 /** What each learning goal means for the lesson, shown under the LIVE / PRODUCTION / OTHER chips. */
 fun tutorGoalDescription(goal: TutorGoal): String = when (goal) {
     TutorGoal.LIVE ->
-        "Лайв 2–3 минуты: house/techno сет (124–130 BPM, 4-on-floor, offbeat hat, 16 шагов), который проходит через все функции x0x — транспорт, паттерны, кик/перк/бас/лид, фильтр, огибающие, FX, переходы."
+        "Лайв 2–3 минуты: house/techno сет (124–130 BPM, 4-on-floor, offbeat hat, 16 шагов), который проходит через все функции FM-1 — транспорт, паттерны/страницы, кик/перк/бас/лид, фильтр, огибающие, FX, переходы (x0x и LOOM-8)."
     TutorGoal.PRODUCTION ->
-        "Создать трек: саунд-дизайн → паттерн → бас/аккорды → аранжировка → FX/микс."
+        "Создать трек: саунд-дизайн → паттерн/шаги → бас/аккорды → аранжировка/сцены → FX/микс → сохранение (x0x и LOOM-8)."
     TutorGoal.OTHER ->
-        "Обзор: управление, движки и основные функции x0x без обязательного трека."
+        "Обзор: управление, кнопки, ручки, движки и основные функции x0x или LOOM-8 без обязательного трека."
 }
 
 /** Three chips to pick what the owner wants from the lesson; saved as `tutor_goal`. */
@@ -61,7 +61,7 @@ fun TutorSettingsPanel(vm: CrateViewModel, onSaved: (() -> Unit)? = null) {
     var saved by remember { mutableStateOf(false) }
     Panel {
         Text("Tutor", style = MaterialTheme.typography.titleLarge)
-        Text("Встроенные уроки по x0x (LIVE, PRODUCTION, обзор) уже лежат в приложении как JSON-файлы и работают без сети и API-ключа. Endpoint и ключ ниже нужны только для необязательной AI-генерации уроков по README прошивки; ключ хранится только на этом телефоне.", style = MaterialTheme.typography.bodyMedium)
+        Text("Встроенные уроки по x0x и LOOM-8 (LIVE, PRODUCTION, обзор) уже лежат в приложении как JSON-файлы и работают без сети и API-ключа. Endpoint и ключ ниже нужны только для необязательной AI-генерации уроков по README прошивки; ключ хранится только на этом телефоне.", style = MaterialTheme.typography.bodyMedium)
         Text(Tutor.X0X_ONLY, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         Text("Цель обучения", style = MaterialTheme.typography.titleSmall)
         TutorGoalPicker(vm.tutorGoal, { vm.chooseTutorGoal(it); saved = false })
@@ -114,19 +114,19 @@ fun TutorScreen(vm: CrateViewModel, id: String) {
         if (!supported) {
             Panel {
                 Text(Tutor.X0X_ONLY, style = MaterialTheme.typography.titleLarge)
-                Text("Tutor пока умеет учить только прошивки семейства x0x (x0x, X0X-RMX): у них одна раскладка и один набор функций. Для остальных прошивок уроки не строятся.", style = MaterialTheme.typography.bodyMedium)
+                Text("Tutor пока умеет учить только прошивки семейства x0x и LOOM-8 (включая LOOM-8 v0.46): для них есть встроенные уроки и физический транспорт. Для остальных прошивок уроки не строятся.", style = MaterialTheme.typography.bodyMedium)
             }
             TutorSettingsPanel(vm)
             Spacer(Modifier.height(12.dp))
             return@Column
         }
         Panel {
-            Text(if (vm.tutorLoading) "Building a lesson" else "Урок x0x", style = MaterialTheme.typography.titleLarge)
+            Text(if (vm.tutorLoading) "Building a lesson" else "Урок FM-1", style = MaterialTheme.typography.titleLarge)
             if (vm.tutorLoading) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(vm.tutorProgress ?: "Reading the README…", style = MaterialTheme.typography.bodyMedium)
             } else {
-                Text("Встроенный урок x0x идёт по шагам на виртуальной FM-1: подсказки и чипы появляются рядом с нужной кнопкой или ручкой, экран не блокируется. Шаг можно сделать самому или нажать «Выполнить за меня» — движок сыграет действия через эмулятор. Физический FM-1 можно держать рядом и повторять.", style = MaterialTheme.typography.bodyMedium)
+                Text("Встроенный урок идёт по шагам на виртуальной FM-1: подсказки и чипы появляются рядом с нужной кнопкой или ручкой, экран не блокируется. Шаг можно сделать самому или нажать «Выполнить за меня» — движок сыграет действия через эмулятор. Физический FM-1 можно держать рядом и повторять; для него в настройках выбирается прошивка x0x или LOOM-8 v0.46.", style = MaterialTheme.typography.bodyMedium)
                 Text("Цель обучения", style = MaterialTheme.typography.titleSmall)
                 TutorGoalPicker(vm.tutorGoal, { vm.chooseTutorGoal(it) })
                 vm.tutorError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }

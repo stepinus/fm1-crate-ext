@@ -208,30 +208,47 @@ object TutorPipeline {
     }
 
     /**
-     * Canonical x0x menus (screens): HOME (pattern), SONG, EDIT (part sound), SEQ (steps),
-     * ARP (generator), LFO (mixer/master), FX, GLO (settings). A step's `menu` is one of these.
+     * Canonical menus (screens) shared by x0x and LOOM-8: HOME (x0x pattern / LOOM-8 Arrange),
+     * SONG, EDIT (part sound / LOOM-8 Engine), SEQ (steps), ENV (LOOM-8 envelopes and filter,
+     * also a face button on x0x), ARP (generator / LOOM-8 Players), LFO (x0x mixer/master /
+     * LOOM-8 LFO), FX, GLO (settings / LOOM-8 Mix and Master). A step's `menu` is one of these.
      */
-    val MENUS: List<String> = listOf("HOME", "SONG", "EDIT", "SEQ", "ARP", "LFO", "FX", "GLO")
+    val MENUS: List<String> = listOf("HOME", "SONG", "EDIT", "SEQ", "ENV", "ARP", "LFO", "FX", "GLO")
 
     /** Screen buttons whose press always lands on their own screen (unlike HOME/GLO, which toggle). */
-    private val OPEN_BUTTONS: Set<String> = setOf("EDIT", "SEQ", "ARP", "LFO", "FX")
+    private val OPEN_BUTTONS: Set<String> = setOf("EDIT", "SEQ", "ENV", "ARP", "LFO", "FX")
 
     /**
      * Deterministic reset to the HOME root from ANY screen, overlay or question: HOME dismisses an
      * open list/question/settings, SEQ always sets the part's step screen, HOME then opens the
-     * pattern screen (never toggling into SONG). Always the same three presses, so it is idempotent.
+     * pattern/Arrange screen (never toggling into SONG). Always the same three presses, so it is
+     * idempotent. Works on both x0x and LOOM-8.
      */
     val RESET_ROUTE: List<String> = listOf("HOME", "SEQ", "HOME")
 
-    /** Route of control names from the HOME root to [menu] ([] for HOME, ["HOME"] for SONG, ["EDIT"], ...). */
-    fun routeFor(menu: String): List<String> = when (Tutor.normalizeMenu(menu)) {
-        null, "HOME" -> emptyList()
-        "SONG" -> listOf("HOME")
-        else -> listOf(Tutor.normalizeMenu(menu)!!)
+    /**
+     * Route of control names from the HOME root to [menu].
+     * - x0x: [] for HOME, ["HOME"] for SONG (HOME toggles), [menu] otherwise.
+     * - LOOM-8: HOME always opens Arrange, the other buttons open the last-used page under them
+     *   and a second press of the same button is its first page, so every page group is entered
+     *   with a double press (deterministic first page: Steps, Engine, Amp Env, LFO, Insert 1,
+     *   Players, Mix); SONG is a second HOME (["HOME"]).
+     */
+    fun routeFor(menu: String, firmware: Fm1Firmware = Fm1Firmware.X0X): List<String> {
+        val canonical = Tutor.normalizeMenu(menu, firmware)
+        if (canonical == null || canonical == "HOME") return emptyList()
+        if (firmware == Fm1Firmware.LOOM8) {
+            return if (canonical == "SONG") listOf("HOME") else listOf(canonical, canonical)
+        }
+        return when (canonical) {
+            "SONG" -> listOf("HOME")
+            else -> listOf(canonical)
+        }
     }
 
     /** Target menu of a step; legacy steps without `menu` are treated as HOME. */
-    fun targetMenu(step: TutorStep): String = Tutor.normalizeMenu(step.menu) ?: "HOME"
+    fun targetMenu(step: TutorStep, firmware: Fm1Firmware = Fm1Firmware.X0X): String =
+        Tutor.normalizeMenu(step.menu, firmware) ?: "HOME"
 
     private fun pressOps(controls: List<String>): List<TutorOp> = controls.mapNotNull { c ->
         val id = buttonId(c) ?: return@mapNotNull null
@@ -247,11 +264,15 @@ object TutorPipeline {
      * the reset root itself, so the prologue leaves that press to the actions (pressing twice
      * would flip the screen's page).
      */
-    fun enterRoute(step: TutorStep, actions: List<TutorOp> = ops(step)): List<String> {
-        val menu = targetMenu(step)
+    fun enterRoute(
+        step: TutorStep,
+        actions: List<TutorOp> = ops(step),
+        firmware: Fm1Firmware = Fm1Firmware.X0X,
+    ): List<String> {
+        val menu = targetMenu(step, firmware)
         val explicit = step.enter.mapNotNull { Tutor.normalizeControl(it) }
             .filter { it != "HOME" || menu == "SONG" }
-        val route = if (explicit.isNotEmpty()) explicit else routeFor(menu)
+        val route = if (explicit.isNotEmpty()) explicit else routeFor(menu, firmware)
         val open = route.lastOrNull()?.takeIf { it in OPEN_BUTTONS && it == menu }
         val actionsOpen = open != null && actions.any { a -> a is TutorOp.Press && a.id == buttonId(open) }
         return if (actionsOpen) route.dropLast(1) else route
@@ -262,13 +283,14 @@ object TutorPipeline {
      * Always emitted, even when the menu equals the previous step's, so a user who switched
      * screens (or a stale state) can never leave the step running in the wrong menu.
      */
-    fun prologue(step: TutorStep): List<TutorOp> = resetOps() + pressOps(enterRoute(step))
+    fun prologue(step: TutorStep, firmware: Fm1Firmware = Fm1Firmware.X0X): List<TutorOp> =
+        resetOps() + pressOps(enterRoute(step, firmware = firmware))
 
     /** Everything "Выполнить за меня" plays for a step: prologue first, then the step's actions. */
-    fun autoOps(step: TutorStep): List<TutorOp> {
+    fun autoOps(step: TutorStep, firmware: Fm1Firmware = Fm1Firmware.X0X): List<TutorOp> {
         val actions = ops(step)
         if (actions.isEmpty()) return emptyList()
-        return prologue(step) + actions
+        return prologue(step, firmware) + actions
     }
 }
 

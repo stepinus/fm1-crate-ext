@@ -17,9 +17,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import fm1.core.CatalogEntry
 import fm1.core.Fm1Capabilities
+import fm1.core.Fm1Firmware
 import fm1.core.Fm1Target
 import fm1.core.Fm1Transport
 import fm1.core.LinkLost
+import fm1.core.Loom8Fm1Transport
+import fm1.core.Loom8ScreenReader
+import fm1.core.Loom8ScreenState
 import fm1.core.MidiByteLink
 import fm1.core.PhysicalFm1Transport
 import fm1.core.SysexLink
@@ -28,6 +32,7 @@ import fm1.core.TutorOp
 import fm1.core.TutorPipeline
 import fm1.core.TutorRunner
 import fm1.core.TutorStep
+import kotlinx.coroutines.launch
 
 /**
  * [Fm1Transport] over the running emulator ([EmuSession]): every op is accepted, the same calls
@@ -51,34 +56,59 @@ class EmuFm1Transport(private val x: EmuSession) : Fm1Transport {
 }
 
 /**
- * [Fm1Transport] over the USB-MIDI link to a real FM-1. The x0x firmware is a class-compliant
- * USB-MIDI device: it accepts real-time Start/Stop and notes on each part's channel, nothing else.
- * So keyboard keys and PLAY work, while face buttons and encoders are reported as unsupported
- * (never faked) — see [PhysicalFm1Transport] for the exact protocol and its firmware references.
+ * [Fm1Transport] over the USB-MIDI link to a real FM-1, for the firmware chosen in Tutor settings:
+ * - [Fm1Firmware.X0X]: class-compliant USB-MIDI, accepts real-time Start/Stop and notes on each
+ *   part's channel, nothing else (buttons/encoders are reported unsupported, never faked);
+ * - [Fm1Firmware.LOOM8]: official LOOM-8 v0.46, answers the platform `LC` remote for buttons,
+ *   keys, encoder turns and MASTER and speaks its screen text over `SR` — see
+ *   [Loom8Fm1Transport] and [Loom8ScreenReader].
  */
 class PhysicalMidiTransport(
     private val link: SysexLink,
     channel: Int = 1,
+    val firmware: Fm1Firmware = Fm1Firmware.X0X,
 ) : Fm1Transport {
-    private val midi = PhysicalFm1Transport(MidiByteLink { bytes -> link.send(bytes) }, channel = channel)
+    private val bytes = MidiByteLink { b -> link.send(b) }
+    private val x0x = if (firmware == Fm1Firmware.X0X) PhysicalFm1Transport(bytes, channel = channel) else null
+    private val loom = if (firmware == Fm1Firmware.LOOM8) Loom8Fm1Transport(bytes) else null
 
-    override val target: Fm1Target get() = midi.target
-    override val capabilities: Fm1Capabilities get() = midi.capabilities
-    val playing: Boolean get() = midi.playing
+    override val target: Fm1Target get() = x0x?.target ?: Fm1Target.PHYSICAL
+    override val capabilities: Fm1Capabilities get() = loom?.capabilities ?: x0x!!.capabilities
+    val playing: Boolean get() = x0x?.playing ?: false
 
     override suspend fun press(id: Int, down: Boolean): Boolean = try {
-        midi.press(id, down)
+        loom?.press(id, down) ?: x0x!!.press(id, down)
     } catch (e: LinkLost) {
         false
     }
 
     override suspend fun turn(encoder: Int, clicks: Int): Boolean = try {
-        midi.turn(encoder, clicks)
+        loom?.turn(encoder, clicks) ?: x0x!!.turn(encoder, clicks)
     } catch (e: LinkLost) {
         false
     }
 
+    /** LOOM-8 only: sets MASTER (0..4096), or gives it back to the pot with 4097+. */
+    suspend fun master(value: Int): Boolean = try {
+        loom?.master(value) ?: false
+    } catch (e: LinkLost) {
+        false
+    }
+
+    /** LOOM-8 only: reads the device's text state over SR (HELLO + WHERE); null for x0x or silence. */
+    suspend fun screenState(timeoutMs: Long = 600): Loom8ScreenState? = try {
+        if (loom != null) Loom8ScreenReader(link).screen(timeoutMs) else null
+    } catch (e: LinkLost) {
+        null
+    }
+
+    /** LOOM-8 only: releases held remote buttons/keys and gives MASTER back to the pot. */
+    suspend fun releaseAll() {
+        runCatching { loom?.releaseAll() }
+    }
+
     override suspend fun close() {
+        runCatching { loom?.releaseAll() }
         runCatching { link.close() }
     }
 }
@@ -93,15 +123,30 @@ fun TutorPhysicalPanel(vm: CrateViewModel) {
             Text(if (vm.tutorPhysical) "Tutor играет на реальном FM-1 (USB-MIDI)" else "Tutor играет на эмуляторе", style = MaterialTheme.typography.bodyMedium)
         }
         if (vm.tutorPhysical) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Прошивка FM-1:", style = MaterialTheme.typography.labelMedium)
+                Fm1Firmware.entries.forEach { fw ->
+                    FilterChip(
+                        selected = vm.tutorPhysicalFirmware == fw,
+                        onClick = { vm.useTutorPhysicalFirmware(fw) },
+                        label = { Text(if (fw == Fm1Firmware.LOOM8) "LOOM-8 v0.46" else "x0x") },
+                    )
+                }
+            }
             vm.tutorPhysicalStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton({ vm.connectPhysicalTutor() }, enabled = vm.tutorPhysicalTransport == null) { Text("Подключить") }
                 if (vm.tutorPhysicalTransport != null) OutlinedButton({ vm.disconnectPhysicalTutor() }) { Text("Отключить") }
             }
             Text(
-                "По USB-MIDI прошивка x0x принимает только ноты (клавиши 14–40 → MIDI 53–79 на канале 303A), Start/Stop (PLAY) и часы. " +
-                    "Кнопки меню и энкодеры она по MIDI не принимает, поэтому переход в меню шага и повороты ручек в физическом режиме " +
-                    "показываются как подсказка «сделай на устройстве».",
+                if (vm.tutorPhysicalFirmware == Fm1Firmware.LOOM8)
+                    "LOOM-8 v0.46 принимает по USB-MIDI удалённые кнопки, клавиши, повороты энкодеров и MASTER (SysEx LC), " +
+                        "а состояние экрана читает текстом через screen-reader (SR). «Выполнить за меня» реально переходит " +
+                        "в меню шага и выполняет действия на устройстве; прошивку ставить не нужно — только официальная LOOM-8 v0.46."
+                else
+                    "По USB-MIDI прошивка x0x принимает только ноты (клавиши 14–40 → MIDI 53–79 на канале 303A), Start/Stop (PLAY) и часы. " +
+                        "Кнопки меню и энкодеры она по MIDI не принимает, поэтому переход в меню шага и повороты ручек в физическом режиме " +
+                        "показываются как подсказка «сделай на устройстве».",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -109,11 +154,15 @@ fun TutorPhysicalPanel(vm: CrateViewModel) {
 }
 
 /** What the owner must do by hand for the ops the physical unit ignored. */
-fun physicalManualHint(step: TutorStep, skipped: List<TutorOp>): String? {
+fun physicalManualHint(
+    step: TutorStep,
+    skipped: List<TutorOp>,
+    firmware: Fm1Firmware = Fm1Firmware.X0X,
+): String? {
     if (skipped.isEmpty()) return null
     val parts = ArrayList<String>()
     if (skipped.any { it is TutorOp.Press && it.id in 0..13 }) {
-        val nav = (TutorPipeline.resetOps() + TutorPipeline.prologue(step).drop(TutorPipeline.RESET_ROUTE.size))
+        val nav = (TutorPipeline.resetOps() + TutorPipeline.prologue(step, firmware).drop(TutorPipeline.RESET_ROUTE.size))
             .filterIsInstance<TutorOp.Press>().map { it.label }
         parts += "меню: ${nav.joinToString(" → ")}"
     }
@@ -142,25 +191,28 @@ fun TutorPhysicalStage(vm: CrateViewModel, e: CatalogEntry?, course: TutorCourse
     val idx = vm.tutorIndex.coerceIn(0, steps.lastIndex)
     val step = steps[idx]
     val last = idx == steps.lastIndex
-    val menu = TutorPipeline.targetMenu(step)
-    val prologue = remember(step) { TutorPipeline.prologue(step) }
-    val autoOps = remember(step) { TutorPipeline.autoOps(step) }
     val transport = vm.tutorPhysicalTransport
+    val firmware = transport?.capabilities?.firmware ?: vm.tutorPhysicalFirmware
+    val menu = TutorPipeline.targetMenu(step, firmware)
+    val prologue = remember(step, firmware) { TutorPipeline.prologue(step, firmware) }
+    val autoOps = remember(step, firmware) { TutorPipeline.autoOps(step, firmware) }
 
     var running by remember(idx) { mutableStateOf(false) }
     var applied by remember(idx) { mutableStateOf<String?>(null) }
     var hint by remember(idx) { mutableStateOf<String?>(null) }
     var runKey by remember(idx) { mutableIntStateOf(0) }
+    var screenText by remember(idx) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(transport, idx, runKey) {
         val t = transport ?: return@LaunchedEffect
         if (runKey <= 0) return@LaunchedEffect
-        running = true; applied = null; hint = null
+        running = true; applied = null; hint = null; screenText = null
         try {
             val result = TutorRunner(t).run(autoOps)
             applied = if (result.played.isEmpty()) "По MIDI ничего не отправлено"
             else "Отправлено на FM-1: ${TutorPipeline.describe(result.played)}"
-            hint = physicalManualHint(step, result.skipped)
+            hint = physicalManualHint(step, result.skipped, firmware)
         } catch (e: LinkLost) {
             vm.disconnectPhysicalTutor()
         } finally {
@@ -192,7 +244,7 @@ fun TutorPhysicalStage(vm: CrateViewModel, e: CatalogEntry?, course: TutorCourse
             Text("Шаг идёт в меню: $menu", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Text(
                 "Перед действиями шага движок всегда сбрасывает устройство в HOME и ведёт в это меню" +
-                    (if (menu == "HOME") " (HOME → SEQ → HOME)." else " (${(TutorPipeline.resetOps() + prologue.drop(TutorPipeline.RESET_ROUTE.size)).filterIsInstance<TutorOp.Press>().joinToString(" → ") { it.label }}).") +
+                    (if (menu == "HOME") " (${TutorPipeline.RESET_ROUTE.joinToString(" → ")})." else " (${(TutorPipeline.resetOps() + prologue.drop(TutorPipeline.RESET_ROUTE.size)).filterIsInstance<TutorOp.Press>().joinToString(" → ") { it.label }}).") +
                     " Так шаг начинается с нужного экрана, даже если ты ушёл в другое меню или открыт список/вопрос.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -200,6 +252,11 @@ fun TutorPhysicalStage(vm: CrateViewModel, e: CatalogEntry?, course: TutorCourse
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Button({ vm.connectPhysicalTutor() }) { Text("Подключить FM-1") }
                     Text("или переключись на эмулятор в настройках Tutor", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else if (firmware == Fm1Firmware.LOOM8 && transport is PhysicalMidiTransport) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton({ scope.launch { screenText = transport.screenState()?.raw ?: "LOOM-8 не ответила текстом (SR)" } }, enabled = !running) { Text("Прочитать экран (SR)") }
+                    if (screenText != null) Text(screenText.orEmpty(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3)
                 }
             }
         }
@@ -242,7 +299,10 @@ fun TutorPhysicalStage(vm: CrateViewModel, e: CatalogEntry?, course: TutorCourse
 
         Panel(Modifier.fillMaxWidth()) {
             Text(
-                "Обратной связи по кнопкам нет: x0x не отправляет нажатия кнопок и повороты ручек по MIDI, поэтому ручной шаг засчитывается кнопкой Next, а не автоматически.",
+                if (firmware == Fm1Firmware.LOOM8)
+                    "LOOM-8 v0.46 отвечает на удалённые кнопки, клавиши и энкодеры по SysEx LC, поэтому авто-режим реально переходит в меню шага и нажимает кнопки/клавиши на устройстве. Текстовое состояние экрана можно прочитать через SR; ручной шаг по-прежнему засчитывается кнопкой Next."
+                else
+                    "Обратной связи по кнопкам нет: x0x не отправляет нажатия кнопок и повороты ручек по MIDI, поэтому ручной шаг засчитывается кнопкой Next, а не автоматически.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

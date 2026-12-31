@@ -16,6 +16,7 @@
 - **Small non-blocking loaders.** Inline progress lines and chips while checking updates, refreshing a source or updating a library item.
 - **Full GitHub README viewer.** The README button opens a full-screen WebView with a bundled offline GFM renderer (marked + DOMPurify, no CDN): tables, `details`, task lists, HTML, inline and relative images, GitHub `user-attachments` videos and YouTube/Vimeo embeds with fullscreen playback. READMEs are fetched and cached when a firmware is downloaded, so the text opens offline.
 - **Auto-updates and prefetch** for library items, with a background check, plus all the upstream fixes up to the fork point.
+- **Tutor for x0x and LOOM-8.** Bundled step-by-step Russian lessons for x0x and official LOOM-8 v0.46 (LIVE, PRODUCTION, tour), loaded remote-first from `stepinus/fm1-crate-ext` with a disk cache and bundled fallback. On a physical FM-1 the firmware is selectable (x0x or LOOM-8): LOOM-8 uses the platform USB-MIDI `LC` remote for buttons/keys/encoders/MASTER and the `SR` screen-reader text, so menu-guard and "Выполнить за меня" really press the device's buttons.
 
 APKs are built by GitHub Actions on every tag and attached to
 [the Releases page](https://github.com/stepinus/fm1-crate-ext/releases). The APK is a debug-signed build with application id

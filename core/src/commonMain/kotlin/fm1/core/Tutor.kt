@@ -143,21 +143,40 @@ object Tutor {
         "KEY",
     )
 
-    /** Shown instead of offering the Tutor for firmware that is not x0x. */
-    const val X0X_ONLY: String = "Tutor пока только для x0x"
+    /** Shown instead of offering the Tutor for firmware outside the supported families. */
+    const val X0X_ONLY: String = "Tutor пока только для x0x и LOOM-8"
 
-    /** The Tutor currently covers only x0x-family firmware (x0x and its forks such as X0X-RMX). */
+    /** The Tutor covers x0x-family firmware (x0x and forks such as X0X-RMX). */
     fun isX0x(vararg names: String?): Boolean = names.any { n ->
         val s = n?.trim()?.lowercase().orEmpty()
         s.isNotEmpty() && "x0x" in s
     }
 
-    /** True when this catalog entry is an x0x firmware the Tutor can teach. */
-    fun supports(entry: CatalogEntry?): Boolean =
-        entry != null && isX0x(entry.id, entry.name, entry.repo)
+    /** True when a name/repo/id identifies LOOM-8 (id `loom`, name `LOOM-8`, repo `fm1-loom`). */
+    fun isLoom8(vararg names: String?): Boolean = names.any { n ->
+        val s = n?.trim()?.lowercase().orEmpty()
+        if (s.isEmpty()) return@any false
+        val compact = s.replace("-", "").replace(" ", "").replace("_", "").replace(".", "")
+        "loom8" in compact || "fm1loom" in compact || s == "loom"
+    }
 
-    /** True when the firmware name alone identifies an x0x lesson. */
-    fun supportsFirmware(firmware: String?): Boolean = isX0x(firmware)
+    /** Firmware family of a course's `firmware` field, or of a catalog entry's id/name/repo. */
+    fun firmwareOf(vararg names: String?): Fm1Firmware? = when {
+        isLoom8(*names) -> Fm1Firmware.LOOM8
+        isX0x(*names) -> Fm1Firmware.X0X
+        else -> null
+    }
+
+    /** True when this catalog entry is a firmware the Tutor can teach (x0x or LOOM-8). */
+    fun supports(entry: CatalogEntry?): Boolean =
+        entry != null && firmwareOf(entry.id, entry.name, entry.repo) != null
+
+    /** True when the firmware name alone identifies a supported lesson. */
+    fun supportsFirmware(firmware: String?): Boolean = isX0x(firmware) || isLoom8(firmware)
+
+    fun firmwareOfFirmware(firmware: String?): Fm1Firmware = if (isLoom8(firmware)) Fm1Firmware.LOOM8 else Fm1Firmware.X0X
+    fun firmwareOfEntry(entry: CatalogEntry?): Fm1Firmware =
+        if (entry != null && isLoom8(entry.id, entry.name, entry.repo)) Fm1Firmware.LOOM8 else Fm1Firmware.X0X
 
     /** How a model may spell a control: "button:PLAY", "knob 1", "OCT−", "oct-", "key:PLAY". */
     fun normalizeControl(raw: String?): String? {
@@ -174,8 +193,8 @@ object Tutor {
         return when (compact) {
             "BUTTONPLAY", "PLAYBUTTON" -> "PLAY"
             "SELECTKNOB", "ENCODER" -> "SELECT"
-            "PRESETKNOB" -> "PRESET"
-            "ALGOKNOB" -> "ALGO"
+            "PRESETKNOB", "PRESETS" -> "PRESET"
+            "ALGOKNOB", "ALGORITHM" -> "ALGO"
             "OCTPLUS" -> "OCT+"
             "OCTMINUS" -> "OCT-"
             "KEYS", "KEYBOARD", "PIANO" -> "KEY"
@@ -186,28 +205,46 @@ object Tutor {
     private fun clamp(v: Int?, lo: Int, hi: Int, def: Int): Int = (v ?: def).coerceIn(lo, hi)
 
     /**
-     * Canonicalizes a screen name from a lesson ("pattern", "mixer", "generator", "settings",
-     * "edit:1", "HOME") into one of [TutorPipeline.MENUS], or null when it is not a menu of x0x.
-     */
-    fun normalizeMenu(raw: String?): String? {
-        val s = raw?.trim()?.uppercase()?.replace("−", "-")?.replace("–", "-") ?: return null
-        if (s.isEmpty()) return null
-        val tail = s.substringAfterLast(':').substringAfterLast('/').trim()
-        for (c in listOf(tail, s)) {
-            TutorPipeline.MENUS.firstOrNull { it == c }?.let { return it }
-            when (c.replace(" ", "").replace("_", "").replace("-", "")) {
-                "PATTERN", "PATTERNS", "MAIN" -> return "HOME"
-                "SONGS", "ARRANGE", "ARRANGEMENT" -> return "SONG"
-                "PART", "PARTS", "SOUND", "SOUNDS", "TRACK", "KIT" -> return "EDIT"
-                "STEP", "STEPS", "SEQUENCER" -> return "SEQ"
-                "GEN", "GENERATOR", "GRID", "GRIDS", "TB3PO" -> return "ARP"
-                "MIX", "MIXER", "MASTER" -> return "LFO"
-                "REVERB", "DELAY", "EFFECTS", "EFFECT" -> return "FX"
-                "GLOBAL", "SETTING", "SETTINGS", "CONFIG" -> return "GLO"
+         * Canonicalizes a screen name from a lesson into one of the tutor's canonical menus.
+         * The canonical set is shared with LOOM-8 (HOME = Arrange, SONG, EDIT, SEQ, ENV, ARP, LFO,
+         * FX, GLO); aliases are read with the course's firmware family, so x0x's old names keep
+         * their meaning ([firmware] defaults to x0x).
+         */
+        fun normalizeMenu(raw: String?, firmware: Fm1Firmware = Fm1Firmware.X0X): String? {
+            val s = raw?.trim()?.uppercase()?.replace("−", "-")?.replace("–", "-") ?: return null
+            if (s.isEmpty()) return null
+            val tail = s.substringAfterLast(':').substringAfterLast('/').trim()
+            for (c in listOf(tail, s)) {
+                TutorPipeline.MENUS.firstOrNull { it == c }?.let { return it }
+                val compact = c.replace(" ", "").replace("_", "").replace("-", "")
+                if (firmware == Fm1Firmware.LOOM8) {
+                    when (compact) {
+                        "MAIN", "PATTERN", "PATTERNS", "ARRANGE", "ARRANGEMENT" -> return "HOME"
+                        "SONGS" -> return "SONG"
+                        "STEPS", "FEEL", "EUCLID", "BAR", "SEQUENCER" -> return "SEQ"
+                        "PART", "PARTS", "SOUND", "SOUNDS", "TRACK", "KIT", "ENGINE", "NOTES", "OUTPUT", "PLAY" -> return "EDIT"
+                        "AMPENV", "ENVELOPE", "FILTER", "FILTERENV", "MODENV", "MODENV1", "MODENV2", "KITFILTER" -> return "ENV"
+                        "LFO2" -> return "LFO"
+                        "CHARACTER", "INSERT", "INSERT1", "INSERT2", "SENDS", "THROWS", "EFFECT", "EFFECTS" -> return "FX"
+                        "PLAYERS", "PLAYERS2", "PLAYERS3", "HOLD", "WEAVE", "GENERATOR" -> return "ARP"
+                        "MIX", "MASTER", "MIXER", "MASTEREQ", "MASTERFX", "MASTERFILTER", "MASTEROUT", "SETUP", "STATUS", "GLOBAL", "SETTING", "SETTINGS" -> return "GLO"
+                    }
+                    continue
+                }
+                when (compact) {
+                    "PATTERN", "PATTERNS", "MAIN" -> return "HOME"
+                    "SONGS", "ARRANGE", "ARRANGEMENT" -> return "SONG"
+                    "PART", "PARTS", "SOUND", "SOUNDS", "TRACK", "KIT" -> return "EDIT"
+                    "STEP", "STEPS", "SEQUENCER" -> return "SEQ"
+                    "ENV", "ENVELOPE", "AMPENV", "FILTERENV" -> return "ENV"
+                    "GEN", "GENERATOR", "GRID", "GRIDS", "TB3PO" -> return "ARP"
+                    "MIX", "MIXER", "MASTER" -> return "LFO"
+                    "REVERB", "DELAY", "EFFECTS", "EFFECT" -> return "FX"
+                    "GLOBAL", "SETTING", "SETTINGS", "CONFIG" -> return "GLO"
+                }
             }
+            return null
         }
-        return null
-    }
 
     /**
      * Canonicalizes one raw action from a JSON step (or a legacy `demo` entry) into the schema's
@@ -302,6 +339,7 @@ object Tutor {
 
     /** Normalizes model output: drops empty steps/modules and anything that names a control the FM-1 does not have. */
     fun sanitize(course: TutorCourse, now: Long = 0, goal: String = ""): TutorCourse {
+        val firmware = firmwareOfFirmware(course.firmware)
         val steps = ArrayList<TutorStep>()
         var count = 0
         for (raw in course.steps) {
@@ -320,12 +358,12 @@ object Tutor {
             // Target menu: canonical name; a missing menu is derived from the last menu control in `enter`.
             // `enter` is the route from the HOME root; HOME itself needs no route.
             val rawEnter = raw.enter.mapNotNull { normalizeControl(it) }
-            val menu = normalizeMenu(raw.menu) ?: rawEnter.asReversed().firstNotNullOfOrNull { normalizeMenu(it) }
+            val menu = normalizeMenu(raw.menu, firmware) ?: rawEnter.asReversed().firstNotNullOfOrNull { normalizeMenu(it, firmware) }
             val enter = when {
                 menu == null -> emptyList()
                 menu == "HOME" -> emptyList()
                 rawEnter.isNotEmpty() -> rawEnter
-                else -> TutorPipeline.routeFor(menu)
+                else -> TutorPipeline.routeFor(menu, firmware)
             }
             steps += TutorStep(
                 text = text.take(MAX_TEXT),

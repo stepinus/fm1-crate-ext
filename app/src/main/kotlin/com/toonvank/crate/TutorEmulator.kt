@@ -62,6 +62,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import fm1.core.CatalogEntry
+import fm1.core.Fm1Firmware
+import fm1.core.Tutor
 import fm1.core.TutorCourse
 import fm1.core.TutorGoal
 import fm1.core.TutorMatcher
@@ -145,18 +147,23 @@ fun TutorStage(vm: CrateViewModel, e: CatalogEntry?, course: TutorCourse) {
     }
 
     val ops = remember(step) { TutorPipeline.ops(step) }
+    val firmware = remember(course.firmware) { Tutor.firmwareOfFirmware(course.firmware) }
+    // LOOM-8 auto-run must enter the step's page first (real menu-guard prologue); x0x keeps its actions-only run.
+    val autoOps = remember(step, firmware) {
+        if (firmware == Fm1Firmware.LOOM8) TutorPipeline.autoOps(step, firmware) else TutorPipeline.ops(step)
+    }
     // Watches the owner's own gestures against this step's expected ops, in order.
     val matcher = remember(idx, ops) { TutorMatcher(ops) }
 
     // "Выполнить за меня": the step's actions are applied to the virtual instrument.
     LaunchedEffect(emu, idx, runKey) {
         val x = emu ?: return@LaunchedEffect
-        if (runKey <= 0 || ops.isEmpty()) return@LaunchedEffect
+        if (runKey <= 0 || autoOps.isEmpty()) return@LaunchedEffect
         delay(500)
         running = true
-        applied = TutorPipeline.narrate(ops)
+        applied = TutorPipeline.narrate(autoOps)
         try {
-            for (op in ops) {
+            for (op in autoOps) {
                 when (op) {
                     is TutorOp.Press -> { x.key(op.id, true); delay(op.holdMs.toLong()); x.key(op.id, false) }
                     is TutorOp.Turn -> x.turn(op.encoder, op.clicks)

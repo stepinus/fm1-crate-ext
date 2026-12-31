@@ -1,0 +1,672 @@
+{
+  "firmware": "LOOM-8",
+  "goal": "production",
+  "title": "LOOM-8: трек от нуля до сохранения",
+  "steps": [
+    {
+      "id": "prod-01",
+      "module": "План трека",
+      "title": "От идеи к готовому треку",
+      "text": "Работа в LOOM-8 идёт этапами: саунд-дизайн и выбор движка, шаги драмов, бас и аккорды, огибающие и эффекты, аранжировка из сцен и Song, микс мастера и сохранение. Здесь каждый шаг — реальное действие на FM-1.",
+      "targets": [
+        "ALGO",
+        "KEY"
+      ],
+      "menu": "HOME",
+      "enter": [],
+      "actions": [],
+      "expect": "На экране Arrange, проект пустой.",
+      "autoCredit": false,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/"
+    },
+    {
+      "id": "prod-02",
+      "module": "Основа",
+      "title": "Темп и баланс микса",
+      "text": "Темп на LOOM-8 меняется удержанием HOME и поворотом SELECT. Открой GLO (Mix) и ручкой KNOB 4 задай общий уровень микса; KNOB 1–3 управляют уровнями и панорамой шин и мастер-эффектов.",
+      "targets": [
+        "GLO",
+        "SELECT",
+        "K4"
+      ],
+      "menu": "GLO",
+      "enter": [
+        "GLO",
+        "GLO"
+      ],
+      "actions": [
+        {
+          "op": "turn",
+          "id": 5,
+          "clicks": 1,
+          "label": "K4",
+          "gapMs": 240
+        }
+      ],
+      "expect": "Страница Mix, уровень KNOB 4 изменён.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/",
+      "humanHint": "Темп: держи HOME и крути SELECT."
+    },
+    {
+      "id": "prod-03",
+      "module": "Драмы",
+      "title": "Кик и основа ритма",
+      "text": "На T1 открой Steps (SEQ) и поставь кик на шаги 1, 5, 9 и 13 белыми клавишами 1, 5, 9, 13. Для техно и хауса это 4-on-floor; для брейкбита добавь кик на шаг 7 или 15.",
+      "targets": [
+        "SEQ",
+        "KEY"
+      ],
+      "menu": "SEQ",
+      "enter": [
+        "SEQ",
+        "SEQ"
+      ],
+      "actions": [
+        {
+          "op": "key",
+          "id": 14,
+          "label": "WHITE 1",
+          "holdMs": 70,
+          "gapMs": 200
+        },
+        {
+          "op": "key",
+          "id": 21,
+          "label": "WHITE 5",
+          "holdMs": 70,
+          "gapMs": 200
+        },
+        {
+          "op": "key",
+          "id": 28,
+          "label": "WHITE 9",
+          "holdMs": 70,
+          "gapMs": 200
+        },
+        {
+          "op": "key",
+          "id": 35,
+          "label": "WHITE 13",
+          "holdMs": 70,
+          "gapMs": 200
+        }
+      ],
+      "expect": "На T1 горят шаги кика.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/"
+    },
+    {
+      "id": "prod-04",
+      "module": "Драмы",
+      "title": "Снейр и клэп",
+      "text": "Чёрная клавиша 2 выбирает снейр, чёрная 1 — клэп. Поставь снейр на шаги 5 и 13 белыми клавишами 5 и 13, а клэп добавь на 9 для синкопированного отклика.",
+      "targets": [
+        "KEY"
+      ],
+      "menu": "SEQ",
+      "enter": [
+        "SEQ",
+        "SEQ"
+      ],
+      "actions": [
+        {
+          "op": "key",
+          "id": 17,
+          "label": "BLACK 2",
+          "holdMs": 70,
+          "gapMs": 200
+        },
+        {
+          "op": "key",
+          "id": 21,
+          "label": "WHITE 5",
+          "holdMs": 70,
+          "gapMs": 200
+        },
+        {
+          "op": "key",
+          "id": 35,
+          "label": "WHITE 13",
+          "holdMs": 70,
+          "gapMs": 200
+        },
+        {
+          "op": "key",
+          "id": 15,
+          "label": "BLACK 1",
+          "holdMs": 70,
+          "gapMs": 200
+        },
+        {
+          "op": "key",
+          "id": 28,
+          "label": "WHITE 9",
+          "holdMs": 70,
+          "gapMs": 200
+        }
+      ],
+      "expect": "На шагах 5, 9 и 13 горят снейр и клэп.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/"
+    },
+    {
+      "id": "prod-05",
+      "module": "Драмы",
+      "title": "Хэты и перкуссия",
+      "text": "Выбери хэт чёрной клавишей 3 и поставь его на шаги 1, 3, 5, 7, 9, 11, 13 и 15. Позже на странице Kit Filter (ENV) можно убрать верха и сделать хэт мягче.",
+      "targets": [
+        "KEY"
+      ],
+      "menu": "SEQ",
+      "enter": [
+        "SEQ",
+        "SEQ"
+      ],
+      "actions": [
+        {
+          "op": "key",
+          "id": 19,
+          "label": "BLACK 3",
+          "holdMs": 70,
+          "gapMs": 200
+        },
+        {
+          "op": "key",
+          "id": 14,
+          "label": "WHITE 1",
+          "holdMs": 70,
+          "gapMs": 200
+        },
+        {
+          "op": "key",
+          "id": 18,
+          "label": "WHITE 3",
+          "holdMs": 70,
+          "gapMs": 200
+        },
+        {
+          "op": "key",
+          "id": 21,
+          "label": "WHITE 5",
+          "holdMs": 70,
+          "gapMs": 200
+        },
+        {
+          "op": "key",
+          "id": 25,
+          "label": "WHITE 7",
+          "holdMs": 70,
+          "gapMs": 200
+        },
+        {
+          "op": "key",
+          "id": 28,
+          "label": "WHITE 9",
+          "holdMs": 70,
+          "gapMs": 200
+        },
+        {
+          "op": "key",
+          "id": 32,
+          "label": "WHITE 11",
+          "holdMs": 70,
+          "gapMs": 200
+        },
+        {
+          "op": "key",
+          "id": 35,
+          "label": "WHITE 13",
+          "holdMs": 70,
+          "gapMs": 200
+        },
+        {
+          "op": "key",
+          "id": 38,
+          "label": "WHITE 15",
+          "holdMs": 70,
+          "gapMs": 200
+        }
+      ],
+      "expect": "Хэт стоит на восьми шагах.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/"
+    },
+    {
+      "id": "prod-06",
+      "module": "Бас",
+      "title": "Трек T2 и движок баса",
+      "text": "Крути ALGORITHM до T2. Открой EDIT: на странице Engine выбери движок (для баса хороши Knit, Acid или Jacquard) и настрой KNOB 1. Ручкой PRESETS можно быстро перебрать фабричные звуки.",
+      "targets": [
+        "ALGO",
+        "EDIT",
+        "PRESET",
+        "K1"
+      ],
+      "menu": "EDIT",
+      "enter": [
+        "EDIT",
+        "EDIT"
+      ],
+      "actions": [
+        {
+          "op": "turn",
+          "id": 1,
+          "clicks": 1,
+          "label": "ALGO",
+          "gapMs": 240
+        },
+        {
+          "op": "turn",
+          "id": 6,
+          "clicks": 1,
+          "label": "PRESET",
+          "gapMs": 240
+        },
+        {
+          "op": "turn",
+          "id": 2,
+          "clicks": 2,
+          "label": "K1",
+          "gapMs": 240
+        }
+      ],
+      "expect": "Активен T2, страница Engine, звук изменён.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/"
+    },
+    {
+      "id": "prod-07",
+      "module": "Бас",
+      "title": "Шаги и ноты баса",
+      "text": "Открой SEQ для T2 и поставь шаги баса белыми клавишами 1, 4, 7 и 11. Чтобы задать ноту шага, в LOOM-8 удерживают шаг и нажимают клавишу нужной ноты; на лайве чередуй корень и квинту.",
+      "targets": [
+        "SEQ",
+        "KEY"
+      ],
+      "menu": "SEQ",
+      "enter": [
+        "SEQ",
+        "SEQ"
+      ],
+      "actions": [
+        {
+          "op": "key",
+          "id": 14,
+          "label": "WHITE 1",
+          "holdMs": 70,
+          "gapMs": 200
+        },
+        {
+          "op": "key",
+          "id": 20,
+          "label": "WHITE 4",
+          "holdMs": 70,
+          "gapMs": 200
+        },
+        {
+          "op": "key",
+          "id": 25,
+          "label": "WHITE 7",
+          "holdMs": 70,
+          "gapMs": 200
+        },
+        {
+          "op": "key",
+          "id": 32,
+          "label": "WHITE 11",
+          "holdMs": 70,
+          "gapMs": 200
+        }
+      ],
+      "expect": "На Steps T2 появились четыре шага баса.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/",
+      "humanHint": "Нота шага: держи белый шаг и нажми клавишу ноты."
+    },
+    {
+      "id": "prod-08",
+      "module": "Аккорды",
+      "title": "Трек COND и прогрессия",
+      "text": "Для аккордов используйте трек COND (conductor) или аккордный трек. Крути ALGORITHM до COND, открой SEQ и белыми клавишами 1, 3, 5, 7 поставь аккорды по шагам; прогрессию можно менять позже в Weave.",
+      "targets": [
+        "ALGO",
+        "SEQ",
+        "KEY"
+      ],
+      "menu": "SEQ",
+      "enter": [
+        "SEQ",
+        "SEQ"
+      ],
+      "actions": [
+        {
+          "op": "turn",
+          "id": 1,
+          "clicks": 1,
+          "label": "ALGO",
+          "gapMs": 240
+        },
+        {
+          "op": "key",
+          "id": 14,
+          "label": "WHITE 1",
+          "holdMs": 70,
+          "gapMs": 200
+        },
+        {
+          "op": "key",
+          "id": 18,
+          "label": "WHITE 3",
+          "holdMs": 70,
+          "gapMs": 200
+        },
+        {
+          "op": "key",
+          "id": 21,
+          "label": "WHITE 5",
+          "holdMs": 70,
+          "gapMs": 200
+        },
+        {
+          "op": "key",
+          "id": 25,
+          "label": "WHITE 7",
+          "holdMs": 70,
+          "gapMs": 200
+        }
+      ],
+      "expect": "На Steps выбран COND, стоят четыре аккорда.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/"
+    },
+    {
+      "id": "prod-09",
+      "module": "Тембр",
+      "title": "Огибающая фильтра",
+      "text": "ENV открывает Amp Env, Filter Env, Mod Env 1, Mod Env 2 и Kit Filter. Поверни SELECT на одну страницу к Filter Env, подними KNOB 1 (атака) и KNOB 2 (спад/фильтр), чтобы бас открывался на атаке.",
+      "targets": [
+        "ENV",
+        "SELECT",
+        "K1",
+        "K2"
+      ],
+      "menu": "ENV",
+      "enter": [
+        "ENV",
+        "ENV"
+      ],
+      "actions": [
+        {
+          "op": "turn",
+          "id": 0,
+          "clicks": 1,
+          "label": "SELECT",
+          "gapMs": 240
+        },
+        {
+          "op": "turn",
+          "id": 2,
+          "clicks": 2,
+          "label": "K1",
+          "gapMs": 240
+        },
+        {
+          "op": "turn",
+          "id": 3,
+          "clicks": 3,
+          "label": "K2",
+          "gapMs": 240
+        }
+      ],
+      "expect": "Страница Filter Env, обе ручки изменены.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/"
+    },
+    {
+      "id": "prod-10",
+      "module": "Тембр",
+      "title": "Модуляция LFO",
+      "text": "На LFO выбери форму и скорость KNOB 1, глубину KNOB 2 и задержку KNOB 3. Для баса небольшая глубина на фильтр даёт живое движение, для пэда — медленное покачивание.",
+      "targets": [
+        "LFO",
+        "K1",
+        "K2",
+        "K3"
+      ],
+      "menu": "LFO",
+      "enter": [
+        "LFO",
+        "LFO"
+      ],
+      "actions": [
+        {
+          "op": "turn",
+          "id": 2,
+          "clicks": 1,
+          "label": "K1",
+          "gapMs": 240
+        },
+        {
+          "op": "turn",
+          "id": 3,
+          "clicks": 2,
+          "label": "K2",
+          "gapMs": 240
+        },
+        {
+          "op": "turn",
+          "id": 4,
+          "clicks": 2,
+          "label": "K3",
+          "gapMs": 240
+        }
+      ],
+      "expect": "Страница LFO, параметры модуляции настроены.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/"
+    },
+    {
+      "id": "prod-11",
+      "module": "Эффекты",
+      "title": "Insert и Throw на шаг",
+      "text": "FX содержит Insert 1, Insert 2, Sends и Throws. Поверни SELECT на три щелчка до Throws и сыграй белую клавишу 2 — эффект бросится на шаг. Реверб и дилей также доступны как Sends на странице Sends.",
+      "targets": [
+        "FX",
+        "SELECT",
+        "KEY"
+      ],
+      "menu": "FX",
+      "enter": [
+        "FX",
+        "FX"
+      ],
+      "actions": [
+        {
+          "op": "turn",
+          "id": 0,
+          "clicks": 3,
+          "label": "SELECT",
+          "gapMs": 240
+        },
+        {
+          "op": "key",
+          "id": 16,
+          "label": "WHITE 2",
+          "holdMs": 70,
+          "gapMs": 200
+        }
+      ],
+      "expect": "Страница Throws, бросок назначен.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/"
+    },
+    {
+      "id": "prod-12",
+      "module": "Аккорды",
+      "title": "Weave и Players",
+      "text": "ARP открывает Players. Выбери KNOB 1 тип плеера (Arp, Strum, Hold, Random), KNOB 2 — параметр. Нажми белую клавишу 3, чтобы добавить аккорд в weave-секцию; так можно получить вариации без переписывания шагов.",
+      "targets": [
+        "ARP",
+        "K1",
+        "K2"
+      ],
+      "menu": "ARP",
+      "enter": [
+        "ARP",
+        "ARP"
+      ],
+      "actions": [
+        {
+          "op": "turn",
+          "id": 2,
+          "clicks": 2,
+          "label": "K1",
+          "gapMs": 240
+        },
+        {
+          "op": "key",
+          "id": 18,
+          "label": "WHITE 3",
+          "holdMs": 70,
+          "gapMs": 200
+        }
+      ],
+      "expect": "Страница Players, аккорд добавлен в weave.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/"
+    },
+    {
+      "id": "prod-13",
+      "module": "Микс",
+      "title": "Мастер: pump и фильтр микса",
+      "text": "GLO → Master Out: KNOB 4 — pump (подкачка под бочку), KNOB 1–3 — уровни и компрессор. Страница Master Filter (SELECT дальше) управляет фильтром всего микса; небольшой срез на переходах звучит как классический билд-ап.",
+      "targets": [
+        "GLO",
+        "SELECT",
+        "K4",
+        "K3"
+      ],
+      "menu": "GLO",
+      "enter": [
+        "GLO",
+        "GLO"
+      ],
+      "actions": [
+        {
+          "op": "turn",
+          "id": 0,
+          "clicks": 6,
+          "label": "SELECT",
+          "gapMs": 240
+        },
+        {
+          "op": "turn",
+          "id": 5,
+          "clicks": 2,
+          "label": "K4",
+          "gapMs": 240
+        },
+        {
+          "op": "turn",
+          "id": 4,
+          "clicks": 1,
+          "label": "K3",
+          "gapMs": 240
+        }
+      ],
+      "expect": "Страница Master Out, pump и мастер-фильтр настроены.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/"
+    },
+    {
+      "id": "prod-14",
+      "module": "Аранжировка",
+      "title": "Вторая сцена",
+      "text": "На HOME (Arrange) удерживай HOME и нажми пустую белую клавишу 3: текущая сцена скопируется в новый слот. В новой сцене можно убрать часть хэтов и добавить аккорд — получится контраст для перехода.",
+      "targets": [
+        "HOME",
+        "KEY"
+      ],
+      "menu": "HOME",
+      "enter": [],
+      "actions": [
+        {
+          "op": "key",
+          "id": 18,
+          "label": "WHITE 3",
+          "holdMs": 70,
+          "gapMs": 200
+        },
+        {
+          "op": "key",
+          "id": 21,
+          "label": "WHITE 5",
+          "holdMs": 70,
+          "gapMs": 200
+        }
+      ],
+      "expect": "На Arrange две сцены, вторая выделена.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/",
+      "humanHint": "Новая сцена: держи HOME и нажми пустую белую клавишу."
+    },
+    {
+      "id": "prod-15",
+      "module": "Аранжировка",
+      "title": "Песня на странице Song",
+      "text": "Нажми HOME ещё раз, чтобы открыть Song. Белыми клавишами 2 и 4 добавь сцены в песню, KNOB 3 задаёт длину сцены в тактах, KNOB 4 — повтор или остановку. PLAY на Song проигрывает песню целиком.",
+      "targets": [
+        "HOME",
+        "K3",
+        "K4"
+      ],
+      "menu": "SONG",
+      "enter": [
+        "HOME"
+      ],
+      "actions": [
+        {
+          "op": "key",
+          "id": 16,
+          "label": "WHITE 2",
+          "holdMs": 70,
+          "gapMs": 200
+        },
+        {
+          "op": "key",
+          "id": 20,
+          "label": "WHITE 4",
+          "holdMs": 70,
+          "gapMs": 200
+        }
+      ],
+      "expect": "Страница Song, в песне две сцены.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/"
+    },
+    {
+      "id": "prod-16",
+      "module": "Финал",
+      "title": "Сохрани проект",
+      "text": "Нажми SAVE: проект запишется во внутреннюю память или на карту, в зависимости от SETTINGS → CARD. После сохранения проверь SAVE ещё раз в начале следующей сессии — LOOM-8 держит проекты на устройстве.",
+      "targets": [
+        "SAVE"
+      ],
+      "menu": "HOME",
+      "enter": [],
+      "actions": [
+        {
+          "op": "press",
+          "id": 9,
+          "label": "SAVE",
+          "holdMs": 90,
+          "gapMs": 160
+        }
+      ],
+      "expect": "Проект сохранён, на экране подтверждение.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/"
+    }
+  ]
+}

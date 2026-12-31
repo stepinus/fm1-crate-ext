@@ -1,19 +1,24 @@
 package fm1.core
 
 /**
- * Tracks which x0x screen/menu the unit is on from the face buttons it receives. It follows the
- * firmware's own rules (`ui.c: button_tap`, `set_view`, `close_overlay`):
- * - HOME closes an open list/question/GLO; otherwise it toggles HOME <-> SONG;
- * - EDIT, SEQ, ARP, LFO, FX always set their screen (and close any overlay);
- * - GLO opens the settings and closes back to the previous screen;
- * - SEL opens a list overlay; SELECT/ALGO/OCT/keystrokes do not change the screen.
+ * Tracks which screen/menu the unit is on from the face buttons it receives. It follows the
+ * firmware's own rules:
+ * - x0x (`ui.c: button_tap`, `set_view`, `close_overlay`): HOME closes an open list/question/GLO
+ *   and otherwise toggles HOME <-> SONG; EDIT/SEQ/ENV/ARP/LFO/FX set their screen and close any
+ *   overlay; GLO opens the settings as an overlay;
+ * - LOOM-8 (`app/ui.c: page_button`): HOME opens Arrange from anywhere, or Song when already on
+ *   Arrange; SEQ/EDIT/ENV/LFO/FX/ARP/GLO always enter their page group (a second press opens the
+ *   group's first page); SEL opens a list; GLO is a real page group, not an overlay.
  *
  * The Tutor uses this to know the target menu of every step and whether the unit is still there:
  * auto-run always sends [TutorPipeline.prologue] first, so a user who wandered to another menu is
  * returned to the step's menu; manual mode compares [current] with [TutorPipeline.targetMenu].
  */
-class TutorMenuTracker(initial: String? = null) {
-    /** Canonical menu the unit is on (HOME, SONG, EDIT, SEQ, ARP, LFO, FX, GLO, ...), or null when unknown. */
+class TutorMenuTracker(
+    initial: String? = null,
+    val firmware: Fm1Firmware = Fm1Firmware.X0X,
+) {
+    /** Canonical menu the unit is on (HOME, SONG, EDIT, SEQ, ENV, ARP, LFO, FX, GLO, ...), or null when unknown. */
     var current: String? = initial
         private set
     private var previous: String? = null
@@ -29,8 +34,12 @@ class TutorMenuTracker(initial: String? = null) {
         }
     }
 
-    /** Feeds a named face button (HOME, SEQ, EDIT, ARP, LFO, FX, GLO, SEL, ...). */
+    /** Feeds a named face button (HOME, SEQ, EDIT, ENV, ARP, LFO, FX, GLO, SEL, ...). */
     fun onButton(name: String) {
+        if (firmware == Fm1Firmware.LOOM8) onButtonLoom(name) else onButtonX0x(name)
+    }
+
+    private fun onButtonX0x(name: String) {
         when (name) {
             "HOME" -> {
                 if (current == "GLO" && overlay) {
@@ -45,7 +54,7 @@ class TutorMenuTracker(initial: String? = null) {
                 }
             }
             "SEL", "SCL" -> overlay = true
-            "EDIT", "SEQ", "ARP", "LFO", "FX" -> {
+            "EDIT", "SEQ", "ENV", "ARP", "LFO", "FX" -> {
                 previous = current
                 current = name
                 overlay = false
@@ -59,6 +68,28 @@ class TutorMenuTracker(initial: String? = null) {
                     current = "GLO"
                     overlay = true
                 }
+            }
+        }
+    }
+
+    private fun onButtonLoom(name: String) {
+        when (name) {
+            "HOME" -> {
+                if (overlay) {
+                    overlay = false
+                    current = "HOME"
+                } else if (current == "HOME") {
+                    current = "SONG"
+                } else {
+                    previous = current
+                    current = "HOME"
+                }
+            }
+            "SEL", "SCL" -> overlay = true
+            "EDIT", "SEQ", "ENV", "ARP", "LFO", "FX", "GLO" -> {
+                previous = current
+                current = name
+                overlay = false
             }
         }
     }

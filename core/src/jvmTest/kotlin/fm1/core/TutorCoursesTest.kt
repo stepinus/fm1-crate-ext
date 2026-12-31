@@ -55,7 +55,7 @@ class TutorCoursesTest {
         } finally { dir.deleteRecursively() }
     }
 
-    @Test fun dev404FallsBackToFeatTutorThenMain() {
+    @Test fun dev404FallsBackToFeatLoom8ThenMain() {
         val dir = tempDir()
         try {
             val seen = ArrayList<String>()
@@ -63,7 +63,7 @@ class TutorCoursesTest {
                 dir = dir,
                 fetch = { url ->
                     seen += url
-                    if ("/dev/" in url) throw IllegalStateException("HTTP 404") else if ("/feat/tutor/" in url) throw IllegalStateException("HTTP 404") else courseJson("x0x_live", "REMOTE from main.")
+                    if ("/dev/" in url) throw IllegalStateException("HTTP 404") else if ("/feat/loom8/" in url) throw IllegalStateException("HTTP 404") else courseJson("x0x_live", "REMOTE from main.")
                 },
                 asset = { id -> bundledJson(id) },
             )
@@ -71,8 +71,42 @@ class TutorCoursesTest {
             assertNotNull(course)
             assertEquals("REMOTE from main.", course.steps.single().text)
             assertEquals(3, seen.size)
-            assertTrue("/dev/" in seen[0] && "/feat/tutor/" in seen[1] && "/main/" in seen[2], seen.toString())
+            assertTrue("/dev/" in seen[0] && "/feat/loom8/" in seen[1] && "/main/" in seen[2], seen.toString())
             assertTrue(File(dir, "x0x_live.json").isFile)
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun loom8CoursesLoadRemoteFirstFromTheSameAssetPath() {
+        val dir = tempDir()
+        try {
+            val seen = ArrayList<String>()
+            val courses = TutorCourses(
+                dir = dir,
+                fetch = { url ->
+                    seen += url
+                    val id = TutorCourses.COURSES.firstOrNull { "/$it.json" in url } ?: error("unknown $url")
+                    if (id.startsWith("loom8")) courseJson(id, "REMOTE $id.").replace("\"X0X\"", "\"LOOM-8\"") else courseJson(id, "REMOTE $id.")
+                },
+                asset = { id -> bundledJson(id) },
+            )
+            for ((id, goal) in listOf(
+                "loom8_live" to TutorGoal.LIVE,
+                "loom8_production" to TutorGoal.PRODUCTION,
+                "loom8_tour" to TutorGoal.OTHER,
+            )) {
+                val course = courses.load(id, goal)
+                assertNotNull(course)
+                assertEquals("LOOM-8", course.firmware)
+                assertEquals("REMOTE $id.", course.steps.single().text)
+                assertTrue(File(dir, "$id.json").isFile)
+            }
+            assertTrue(seen.any { it == "https://raw.githubusercontent.com/stepinus/fm1-crate-ext/dev/app/src/main/assets/tutor/loom8_live.json" }, seen.toString())
+            assertTrue(seen.any { it.endsWith("/dev/app/src/main/assets/tutor/loom8_production.json") })
+            assertTrue(seen.any { it.endsWith("/dev/app/src/main/assets/tutor/loom8_tour.json") })
+            assertEquals(TutorGoal.LIVE, TutorCourses.goalFor("loom8_live"))
+            assertEquals(TutorGoal.PRODUCTION, TutorCourses.goalFor("loom8_production"))
+            assertEquals(TutorGoal.OTHER, TutorCourses.goalFor("loom8_tour"))
+            assertEquals("loom8_live", TutorCourses.assetFor(TutorGoal.LIVE, Fm1Firmware.LOOM8))
         } finally { dir.deleteRecursively() }
     }
 
@@ -146,7 +180,7 @@ class TutorCoursesTest {
         } finally { dir.deleteRecursively() }
     }
 
-    @Test fun prefetchWarmsAllThreeCoursesAndSurvivesFailures() {
+    @Test fun prefetchWarmsAllCoursesAndSurvivesFailures() {
         val dir = tempDir()
         try {
             val fetched = ArrayList<String>()
@@ -161,18 +195,24 @@ class TutorCoursesTest {
             )
             val saved = courses.prefetch()
             // Prefetch keeps going past a missing course and stores each good one.
-            assertEquals(listOf("x0x_live", "x0x_tour"), saved)
+            assertEquals(listOf("x0x_live", "x0x_tour", "loom8_live", "loom8_production", "loom8_tour"), saved)
             assertTrue(File(dir, "x0x_live.json").isFile)
             assertTrue(File(dir, "x0x_tour.json").isFile)
+            assertTrue(File(dir, "loom8_live.json").isFile)
+            assertTrue(File(dir, "loom8_production.json").isFile)
+            assertTrue(File(dir, "loom8_tour.json").isFile)
             assertFalse(File(dir, "x0x_production.json").exists())
-            // production tried dev, feat/tutor and main (404s); live/tour hit dev first.
-            assertEquals(3 + 1 + 1, fetched.size)
+            // production tried dev, feat/loom8 and main (404s); all other five hit dev first.
+            assertEquals(3 + 5, fetched.size)
             val live = courses.cached("x0x_live", TutorGoal.LIVE)
             val tour = courses.cached("x0x_tour", TutorGoal.OTHER)
+            val loom = courses.cached("loom8_live", TutorGoal.LIVE)
             assertNotNull(live)
             assertNotNull(tour)
+            assertNotNull(loom)
             assertEquals("PREFETCHED x0x_live.", live.steps.single().text)
             assertEquals("PREFETCHED x0x_tour.", tour.steps.single().text)
+            assertEquals("PREFETCHED loom8_live.", loom.steps.single().text)
             assertEquals(TutorGoal.PRODUCTION, TutorGoal.of("production"))
         } finally { dir.deleteRecursively() }
     }
@@ -184,9 +224,8 @@ class TutorCoursesTest {
         server.createContext("/") { ex ->
             val path = ex.requestURI.path
             seen += path
-            val body = if (path == "/main/${TutorCourses.ASSET_PATH}/x0x_live.json") courseJson("x0x_live", "LOCAL HTTP from main.")
-                else "missing"
             val ok = path == "/main/${TutorCourses.ASSET_PATH}/x0x_live.json"
+            val body = if (ok) courseJson("x0x_live", "LOCAL HTTP from main.") else "missing"
             val bytes = body.toByteArray(Charsets.UTF_8)
             ex.sendResponseHeaders(if (ok) 200 else 404, bytes.size.toLong())
             ex.responseBody.use { it.write(bytes) }
@@ -206,7 +245,7 @@ class TutorCoursesTest {
             assertEquals(
                 listOf(
                     "/dev/${TutorCourses.ASSET_PATH}/x0x_live.json",
-                    "/feat/tutor/${TutorCourses.ASSET_PATH}/x0x_live.json",
+                    "/feat/loom8/${TutorCourses.ASSET_PATH}/x0x_live.json",
                     "/main/${TutorCourses.ASSET_PATH}/x0x_live.json",
                 ),
                 seen,
