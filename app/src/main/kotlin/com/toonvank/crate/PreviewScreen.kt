@@ -116,7 +116,7 @@ private fun Load(x: EmuSession?) {
 
 /** Copies the picture only when the firmware has drawn something, and redraws only this. */
 @Composable
-private fun Lcd(x: EmuSession) {
+internal fun Lcd(x: EmuSession) {
     val bmp = remember(x) { Bitmap.createBitmap(240, 240, Bitmap.Config.ARGB_8888) }
     val img = remember(bmp) { bmp.asImageBitmap() }
     var frame by remember(x) { mutableIntStateOf(0) }

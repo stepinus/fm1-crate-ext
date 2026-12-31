@@ -11,7 +11,7 @@ Return ONLY a JSON object (no markdown fences, no prose) with this shape:
 Rules:
 - Controls may only be these exact names: SELECT, PRESET, ALGO, K1, K2, K3, K4, OCT-, OCT+, FX, SCL, ENV, LFO, EDIT, GLO, HOME, SAVE, ARP, SEQ, PLAY, REC, KEY.
 - "highlight" is the one control the user should touch next (or omit for a reading step).
-- "demo" is optional: what the app's emulator should press/turn to demonstrate this step. Use only the same control names in "key"; use "turn": 1..7 (knob ordinal) and "clicks" for knob turns. Keep demos short (1-4 actions).
+- "demo" is optional: what the app's emulator should press/turn/play to demonstrate this step. Use only the same control names in "key"; use "turn": 1..7 (knob ordinal) and "clicks" for knob turns; use "note" (for example "C4", "F#3", F3 to G5) to play a keyboard note. Keep demos short (1-4 actions).
 - "source" is a link from the supplied documentation when the step is based on one.
 - Mix short reading steps and doing steps. Start from switching on/navigating, cover the firmware's main screens and features, and finish with a concrete mini project (usually making/playing a short track) that uses what was learned.
 - Use 3-6 modules, 3-8 steps per module. Be concrete and do not invent features or controls that are not in the documentation. If something is missing from the docs, omit it rather than guessing.
@@ -82,7 +82,7 @@ You have one tool: readPage(url). It fetches an http(s) page and returns its tex
 - Read the section's source pages before writing (again if they were already read); you may read at most $maxPages pages.
 - Return ONLY a JSON object (no markdown fences, no prose) with this shape, and nothing else:
 {"modules":[{"title":"Module title","steps":[{"text":"What to explain or do, one concrete action at a time","highlight":"PLAY","expect":"What should appear on the FM-1 screen or what the user should hear","demo":[{"key":"PLAY","down":true}],"source":"https://..."}]}]}
-- Use 1 to 3 modules for this section, 3 to 6 steps per module. Each step does one concrete thing on the FM-1 and names at most one control in "highlight"; "source" comes from a page you actually read.
+- Use 1 to 3 modules for this section, 3 to 6 steps per module. Each step does one concrete thing on the FM-1 and names at most one control in "highlight"; "source" comes from a page you actually read. In "demo" you may press a control ("key"), turn a knob ("turn": 1..7, "clicks") or play a keyboard note ("note", F3 to G5).
 - Cover this section's goal, stay with this section's topic, and end it with the owner doing something on the FM-1.
 - Do not invent features or controls that are not in the pages. If something is missing, omit it rather than guessing.
 """.trim()

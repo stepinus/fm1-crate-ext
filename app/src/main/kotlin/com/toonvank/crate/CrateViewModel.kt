@@ -373,9 +373,9 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     // ---- firmware READMEs ----
     // ---- tutor: a generated, step-by-step lesson for one firmware ----
     private val tutorStore = TutorStore(File(app.filesDir, "tutor"))
-    var tutorUrl by mutableStateOf(prefs.getString("tutor_url", "").orEmpty()); private set
+    var tutorUrl by mutableStateOf(prefs.getString("tutor_url", "").orEmpty().ifBlank { Tutor.DEFAULT_ENDPOINT }); private set
     var tutorKey by mutableStateOf(prefs.getString("tutor_key", "").orEmpty()); private set
-    var tutorModel by mutableStateOf(prefs.getString("tutor_model", "gpt-4o-mini").orEmpty().ifBlank { "gpt-4o-mini" }); private set
+    var tutorModel by mutableStateOf(prefs.getString("tutor_model", "").orEmpty().ifBlank { Tutor.DEFAULT_MODEL }); private set
     /** The owner's own system prompt for the tutor agents; empty means the built-in default. */
     var tutorSystemPrompt by mutableStateOf(prefs.getString("tutor_system_prompt", "").orEmpty()); private set
     var tutorEntry by mutableStateOf<CatalogEntry?>(null); private set
@@ -386,12 +386,12 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     var tutorIndex by mutableStateOf(0); private set
 
     fun saveTutorSettings(url: String, key: String, model: String, systemPrompt: String = tutorSystemPrompt) {
-        tutorUrl = url.trim(); tutorKey = key.trim(); tutorModel = model.trim().ifBlank { "gpt-4o-mini" }
+        tutorUrl = url.trim().ifBlank { Tutor.DEFAULT_ENDPOINT }; tutorKey = key.trim(); tutorModel = model.trim().ifBlank { Tutor.DEFAULT_MODEL }
         tutorSystemPrompt = systemPrompt.trim()
         prefs.edit().putString("tutor_url", tutorUrl).putString("tutor_key", tutorKey).putString("tutor_model", tutorModel)
             .putString("tutor_system_prompt", tutorSystemPrompt).apply()
     }
-    fun tutorConfigured(): Boolean = tutorUrl.startsWith("http://") || tutorUrl.startsWith("https://")
+    fun tutorConfigured(): Boolean = (tutorUrl.startsWith("http://") || tutorUrl.startsWith("https://")) && (tutorKey.isNotBlank() || localEndpoint(tutorUrl))
     private fun localEndpoint(url: String): Boolean = runCatching { java.net.URI(url.trim()).host?.let { it == "localhost" || it == "127.0.0.1" || it == "10.0.2.2" || it.startsWith("192.168.") || it.startsWith("10.") } == true }.getOrDefault(false)
 
     fun openTutor(e: CatalogEntry) {
@@ -403,6 +403,9 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         tutorIndex = 0
         open(Screen.Tutor(e.id))
         prepareReadme(e)
+        // The tutor shows the lesson over the running FM-1: make sure the firmware package is on the phone.
+        val need = e.sha256
+        if (Emulator.available && need != null && e.packageSource != null && !packages.has(need)) fetch(e)
         if (cached == null && tutorConfigured() && (tutorKey.isNotBlank() || localEndpoint(tutorUrl))) generateTutor(e)
     }
 

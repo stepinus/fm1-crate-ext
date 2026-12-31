@@ -4,11 +4,13 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /**
- * A lesson generated for one firmware: ordered modules, each a handful of actions on the real FM-1.
- * Nothing here talks to the network or the emulator; [Tutor] only normalizes untrusted model output.
+ * One action the app's emulator should perform for a step.
+ * - [key]: a control name (button or knob); [down] selects press vs release (release is implicit in the pipeline).
+ * - [turn]: knob ordinal 1..7 and [clicks] turns.
+ * - [note]: a keyboard note ("C4", "F#3") in the FM-1 keyboard range F3..G5.
  */
 @Serializable
-data class TutorAction(val key: String? = null, val down: Boolean? = null, val turn: Int? = null, val clicks: Int? = null)
+data class TutorAction(val key: String? = null, val down: Boolean? = null, val turn: Int? = null, val clicks: Int? = null, val note: String? = null)
 
 @Serializable
 data class TutorStep(
@@ -50,6 +52,12 @@ data class TutorPlan(
 )
 
 object Tutor {
+    /** The OpenAI-compatible endpoint the tutor uses unless the owner sets another one. */
+    const val DEFAULT_ENDPOINT = "https://routerai.ru/api/v1"
+
+    /** The exact model id for the default endpoint: the same DeepSeek Flash model Hermes runs on (the `~` is part of the id). */
+    const val DEFAULT_MODEL = "~deepseek/deepseek-v4-flash-latest"
+
     /** The controls a lesson may mention. Names match the labels drawn by the app's FM-1 layout. */
     val CONTROLS: List<String> = listOf(
         "SELECT", "PRESET", "ALGO", "K1", "K2", "K3", "K4",
@@ -94,12 +102,14 @@ object Tutor {
                 val demo = step.demo.asSequence().mapNotNull { a ->
                     val key = normalizeControl(a.key)?.takeIf { it != "KEY" }
                     val turn = a.turn?.let { if (it in 1..7) it else null }
-                    if (key == null && turn == null) return@mapNotNull null
+                    val note = TutorNote.normalize(a.note)
+                    if (key == null && turn == null && note == null) return@mapNotNull null
                     TutorAction(
                         key = key,
                         down = if (key != null) (a.down ?: true) else null,
                         turn = turn,
                         clicks = turn?.let { (a.clicks ?: 1).coerceIn(-8, 8).let { c -> if (c == 0) 1 else c } },
+                        note = note,
                     )
                 }.take(12).toList()
                 steps += TutorStep(
