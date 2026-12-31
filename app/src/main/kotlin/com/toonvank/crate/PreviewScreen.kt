@@ -83,6 +83,8 @@ fun PreviewScreen(vm: CrateViewModel, s: Screen.Preview) {
                     FilledTonalButton({ run++ }) { Text("Restart") }
                 }
             }
+            // Small retro-device bezel around the emulator's screen: draw-only, taps still land on it.
+            EmuBezel(corner = 16.dp)
           }
         }
         emu?.let { x ->

@@ -60,6 +60,31 @@ class TutorStageContractTest {
         assertFalse("play " in src.replace("playground", ""), "no raw 'play ...' command copy in the stage")
     }
 
+    @Test fun emulatorScreensHaveASmallDrawOnlyDeviceBezel() {
+        val bezel = appSource("EmuBezel.kt") ?: return
+        // A bezel is pure drawing: a thin dark rim, a hairline chamfer and an amber accent, no card.
+        assertTrue("Canvas(" in bezel, "the bezel is drawn, not a container")
+        assertTrue("drawRoundRect(" in bezel && "Stroke(" in bezel, "the bezel needs a stroked housing rim")
+        assertTrue("Brush.verticalGradient(" in bezel && "Brush.horizontalGradient(" in bezel, "soft inner shadow on every side")
+        assertTrue("RoundedCornerShape(corner)" in bezel, "the bezel follows the screen's rounded corners")
+        for (banned in listOf("pointerInput", "clickable", "consumeTouches", "Surface(", "Card(", "Button(")) {
+            assertFalse(banned in bezel, "the bezel must not take touches or become a Material card: $banned")
+        }
+        // The rim stays small: at most 4 dp of housing and at most 8 dp of inner shadow.
+        val rim = Regex("rim: Dp = ([0-9.]+)\\.dp").find(bezel)?.groupValues?.get(1)?.toFloatOrNull()
+        val shade = Regex("shade: Dp = ([0-9.]+)\\.dp").find(bezel)?.groupValues?.get(1)?.toFloatOrNull()
+        assertTrue(rim != null && rim in 1.5f..4f, "the bezel rim must be thin (1.5..4 dp), was $rim")
+        assertTrue(shade != null && shade in 2f..8f, "the bezel shadow must be light (2..8 dp), was $shade")
+
+        // Applied consistently on both emulator screens: Try it (Preview) and the Tutor stage.
+        val preview = appSource("PreviewScreen.kt") ?: return
+        assertTrue("EmuBezel(" in preview, "the Try it emulator screen needs the bezel")
+        assertTrue("clip(RoundedCornerShape(16.dp))" in preview, "the Try it LCD keeps its clip and geometry")
+        val tutor = appSource("TutorEmulator.kt") ?: return
+        assertTrue(tutor.split("EmuBezel(").size - 1 >= 2, "the tutor stage needs the bezel on its LCD and around the whole screen")
+        assertFalse(Regex("EmuBezel\\([^)]*pointerInput").containsMatchIn(tutor), "the tutor bezel must not take pointer input")
+    }
+
     @Test fun tutorFontsAreBundledWithTheirLicences() {
         val theme = appSource("Theme.kt") ?: return
         assertTrue("Unbounded" in theme && "Onest" in theme, "the overlay uses the bundled Unbounded + Onest families")

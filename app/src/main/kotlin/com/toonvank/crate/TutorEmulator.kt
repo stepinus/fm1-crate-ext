@@ -204,6 +204,8 @@ fun TutorStage(vm: CrateViewModel, e: CatalogEntry?, course: TutorCourse) {
                     Text(error ?: "", color = Color.White.copy(alpha = .8f), style = MaterialTheme.typography.bodySmall, maxLines = 3)
                     if (e?.sha256 != null) GhostButton("Запустить снова", { run++ }, enabled = true, accent = true, underlined = true, fontSize = 12.sp)
                 }
+                // Small bezel around the virtual FM-1's LCD, the same as on the Try it screen.
+                EmuBezel(corner = 14.dp, accent = TutorAmber)
             }
         }
         for ((name, encoder) in TutorPipeline.KNOBS) face[name]?.let { r ->
@@ -284,6 +286,10 @@ fun TutorStage(vm: CrateViewModel, e: CatalogEntry?, course: TutorCourse) {
                 }
             }
         }
+
+        // ---- thin housing rim around the whole screen: the phone reads as the FM-1 case ----
+        // Draw-only: it never takes pointer input. Square corners; the display's own rounding shapes it.
+        EmuBezel(modifier = Modifier.fillMaxSize(), corner = 0.dp, accent = TutorAmber, rim = 3.dp, shade = 8.dp)
 
         // ---- top bar: ghost icons and plain text, a hairline progress rule ----
         Row(
