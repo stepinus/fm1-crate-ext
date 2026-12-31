@@ -19,8 +19,8 @@ data class TutorRect(val left: Float, val top: Float, val right: Float, val bott
     fun expanded(by: Float): TutorRect = TutorRect(left - by, top - by, right + by, bottom + by)
 
     fun clamped(width: Float, height: Float, margin: Float = 0f): TutorRect {
-        val w = min(width - 2 * margin, max(0f, width))
-        val h = min(height - 2 * margin, max(0f, height))
+        val w = min(width - 2 * margin, max(0f, right - left))
+        val h = min(height - 2 * margin, max(0f, bottom - top))
         val l = left.coerceIn(margin, max(margin, width - margin - w))
         val t = top.coerceIn(margin, max(margin, height - margin - h))
         return TutorRect(l, t, l + w, t + h)
@@ -143,4 +143,32 @@ object TutorOverlay {
         val top = rawTop.coerceIn(margin, max(margin, height - margin - th))
         return TutorRect(left, top, left + tw, top + th)
     }
+
+    /** The label of the tiny manual link in the annotation; the raw URL is never shown. */
+    const val MANUAL_LABEL: String = "Мануал ↗"
+
+    /** The point where the ray from a rectangle's centre towards ([towardX], [towardY]) leaves it. */
+    fun boundaryPoint(rect: TutorRect, towardX: Float, towardY: Float): Pair<Float, Float> {
+        val dx = towardX - rect.centerX
+        val dy = towardY - rect.centerY
+        if (dx == 0f && dy == 0f) return rect.centerX to rect.centerY
+        val tx = if (dx != 0f) (rect.width / 2f) / kotlin.math.abs(dx) else Float.MAX_VALUE
+        val ty = if (dy != 0f) (rect.height / 2f) / kotlin.math.abs(dy) else Float.MAX_VALUE
+        val t = min(tx, ty)
+        return (rect.centerX + dx * t) to (rect.centerY + dy * t)
+    }
+
+    /**
+     * A thin leader line from the annotation to the control it explains: both ends sit on the
+     * rectangle boundaries facing each other, so the line starts at the text block and its
+     * arrowhead stops on the spotlight edge without covering the control itself.
+     */
+    fun connector(callout: TutorRect, anchor: TutorRect): TutorSegment {
+        val (fx, fy) = boundaryPoint(callout, anchor.centerX, anchor.centerY)
+        val (tx, ty) = boundaryPoint(anchor, callout.centerX, callout.centerY)
+        return TutorSegment(fx, fy, tx, ty)
+    }
 }
+
+/** A straight leader line in pixels from the annotation edge to the target edge. */
+data class TutorSegment(val fromX: Float, val fromY: Float, val toX: Float, val toY: Float)

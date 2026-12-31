@@ -62,6 +62,14 @@ class TutorBundledLessonsTest {
                 assertTrue(step.actions.size <= Tutor.MAX_ACTIONS, "$name/${step.id}: too many actions")
 
                 val ops = TutorPipeline.ops(step)
+                // The annotation text never shows raw emulator commands or a bare URL.
+                for (copy in listOf(step.title, step.text, step.expect.orEmpty(), step.humanHint.orEmpty())) {
+                    assertFalse(copy.contains("play "), "$name/${step.id}: raw 'play' command in copy: $copy")
+                    assertFalse(copy.contains("http"), "$name/${step.id}: bare URL in copy: $copy")
+                }
+                val narr = TutorPipeline.narrate(ops)
+                assertFalse(narr.contains("play "), "$name/${step.id}: raw 'play' in narration: $narr")
+                assertFalse(narr.contains("http"), "$name/${step.id}: bare URL in narration: $narr")
                 if (step.actions.isNotEmpty()) {
                     actionSteps++
                     assertTrue(ops.isNotEmpty(), "$name/${step.id}: actions must produce ops")

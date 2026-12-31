@@ -6,7 +6,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,10 +14,12 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -30,22 +31,35 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import fm1.core.CatalogEntry
 import fm1.core.TutorCourse
@@ -65,12 +79,15 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
- * The tutor as the real thing: the firmware runs full-screen on the phone's emulator and the lesson
- * sits on top as small translucent annotations next to the control of the step. Nothing on the
- * overlay swallows touches across the screen: every tap outside the tiny controls goes straight to
- * the FM-1 underneath, so the owner can play the emulator freely.
+ * The tutor as the real thing: the firmware runs full-screen on the phone's emulator, the whole
+ * screen dims a little with a soft spotlight window around the control of the step, and a
+ * transparent annotation (no card, no Material container) sits beside it with a thin amber leader
+ * line and arrowhead pointing at the control. Nothing on the overlay swallows touches across the
+ * screen: every tap outside the tiny ghost text controls goes straight to the FM-1 underneath,
+ * so the owner can use the emulator freely.
  *
  * Each step offers two ways through: the owner does the action by hand and taps Next (or the
  * gesture itself is detected and credits the step automatically), or taps "Выполнить за меня" to
@@ -137,7 +154,7 @@ fun TutorStage(vm: CrateViewModel, e: CatalogEntry?, course: TutorCourse) {
         if (runKey <= 0 || ops.isEmpty()) return@LaunchedEffect
         delay(500)
         running = true
-        applied = TutorPipeline.describe(ops)
+        applied = TutorPipeline.narrate(ops)
         try {
             for (op in ops) {
                 when (op) {
@@ -185,7 +202,7 @@ fun TutorStage(vm: CrateViewModel, e: CatalogEntry?, course: TutorCourse) {
                 if (error != null) Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("FM-1", color = Color.White, style = MaterialTheme.typography.titleMedium)
                     Text(error ?: "", color = Color.White.copy(alpha = .8f), style = MaterialTheme.typography.bodySmall, maxLines = 3)
-                    if (e?.sha256 != null) FilledTonalButton({ run++ }) { Text("Start again") }
+                    if (e?.sha256 != null) GhostButton("Запустить снова", { run++ }, enabled = true, accent = true, underlined = true, fontSize = 12.sp)
                 }
             }
         }
@@ -197,45 +214,95 @@ fun TutorStage(vm: CrateViewModel, e: CatalogEntry?, course: TutorCourse) {
         }
         face["KEY"]?.let { r -> TutorKeys(emu, leds, r, active = highlight == "KEY", onPress = onUserPress) }
 
-        // ---- highlight ring around the control the step is about (drawing only, never eats touches) ----
+        // ---- dim + spotlight: everything darkens except a soft window around the target ----
+        // Canvas only draws: it never registers pointer input, so taps still land on the FM-1.
         val pulse by rememberInfiniteTransition(label = "tutor-halo").animateFloat(
-            initialValue = .55f, targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "pulse",
+            initialValue = .45f, targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Reverse), label = "pulse",
         )
-        val padPx = with(density) { 10.dp.toPx() }
+        val padPx = with(density) { 12.dp.toPx() }
         val halos = remember(anchors, wPx, hPx, padPx) { anchors.mapNotNull { TutorOverlay.halo(it, wPx, hPx, padPx) } }
-        if (halos.isNotEmpty()) Canvas(Modifier.fillMaxSize()) {
+        val margin = with(density) { 16.dp.toPx() }
+        val gap = with(density) { 18.dp.toPx() }
+        val noteW = min(wPx - 2 * margin, with(density) { 340.dp.toPx() })
+        val maxNoteH = hPx * 0.42f
+        var noteSize by remember { mutableStateOf(IntSize.Zero) }
+        val noteH = if (noteSize.height > 0) noteSize.height.toFloat().coerceAtMost(maxNoteH) else with(density) { 200.dp.toPx() }
+        val callout = remember(anchor, wPx, hPx, noteW, noteH, margin, gap) {
+            TutorOverlay.callout(anchor, wPx, hPx, noteW, noteH, margin, gap)
+        }
+        val segment = remember(callout, anchor) { anchor?.let { TutorOverlay.connector(callout, it) } }
+
+        Canvas(Modifier.fillMaxSize()) {
+            val hole = CornerRadius(18.dp.toPx())
+            val path = Path().apply {
+                fillType = PathFillType.EvenOdd
+                addRect(Rect(0f, 0f, size.width, size.height))
+                for (h in halos) addRoundRect(RoundRect(Rect(h.left, h.top, h.right, h.bottom), hole))
+            }
+            drawPath(path, Color.Black.copy(alpha = TutorDimAlpha))
+        }
+
+        // ---- thin amber halo around the window + leader line with an arrowhead to the control ----
+        Canvas(Modifier.fillMaxSize()) {
             val cr = CornerRadius(18.dp.toPx())
             for (h in halos) {
-                drawRoundRect(c.primary.copy(alpha = .12f * pulse), Offset(h.left, h.top), Size(h.width, h.height), cr)
-                drawRoundRect(c.primary.copy(alpha = pulse), Offset(h.left, h.top), Size(h.width, h.height), cr, style = Stroke(3.dp.toPx()))
+                drawRoundRect(TutorAmber.copy(alpha = .08f * pulse), Offset(h.left, h.top), Size(h.width, h.height), cr)
+                drawRoundRect(TutorAmber.copy(alpha = .55f + .35f * pulse), Offset(h.left, h.top), Size(h.width, h.height), cr, style = Stroke(1.5.dp.toPx()))
+            }
+            segment?.let { s ->
+                val dx = s.toX - s.fromX
+                val dy = s.toY - s.fromY
+                val len = sqrt(dx * dx + dy * dy)
+                if (len > 1f) {
+                    val bend = min(24.dp.toPx(), len * .14f)
+                    val cx = (s.fromX + s.toX) / 2f - dy / len * bend
+                    val cy = (s.fromY + s.toY) / 2f + dx / len * bend
+                    val curve = Path().apply {
+                        moveTo(s.fromX, s.fromY)
+                        quadraticBezierTo(cx, cy, s.toX, s.toY)
+                    }
+                    drawPath(curve, TutorAmber.copy(alpha = .88f), style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round))
+                    // Arrowhead along the end tangent of the curve.
+                    val ex = s.toX - cx
+                    val ey = s.toY - cy
+                    val el = sqrt(ex * ex + ey * ey).coerceAtLeast(1f)
+                    val ux = ex / el
+                    val uy = ey / el
+                    val head = 9.dp.toPx()
+                    val half = 4.dp.toPx()
+                    val bx = s.toX - ux * head
+                    val by = s.toY - uy * head
+                    val arrow = Path().apply {
+                        moveTo(s.toX, s.toY)
+                        lineTo(bx - uy * half, by + ux * half)
+                        lineTo(bx + uy * half, by - ux * half)
+                        close()
+                    }
+                    drawPath(arrow, TutorAmber)
+                    drawCircle(TutorAmber.copy(alpha = .9f), radius = 2.5.dp.toPx(), center = Offset(s.fromX, s.fromY))
+                }
             }
         }
 
-        // ---- small translucent chips: back, progress, restart, regenerate (each one only) ----
+        // ---- top bar: ghost icons and plain text, a hairline progress rule ----
         Row(
-            Modifier.fillMaxWidth().align(Alignment.TopCenter).statusBarsPadding().padding(horizontal = 6.dp, vertical = 4.dp),
+            Modifier.fillMaxWidth().align(Alignment.TopCenter).statusBarsPadding().padding(horizontal = 6.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            RoundIcon(vm::back, "Back") { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", Modifier.size(18.dp)) }
+            GhostIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", vm::back)
             Spacer(Modifier.weight(1f))
-            if (vm.tutorLoading) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-            Surface(shape = RoundedCornerShape(50), color = c.surface.copy(alpha = .72f), contentColor = c.onSurface) {
-                Text("${idx + 1} / ${steps.size}", Modifier.padding(horizontal = 8.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
-            }
-            RoundIcon({ vm.tutorRestart() }, "Start over") { Icon(Icons.Rounded.RestartAlt, "Start over", Modifier.size(18.dp)) }
+            if (vm.tutorLoading) Text("ОБНОВЛЯЮ…", style = EyebrowStyle.copy(color = TutorInk.copy(alpha = .7f)))
+            Text(
+                "${(idx + 1).toString().padStart(2, '0')} / ${steps.size}",
+                style = TextStyle(fontFamily = Unbounded, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, letterSpacing = 1.2.sp, color = TutorInk, shadow = tutorShadow),
+            )
+            GhostIcon(Icons.Rounded.RestartAlt, "Start over", { vm.tutorRestart() })
             // The goal switcher loads the bundled lesson for LIVE / PRODUCTION / OTHER without leaving the FM-1.
             var goalMenu by remember { mutableStateOf(false) }
             Box {
-                Surface(
-                    Modifier.clickable { goalMenu = true },
-                    shape = RoundedCornerShape(50),
-                    color = c.primary.copy(alpha = .80f),
-                    contentColor = c.onPrimary,
-                ) {
-                    Text(vm.tutorGoal.title, Modifier.padding(horizontal = 9.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                }
+                GhostButton("${vm.tutorGoal.title} ▾", { goalMenu = true }, accent = true, fontSize = 11.sp)
                 DropdownMenu(expanded = goalMenu, onDismissRequest = { goalMenu = false }) {
                     for (g in TutorGoal.entries) {
                         DropdownMenuItem(
@@ -246,125 +313,187 @@ fun TutorStage(vm: CrateViewModel, e: CatalogEntry?, course: TutorCourse) {
                 }
             }
         }
-        if (vm.tutorLoading) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter).statusBarsPadding().padding(top = 46.dp))
-
-        // ---- tiny label chip right next to the control of the step ----
-        val margin = with(density) { 10.dp.toPx() }
-        val gap = with(density) { 7.dp.toPx() }
-        val tagW = with(density) { 150.dp.toPx() }
-        val tagH = with(density) { 28.dp.toPx() }
-        val tag = remember(highlight, anchor, wPx, hPx, tagW, tagH, margin, gap) {
-            if (highlight == null) null else TutorOverlay.tag(anchor, wPx, hPx, tagW, tagH, margin, gap)
-        }
-        if (tag != null && highlight != null) {
-            Surface(
-                Modifier.place(tag),
-                shape = RoundedCornerShape(50),
-                color = c.primary.copy(alpha = .88f),
-                contentColor = c.onPrimary,
-            ) {
-                Box(Modifier.fillMaxSize().padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-                    Text(if (highlight == "KEY") "Клавиши 1–16" else highlight, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
+        Canvas(Modifier.fillMaxWidth().align(Alignment.TopCenter).statusBarsPadding().padding(top = 42.dp, start = 18.dp, end = 18.dp).height(2.dp)) {
+            val track = 1.dp.toPx().coerceAtMost(size.height)
+            drawLine(TutorInk.copy(alpha = .18f), Offset(0f, size.height / 2f), Offset(size.width, size.height / 2f), strokeWidth = track)
+            val frac = ((idx + 1).toFloat() / steps.size).coerceIn(0f, 1f)
+            drawLine(TutorAmber, Offset(0f, size.height / 2f), Offset(size.width * frac, size.height / 2f), strokeWidth = 1.5.dp.toPx().coerceAtMost(size.height), cap = StrokeCap.Round)
         }
 
-        // ---- compact translucent annotation card placed beside the anchor, never over it ----
-        val cardW = min(wPx - 2 * margin, with(density) { 360.dp.toPx() })
-        val cardH = (hPx * 0.26f).coerceIn(with(density) { 158.dp.toPx() }, with(density) { 236.dp.toPx() })
-        // Leave room for the label chip between the anchor and the card.
-        val cardGap = if (tag != null) gap * 2 + tagH else gap * 2
-        val card = remember(anchor, wPx, hPx, cardW, cardH, margin, cardGap) {
-            TutorOverlay.callout(anchor, wPx, hPx, cardW, cardH, margin, cardGap)
+        // ---- annotation: transparent text block beside the anchor, never over it ----
+        val uri = LocalUriHandler.current
+        val statusLine = when {
+            credited -> if (last) "Готово ✓" else "Шаг выполнен ✓"
+            running -> "Играет на FM-1…"
+            applied != null -> applied.orEmpty()
+            ops.isNotEmpty() && step.autoCredit -> "Сделай сам или жми «Выполнить за меня»"
+            ops.isNotEmpty() -> "Сделай сам или жми «Выполнить за меня»"
+            else -> "Сделай это на FM-1 и нажми «Далее»"
         }
-        Surface(
-            Modifier.place(card),
-            shape = RoundedCornerShape(16.dp),
-            color = c.surface.copy(alpha = .86f),
-            contentColor = c.onSurface,
-            border = BorderStroke(1.dp, c.primary.copy(alpha = .40f)),
-            shadowElevation = 2.dp,
+        Box(
+            Modifier.offset { IntOffset(callout.left.roundToInt(), callout.top.roundToInt()) }
+                .width(with(density) { callout.width.toDp() })
+                .onSizeChanged { noteSize = it }
         ) {
-            Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(moduleTitle, style = MaterialTheme.typography.labelMedium, color = c.primary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (highlight != null) {
-                            Surface(shape = RoundedCornerShape(8.dp), color = c.primaryContainer, contentColor = c.onPrimaryContainer) {
-                                Text(highlight, Modifier.padding(horizontal = 6.dp, vertical = 1.dp), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                    if (step.title.isNotBlank()) {
-                        Text(step.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                    Text(step.text, style = MaterialTheme.typography.bodySmall)
-                    if (!step.expect.isNullOrBlank()) {
-                        Text("Ожидаем: ${step.expect}", style = MaterialTheme.typography.labelSmall, color = c.onSurfaceVariant)
-                    }
-                    if (!step.humanHint.isNullOrBlank()) {
-                        Text("Подсказка: ${step.humanHint}", style = MaterialTheme.typography.labelSmall, color = c.onSurfaceVariant)
-                    }
-                    step.source?.takeIf { it.isNotBlank() }?.let { src ->
-                        Text(src, style = MaterialTheme.typography.labelSmall, color = c.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(
+                Modifier.fillMaxWidth()
+                    .heightIn(max = with(density) { maxNoteH.toDp() })
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(moduleTitle.uppercase(), style = EyebrowStyle, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (highlight != null) {
+                        Text(
+                            if (highlight == "KEY") "КЛАВИШИ 1–16" else highlight,
+                            style = EyebrowStyle.copy(color = TutorInk.copy(alpha = .85f)),
+                            maxLines = 1,
+                        )
                     }
                 }
-                val pipelineLine = when {
-                    credited -> if (last) "Готово ✓" else "Шаг выполнен ✓"
-                    running -> "Играет на FM-1…"
-                    applied != null -> applied
-                    ops.isNotEmpty() && step.autoCredit -> "Сделай сам или «Выполнить за меня» · ${TutorPipeline.describe(ops)}"
-                    ops.isNotEmpty() -> "Сделай по шагам · ${TutorPipeline.describe(ops)}"
-                    else -> "Сделай это на FM-1 и нажми Next"
+                if (step.title.isNotBlank()) {
+                    Text(step.title, style = TitleStyle, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (running) CircularProgressIndicator(Modifier.size(10.dp), strokeWidth = 2.dp)
-                    else if (credited) Icon(Icons.Rounded.Check, null, Modifier.size(12.dp), tint = c.primary)
-                    else Icon(Icons.Rounded.TouchApp, null, Modifier.size(12.dp), tint = c.primary)
-                    Text(pipelineLine.orEmpty(), style = MaterialTheme.typography.labelSmall, color = c.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(step.text, style = BodyStyle)
+                if (!step.expect.isNullOrBlank()) {
+                    Text("✓ ${step.expect}", style = MetaStyle)
+                }
+                if (!step.humanHint.isNullOrBlank()) {
+                    Text("· ${step.humanHint}", style = MetaStyle)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (running) CircularProgressIndicator(Modifier.size(10.dp), strokeWidth = 1.5.dp, color = TutorAmber)
+                    else if (credited) Icon(Icons.Rounded.Check, null, Modifier.size(12.dp), tint = TutorAmber)
+                    else Icon(Icons.Rounded.TouchApp, null, Modifier.size(12.dp), tint = TutorAmber)
+                    Text(statusLine, style = DemoStyle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                step.source?.takeIf { it.startsWith("https://") }?.let { src ->
+                    GhostButton(TutorOverlay.MANUAL_LABEL, { runCatching { uri.openUri(src) } }, accent = true, fontSize = 11.sp, modifier = Modifier.align(Alignment.End).offset(x = 6.dp))
                 }
                 if (ops.isNotEmpty()) {
-                    FilledTonalButton(
+                    GhostButton(
+                        "▶ ВЫПОЛНИТЬ ЗА МЕНЯ",
                         { if (emu != null && !running) runKey++ },
                         enabled = emu != null && !running,
-                        modifier = Modifier.fillMaxWidth().height(34.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    ) {
-                        Icon(Icons.Rounded.TouchApp, null, Modifier.size(14.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text("Выполнить за меня", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                    }
+                        accent = true,
+                        underlined = true,
+                        fontSize = 12.sp,
+                        modifier = Modifier.align(Alignment.End),
+                    )
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    GhostButton(
+                        "← НАЗАД",
                         { vm.tutorMove(-1) },
                         enabled = idx > 0,
-                        modifier = Modifier.weight(1f).height(34.dp),
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                    ) { Text("Back", style = MaterialTheme.typography.labelMedium, maxLines = 1) }
-                    Button(
+                        fontSize = 12.sp,
+                    )
+                    GhostButton(
+                        if (last) "ЗАНОВО ↺" else "ДАЛЕЕ →",
                         { if (last) vm.tutorRestart() else vm.tutorMove(1) },
-                        modifier = Modifier.weight(2f).height(34.dp),
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                    ) { Text(if (last) "Finish · start over" else "Next", style = MaterialTheme.typography.labelMedium, maxLines = 1) }
+                        accent = true,
+                        underlined = true,
+                        fontSize = 13.sp,
+                    )
                 }
             }
         }
     }
 }
 
-/** A small round translucent icon button: only its own circle reacts to touches. */
+private val TutorInk = Color(0xFFFFFBEF)
+private val TutorAmber = Color(0xFFFFB454)
+private const val TutorDimAlpha = 0.36f
+
+private val tutorShadow = Shadow(Color.Black.copy(alpha = .85f), Offset(0f, 2f), blurRadius = 8f)
+private val EyebrowStyle = TextStyle(
+    fontFamily = Onest, fontWeight = FontWeight.SemiBold, fontSize = 10.5.sp,
+    letterSpacing = 1.6.sp, color = TutorAmber, shadow = tutorShadow,
+)
+private val TitleStyle = TextStyle(
+    fontFamily = Unbounded, fontWeight = FontWeight.Bold, fontSize = 19.sp,
+    lineHeight = 24.sp, letterSpacing = (-0.2).sp, color = TutorInk, shadow = tutorShadow,
+)
+private val BodyStyle = TextStyle(
+    fontFamily = Onest, fontWeight = FontWeight.Normal, fontSize = 14.sp,
+    lineHeight = 19.5.sp, color = TutorInk.copy(alpha = .94f), shadow = tutorShadow,
+)
+private val MetaStyle = TextStyle(
+    fontFamily = Onest, fontWeight = FontWeight.Medium, fontSize = 11.sp,
+    lineHeight = 15.sp, color = TutorInk.copy(alpha = .66f), shadow = tutorShadow,
+)
+private val DemoStyle = TextStyle(
+    fontFamily = Onest, fontWeight = FontWeight.SemiBold, fontSize = 11.sp,
+    lineHeight = 15.sp, letterSpacing = 0.3.sp, color = TutorAmber.copy(alpha = .9f), shadow = tutorShadow,
+)
+
+/**
+ * The only button style of the tutor overlay: a plain ghost text control with no fill, no
+ * elevation and no Material container. Only its own text block reacts to touches; an optional
+ * hairline underline marks the primary action.
+ */
 @Composable
-private fun RoundIcon(onClick: () -> Unit, desc: String, enabled: Boolean = true, content: @Composable () -> Unit) {
-    val c = MaterialTheme.colorScheme
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        shape = CircleShape,
-        color = c.surface.copy(alpha = .72f),
-        contentColor = if (enabled) c.onSurface else c.onSurface.copy(alpha = .35f),
-        modifier = Modifier.size(34.dp).semantics { contentDescription = desc },
-    ) { Box(contentAlignment = Alignment.Center) { content() } }
+private fun GhostButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    accent: Boolean = false,
+    underlined: Boolean = false,
+    fontSize: TextUnit = 13.sp,
+    desc: String? = null,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val base = if (accent) TutorAmber else TutorInk
+    val color = base.copy(alpha = if (!enabled) .28f else if (pressed) .55f else 1f)
+    Box(
+        modifier
+            .semantics {
+                if (desc != null) contentDescription = desc
+                role = Role.Button
+            }
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier.width(IntrinsicSize.Min),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            BasicText(
+                label,
+                style = TextStyle(
+                    color = color, fontFamily = Onest, fontWeight = FontWeight.SemiBold,
+                    fontSize = fontSize, letterSpacing = 1.1.sp, lineHeight = fontSize * 1.35f,
+                    shadow = tutorShadow,
+                ),
+                maxLines = 1,
+            )
+            if (underlined) {
+                Spacer(Modifier.height(2.dp))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(color.copy(alpha = .75f)))
+            }
+        }
+    }
+}
+
+/** A plain ghost icon control: just the glyph, no circle and no surface behind it. */
+@Composable
+private fun GhostIcon(icon: ImageVector, desc: String, onClick: () -> Unit, enabled: Boolean = true) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Box(
+        Modifier.size(40.dp)
+            .semantics { contentDescription = desc; role = Role.Button }
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon, null, Modifier.size(22.dp),
+            tint = TutorInk.copy(alpha = if (!enabled) .28f else if (pressed) .55f else .9f),
+        )
+    }
 }
 
 /** Places a box exactly at a rect in screen pixels (the rects come from [TutorOverlay.faceLayout]). */

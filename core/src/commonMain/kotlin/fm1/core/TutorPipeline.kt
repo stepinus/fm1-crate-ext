@@ -189,6 +189,23 @@ object TutorPipeline {
             is TutorOp.Press -> if (op.note != null) "play ${op.note}" else "press ${op.label}"
         }
     }
+
+    /**
+     * The same plan written for the lesson annotation: short Russian copy, never the raw
+     * emulator commands ("play F#3, play F3…") and never a bare URL.
+     */
+    fun narrate(ops: List<TutorOp>): String {
+        if (ops.isEmpty()) return ""
+        val notes = ops.filterIsInstance<TutorOp.Press>().mapNotNull { it.note }
+        val allNotes = notes.size == ops.size
+        if (allNotes) return "сыграет: " + notes.joinToString(" · ")
+        return ops.joinToString(", ") { op ->
+            when (op) {
+                is TutorOp.Turn -> "поворот ${op.label} ${if (op.clicks >= 0) "+" else ""}${op.clicks}"
+                is TutorOp.Press -> if (op.note != null) "нота ${op.note}" else "нажатие ${op.label}"
+            }
+        }
+    }
 }
 
 /**
