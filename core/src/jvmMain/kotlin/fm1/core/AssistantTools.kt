@@ -149,8 +149,17 @@ class AssistantToolSet(val device: AssistantDevice, val maxOps: Int = DEFAULT_MA
 
     companion object {
         const val DEFAULT_MAX_OPS = 16
-        /** Read-only/poll tools that may legitimately be called several times in one turn. */
-        val REPEAT_EXEMPT = setOf("fm1_status", "fm1_events", "fm1_wait", "fm1_connect")
+        /**
+         * Read-only / polling tools and mutation tools whose identical repetition is harmless:
+         * they may legitimately be called several times in one turn while state converges.
+         * Mutation tools stay under the repeat guard (3rd identical call is refused).
+         */
+        val REPEAT_EXEMPT = setOf(
+            "fm1_status", "fm1_events", "fm1_wait", "fm1_connect",
+            "fm1_lcp_status", "fm1_lcp_get_state", "fm1_lcp_menu",
+            "fm1_lcp_drum_steps", "fm1_lcp_track_steps", "fm1_lcp_project_list",
+            "fm1_lcp_param_options",
+        )
         val json = Json { ignoreUnknownKeys = true; encodeDefaults = false; explicitNulls = false }
         fun snapshotJson(s: DeviceSnapshot): String = json.encodeToString(DeviceSnapshot.serializer(), s)
         fun eventsText(events: List<AssistantEvent>): String = events.joinToString("\n") { "[${it.kind}] ${it.text}" }

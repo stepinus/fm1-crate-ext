@@ -46,7 +46,7 @@ object AssistantAgent {
             "зеркальный SEL-меню fm1_lcp_menu/fm1_lcp_menu_action/fm1_lcp_confirm, параметры, паттерны/сцены/шаги, транспорт, " +
             "пресет (fm1_lcp_preset_step), запись (fm1_lcp_record_set), мьюты/соло (fm1_lcp_mute_set), conductor (fm1_lcp_brain_key), " +
             "проекты через SEL, song через SEL). Проверь fm1_lcp_status: если LCP недоступен (stock LOOM-8 или x0x), не пытайся " +
-            "LCP-команды и скажи «LCP недоступен: установи LOOM-8 Control». Не выдумывай несуществующие LCP-команды " +
+            "LCP-команды и скажи «LCP недоступен: установи/перешей LOOM-8 Control (0.47)». Не выдумывай несуществующие LCP-команды " +
             "(SONG_STATE, PRESET_LIST, выбор song-слота 0x12, удаление проекта через LCP недоступны). " +
             "Перед сохранением/загрузкой проекта транспорт останавливается; подтверждай потерю несохранённых изменений или " +
             "создание нового проекта только с явными allowDiscard/allowCreate/allowReplace. " +

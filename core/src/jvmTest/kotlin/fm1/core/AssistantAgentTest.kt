@@ -216,20 +216,23 @@ class AssistantAgentTest {
         assertTrue(model.capabilities.contains(ai.koog.prompt.llm.LLMCapability.OpenAIEndpoint.Completions))
     }
 
-    @Test fun summarizerCallFailsSoftlyWhenTheEndpointIsUnusable() = runBlocking {
+    @Test fun summarizerCallFailsSoftlyWhenTheEndpointIsUnusable(): Unit = runBlocking {
         // No network is touched: an unusable endpoint yields null, so the summary falls back deterministically.
         assertEquals(null, AssistantAgent.summarize("not-a-url", "", "", "sys", "user"))
-        assertNotNull(AssistantSummarizer.fallback(listOf(ChatMessage("user", "hello"))))
+        val fallback = AssistantSummarizer.fallback(listOf(ChatMessage("user", "hello")))
+        assertNotNull(fallback)
+        assertTrue(fallback.contains("hello"), fallback)
+        Unit
     }
 
     @Test fun defaultIterationBudgetIsRaisedAndLimitErrorDoesNotBlameEndpoint() {
         assertEquals(36, AssistantAgent.DEFAULT_MAX_ITERATIONS)
-        val limit = AssistantAgent.failureAnswer(RuntimeException("maxAgentIterations reached"), 28)
+        val limit = AssistantAgent.failureAnswer(RuntimeException("maxAgentIterations reached"), 36)
         assertTrue(limit.contains("лимиту шагов"), limit)
-        assertTrue(limit.contains("maxAgentIterations=28"), limit)
+        assertTrue(limit.contains("maxAgentIterations=36"), limit)
         assertTrue(limit.contains("не ошибка Endpoint"), limit)
         assertFalse(limit.contains("Проверь Endpoint"), limit)
-        val net = AssistantAgent.failureAnswer(IllegalStateException("HTTP 500"), 28)
+        val net = AssistantAgent.failureAnswer(IllegalStateException("HTTP 500"), 36)
         assertTrue(net.contains("Не удалось получить ответ от модели"), net)
     }
 
@@ -242,25 +245,41 @@ class AssistantAgentTest {
         assertTrue(turn.traces.all { it.tool == "fm1_wait" && it.result.startsWith("waited") }, turn.traces.joinToString { it.result })
     }
 
+    private fun assertRecipeFits(recipe: List<Pair<String, String>>, device: LcpDevice, turn: AssistantTurn, expectedOps: Int) {
+        assertEquals(expectedOps, recipe.size, "manual route must have $expectedOps operations")
+        assertTrue(turn.answer.startsWith("Бит записан"), turn.answer)
+        assertEquals(expectedOps, turn.traces.size, "exact manual route must produce $expectedOps traces")
+        assertTrue(turn.traces.all { it.result.isNotBlank() }, "every accepted tool call must return a result")
+        assertTrue(turn.traces.none { it.result.contains("Device operation limit") }, turn.traces.joinToString { it.result })
+        assertTrue(turn.traces.none { it.result.contains("LCP недоступен") }, turn.traces.joinToString { it.result })
+        assertTrue(turn.traces.none { it.result.contains("повторный вызов") }, turn.traces.joinToString { it.result })
+        assertTrue(turn.traces.none { it.result.contains("error:") }, turn.traces.joinToString { it.result })
+        assertTrue(device.lcpCommands >= 14, "device received the actual LCP commands: ${device.lcpCommands}")
+        Unit
+    }
+
     @Test fun minimalTechnoRecipeRunsInBudgetAndStopsAfterLcpUnavailable() = runBlocking {
-        // Available Control 0.47: 15 tool calls (well over the old 8-iteration limit, under 28) + final answer.
+        // Exact manual route for an empty T1/P1: 16 operations including the leading fm1_status and
+        // fm1_lcp_status. Well over the old 8-iteration limit and within the 36 default + 16-op budget.
         val recipe = mutableListOf(
+            "fm1_status" to "{}",
             "fm1_lcp_status" to "{}",
             "fm1_lcp_tempo" to "{\"bpm\":130.0}",
             "fm1_lcp_select_track" to "{\"trk\":0}",
+            "fm1_lcp_drum_steps" to "{\"trk\":0,\"sound\":-1,\"page\":0}",
         )
         for (step in listOf(0, 4, 8, 12)) recipe += "fm1_lcp_drum_step_toggle" to "{\"trk\":0,\"sound\":0,\"step\":$step}"
         for (step in listOf(2, 6, 10, 14)) recipe += "fm1_lcp_drum_step_toggle" to "{\"trk\":0,\"sound\":2,\"step\":$step}"
         for (step in listOf(4, 12)) recipe += "fm1_lcp_drum_step_toggle" to "{\"trk\":0,\"sound\":3,\"step\":$step}"
         recipe += "fm1_lcp_transport" to "{\"mode\":\"play\"}"
-        recipe += "fm1_lcp_status" to "{}"
+        assertEquals(16, recipe.size, "manual route must be exactly 16 ops incl. status")
         val device = LcpDevice()
         val turn = AssistantAgent.runTurn(sessionWithHistory(), "накидай бит минимал техно", settings, device, promptExecutor = Seq(recipe, "Бит записан: kick 0/4/8/12, hat 2/6/10/14, clap 4/12."))
-        assertTrue(turn.answer.startsWith("Бит записан"), turn.answer)
-        assertEquals(15, turn.traces.size, "recipe must fit the 28-step/16-op budgets")
-        assertTrue(turn.traces.none { it.result.contains("Device operation limit") }, turn.traces.joinToString { it.result })
-        assertTrue(turn.traces.none { it.result.contains("LCP недоступен") }, turn.traces.joinToString { it.result })
-        assertTrue(device.lcpCommands >= 13, "device received the actual LCP commands: ${device.lcpCommands}")
+        assertRecipeFits(recipe, device, turn, 16)
+        assertEquals("fm1_status", turn.traces.first().tool)
+        assertEquals("fm1_lcp_status", turn.traces[1].tool)
+        assertEquals("fm1_lcp_transport", turn.traces.last().tool)
+        assertContains(turn.traces[1].result, "\"available\":true")
 
         // Stock LOOM-8 v0.47: the model probes LCP once, tries two more LCP tools and must be stopped by the latch.
         val stockCalls = listOf(

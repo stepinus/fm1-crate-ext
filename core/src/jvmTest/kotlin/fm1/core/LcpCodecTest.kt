@@ -266,9 +266,11 @@ class LcpCodecTest {
         assertNotNull(s2.menu.opts?.complete)
     }
 
-    @Test fun helloReplyFromControl047HasCaps0x19FAndFw47() {
-        // Real v0.47 Control HELLO_REPLY body: req=1, ver=1, fw 0.47, caps 0x1F|0x03 (CAP_MIRROR), ntrk=8,
-        // nscene=32, kit0=36, projGen=5, slot=0, rev=10. Caps bit 8 must survive the 7-bit pair.
+    @Test fun helloReplyFromMirrorFork047HasCaps0x19FAndFw47() {
+        // Mirror-enabled Control fork build (fm1-mirror-ble-047) real v0.47 HELLO_REPLY body:
+        // req=1, ver=1, fw 0.47, caps 0x1F|0x03 (CAP_MIRROR), ntrk=8, nscene=32, kit0=36,
+        // projGen=5, slot=0, rev=10. Caps bit 8 must survive the 7-bit pair.
+        // Official lc-0.47 (no CAP_MIRROR) answers caps 0x9F = 0x1F|0x01, same as 0.46 below.
         val frame = intArrayOf(
             0xF0, 0x7D, 0x4C, 0x50, 0x01, 0x40,
             0x01, 0x01, 0x00, 0x2F, 0x1F, 0x03, 0x08, 0x20, 0x24, 0x05, 0x00, 0x0A,

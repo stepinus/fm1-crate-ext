@@ -591,7 +591,7 @@ class Fm1LcpParamOptionsTool(set: AssistantToolSet) : LcpArgsTool<Fm1LcpParamOpt
 
 @Serializable
 data class Fm1LcpSelectTrackArgs(
-    @property:LLMDescription("Track 0..7, 8/9 drum, 12 WEAVE, 13 MOD (see TRACK_INFO names; 10/11 are not selectable)")
+    @property:LLMDescription("Track 0..7, 8 Conductor (AUX_BRAIN), 9 AUX_PUNCH, 10 AUX_FX1, 11 AUX_FX2, 12 WEAVE, 13 MOD (see TRACK_INFO names)")
     val trk: Int,
 ) : ToolArgs
 
