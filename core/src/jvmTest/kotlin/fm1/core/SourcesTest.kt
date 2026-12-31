@@ -216,17 +216,20 @@ class SourcesTest {
         assertFalse(java.io.File(dir, "sources/awesome-fm1.json").exists())
         assertEquals(setOf(HUB_SOURCE_ID, "awesome-fm1", "mutant-cloud", "mvave-open", "awesome-third-party"), calls.keys)
 
-        // Within the interval nothing is fetched again.
+        // Failed sources are retried on the next load even inside their interval; the successful
+        // ones stay cached (this is what makes "Try again" work after a transient error).
         val before = calls.toMap()
         repo.load(sources)!!
-        assertEquals(before, calls)
+        assertEquals((before["awesome-fm1"] ?: 0) + 1, calls["awesome-fm1"])
+        assertEquals(before[HUB_SOURCE_ID], calls[HUB_SOURCE_ID])
+        assertEquals(before["mutant-cloud"], calls["mutant-cloud"])
 
         // Nine hours later the 8-hour sources are due again, the hub (24 h) is not.
         t += 9 * FirmwareSource.HOUR
         failAwesome = false
         val again = repo.load(sources)!!
         assertEquals(1, calls[HUB_SOURCE_ID])
-        assertEquals(2, calls["awesome-fm1"])
+        assertEquals(3, calls["awesome-fm1"])
         assertEquals(2, calls["mutant-cloud"])
         assertNull(again.sources.first { it.id == "awesome-fm1" }.error)
         // Now both Awesome and Mutant know the newer AISLING; it is offered once.
@@ -237,7 +240,7 @@ class SourcesTest {
         t += 1_000L
         repo.load(sources, force = true)!!
         assertEquals(1, calls[HUB_SOURCE_ID])
-        assertEquals(3, calls["awesome-fm1"])
+        assertEquals(4, calls["awesome-fm1"])
 
         // Mutant breaks later: its last good cache is kept and its error is shown next to it.
         t += 9 * FirmwareSource.HOUR
@@ -257,6 +260,34 @@ class SourcesTest {
         t += 30 * FirmwareSource.HOUR
         repo.load(mutantOff, force = true)
         assertEquals(offCalls["mutant-cloud"], calls["mutant-cloud"])
+    }
+
+    @Test fun failedHubIsRetriedOnNextLoadAndOnForce() = runBlocking {
+        var t = 1_000L
+        var calls = 0
+        var fail = true
+        val dir = kotlin.io.path.createTempDirectory("fm1-hub-retry").toFile()
+        val repo = MultiCatalogRepository(dir, fetch = { s ->
+            calls++
+            if (fail) error("Firmware Hub is down") else SourceParsers.parse(s, hubJson)
+        }, now = { t })
+        val hubOnly = FirmwareSource.presets.map { if (it.isHub) it else it.copy(enabled = false) }
+
+        assertNull(repo.load(hubOnly))
+        assertEquals(1, calls)
+        assertEquals("Firmware Hub is down", repo.state()[HUB_SOURCE_ID]?.error)
+
+        // No time has passed and force is false: an explicit "Try again"/app restart retries the
+        // failed hub instead of being locked out for the 24 h hub interval.
+        fail = false
+        val recovered = repo.load(hubOnly)!!
+        assertEquals(2, calls)
+        assertEquals(1, recovered.fm1.size)
+        assertNull(repo.state()[HUB_SOURCE_ID]?.error)
+
+        // Once the hub has succeeded, its daily read limit still holds even for force=true.
+        repo.load(hubOnly, force = true)!!
+        assertEquals(2, calls)
     }
 
     @Test fun hubAloneStaysTheDefaultSource() {
