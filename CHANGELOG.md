@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.0-beta.1 (31 December 2026)
+
+The Assistant tab: chat with an OpenAI-compatible model (RouterAI by default) that can drive a
+connected FM-1. It speaks the LOOM Control Protocol (LCP v1) for buttons, keys, encoders, MASTER
+and menu navigation, reads the device state, keeps chat history and connects through the same
+USB-MIDI transport as Tutor.
+
+Samples for LOOM-8: a sample-bank client and a Samples inbox in Assistant. WAV files (or other
+audio, converted to WAV on import) are staged on the phone, then written to the LOOM-8 sample bank
+over the bank protocol. The sample-bank feature is included in the APK; no audio sample files are
+bundled in this repository or attached to the release.
+
 ## 0.2.0 (23 December 2026)
 
 A web version and a desktop version for Windows, Mac and Linux. They look the same and do what the Android app does: discover, preview, record, keep a
