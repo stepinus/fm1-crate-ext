@@ -65,6 +65,7 @@ fun TutorSettingsPanel(vm: CrateViewModel, onSaved: (() -> Unit)? = null) {
         Text(Tutor.X0X_ONLY, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         Text("Цель обучения", style = MaterialTheme.typography.titleSmall)
         TutorGoalPicker(vm.tutorGoal, { vm.chooseTutorGoal(it); saved = false })
+        TutorPhysicalPanel(vm)
         OutlinedTextField(url, { url = it; saved = false }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(18.dp), label = { Text("Endpoint") }, placeholder = { Text(Tutor.DEFAULT_ENDPOINT) })
         OutlinedTextField(key, { key = it; saved = false }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(18.dp), label = { Text("API key") }, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
         OutlinedTextField(model, { model = it; saved = false }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(18.dp), label = { Text("Model") }, placeholder = { Text(Tutor.DEFAULT_MODEL) })
@@ -95,7 +96,7 @@ fun TutorScreen(vm: CrateViewModel, id: String) {
     val course = vm.tutor
     val supported = e == null || Tutor.supports(e)
     if (course != null && course.modules.isNotEmpty() && supported) {
-        TutorStage(vm, e, course)
+        if (vm.tutorPhysical) TutorPhysicalStage(vm, e, course) else TutorStage(vm, e, course)
         return
     }
     val scroll = rememberScrollState()

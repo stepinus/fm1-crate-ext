@@ -413,6 +413,53 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         tutorEntry?.let { e -> if (Tutor.supports(e)) refreshTutorCourse(e, goal) }
     }
 
+    // ---- Tutor on a physical FM-1 (USB-MIDI) ----
+    /** true: the lesson runs against a real FM-1 over USB-MIDI; false: the emulator. Saved as `tutor_physical`. */
+    var tutorPhysical by mutableStateOf(prefs.getBoolean("tutor_physical", false)); private set
+    /** Human status of the physical link: the connected device name or what went wrong. */
+    var tutorPhysicalStatus by mutableStateOf<String?>(null); private set
+    /** The open physical transport, or null while no unit is connected. */
+    var tutorPhysicalTransport by mutableStateOf<Fm1Transport?>(null); private set
+    var tutorPhysicalDevice by mutableStateOf<String?>(null); private set
+    private var tutorPhysicalLink: SysexLink? = null
+    private var tutorPhysicalConnecting = false
+
+    /** Switches Tutor between the emulator and a real FM-1; opening the physical mode connects right away. */
+    fun useTutorPhysical(on: Boolean) {
+        tutorPhysical = on
+        prefs.edit().putBoolean("tutor_physical", on).apply()
+        if (on) connectPhysicalTutor() else disconnectPhysicalTutor()
+    }
+
+    /** Opens the USB-MIDI link to the real FM-1 (x0x is a class-compliant USB-MIDI device). */
+    fun connectPhysicalTutor() {
+        if (tutorPhysicalLink != null || tutorPhysicalConnecting) return
+        tutorPhysicalConnecting = true
+        tutorPhysicalStatus = "Ищу FM-1 на USB-MIDI…"
+        AppScope.scope.launch {
+            val match: (DeviceDesc) -> Boolean = { d -> d.looksLikeFm1() && !d.isLoader && !d.name.contains("Update", true) }
+            val link = runCatching { midi.open(3_000, match) }.getOrNull()
+            tutorPhysicalConnecting = false
+            if (link == null) {
+                tutorPhysicalStatus = "FM-1 не найден: подключи его по USB, включи и нажми «Подключить»"
+                return@launch
+            }
+            tutorPhysicalLink = link
+            val name = link.desc?.name ?: "FM-1"
+            tutorPhysicalDevice = name
+            tutorPhysicalTransport = PhysicalMidiTransport(link)
+            tutorPhysicalStatus = "Подключён: $name"
+        }
+    }
+
+    fun disconnectPhysicalTutor() {
+        tutorPhysicalTransport = null
+        tutorPhysicalDevice = null
+        runCatching { tutorPhysicalLink?.close() }
+        tutorPhysicalLink = null
+        tutorPhysicalStatus = if (tutorPhysical) "Не подключён" else null
+    }
+
     /** Bundled lesson files shipped in `assets/tutor/`: LIVE, PRODUCTION and the general tour (OTHER). */
     private fun bundledAsset(goal: TutorGoal): String = when (goal) {
         TutorGoal.LIVE -> "tutor/x0x_live.json"
@@ -489,6 +536,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         tutor = cached
         open(Screen.Tutor(e.id))
         refreshTutorCourse(e, tutorGoal, showImmediate = false)
+        if (tutorPhysical) connectPhysicalTutor()
         // The tutor shows the lesson over the running FM-1: make sure the firmware package is on the phone.
         val need = e.sha256
         if (Emulator.available && need != null && e.packageSource != null && !packages.has(need)) fetch(e)

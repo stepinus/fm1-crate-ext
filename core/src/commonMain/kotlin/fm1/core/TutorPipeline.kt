@@ -206,6 +206,70 @@ object TutorPipeline {
             }
         }
     }
+
+    /**
+     * Canonical x0x menus (screens): HOME (pattern), SONG, EDIT (part sound), SEQ (steps),
+     * ARP (generator), LFO (mixer/master), FX, GLO (settings). A step's `menu` is one of these.
+     */
+    val MENUS: List<String> = listOf("HOME", "SONG", "EDIT", "SEQ", "ARP", "LFO", "FX", "GLO")
+
+    /** Screen buttons whose press always lands on their own screen (unlike HOME/GLO, which toggle). */
+    private val OPEN_BUTTONS: Set<String> = setOf("EDIT", "SEQ", "ARP", "LFO", "FX")
+
+    /**
+     * Deterministic reset to the HOME root from ANY screen, overlay or question: HOME dismisses an
+     * open list/question/settings, SEQ always sets the part's step screen, HOME then opens the
+     * pattern screen (never toggling into SONG). Always the same three presses, so it is idempotent.
+     */
+    val RESET_ROUTE: List<String> = listOf("HOME", "SEQ", "HOME")
+
+    /** Route of control names from the HOME root to [menu] ([] for HOME, ["HOME"] for SONG, ["EDIT"], ...). */
+    fun routeFor(menu: String): List<String> = when (Tutor.normalizeMenu(menu)) {
+        null, "HOME" -> emptyList()
+        "SONG" -> listOf("HOME")
+        else -> listOf(Tutor.normalizeMenu(menu)!!)
+    }
+
+    /** Target menu of a step; legacy steps without `menu` are treated as HOME. */
+    fun targetMenu(step: TutorStep): String = Tutor.normalizeMenu(step.menu) ?: "HOME"
+
+    private fun pressOps(controls: List<String>): List<TutorOp> = controls.mapNotNull { c ->
+        val id = buttonId(c) ?: return@mapNotNull null
+        TutorOp.Press(id = id, label = c, holdMs = 90, gapMs = 150)
+    }
+
+    /** The universal reset prologue: dismiss any overlay, land on the HOME root. */
+    fun resetOps(): List<TutorOp> = pressOps(RESET_ROUTE)
+
+    /**
+     * Route controls pressed after the reset to reach the step's menu. A non-toggling screen
+     * button (EDIT/SEQ/ARP/LFO/FX) that the step's own actions already press opens the menu from
+     * the reset root itself, so the prologue leaves that press to the actions (pressing twice
+     * would flip the screen's page).
+     */
+    fun enterRoute(step: TutorStep, actions: List<TutorOp> = ops(step)): List<String> {
+        val menu = targetMenu(step)
+        val explicit = step.enter.mapNotNull { Tutor.normalizeControl(it) }
+            .filter { it != "HOME" || menu == "SONG" }
+        val route = if (explicit.isNotEmpty()) explicit else routeFor(menu)
+        val open = route.lastOrNull()?.takeIf { it in OPEN_BUTTONS && it == menu }
+        val actionsOpen = open != null && actions.any { a -> a is TutorOp.Press && a.id == buttonId(open) }
+        return if (actionsOpen) route.dropLast(1) else route
+    }
+
+    /**
+     * Prologue of every auto-run step: reset to the HOME root + route to the step's target menu.
+     * Always emitted, even when the menu equals the previous step's, so a user who switched
+     * screens (or a stale state) can never leave the step running in the wrong menu.
+     */
+    fun prologue(step: TutorStep): List<TutorOp> = resetOps() + pressOps(enterRoute(step))
+
+    /** Everything "Выполнить за меня" plays for a step: prologue first, then the step's actions. */
+    fun autoOps(step: TutorStep): List<TutorOp> {
+        val actions = ops(step)
+        if (actions.isEmpty()) return emptyList()
+        return prologue(step) + actions
+    }
 }
 
 /**
@@ -217,7 +281,11 @@ object TutorPipeline {
  * Turns accumulate in one direction until the expected number of detents is reached. Unrelated
  * or wrong-direction gestures are ignored; the matcher completes once every op is matched.
  */
-class TutorMatcher(expected: List<TutorOp>) {
+class TutorMatcher(
+    expected: List<TutorOp>,
+    /** The menu the step runs in; manual mode can check [TutorMenuTracker.isAt] before crediting. */
+    val targetMenu: String? = null,
+) {
     private val ops: List<TutorOp> = expected.toList()
     private var at = 0
     private var turned = 0
