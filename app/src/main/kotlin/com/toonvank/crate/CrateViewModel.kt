@@ -421,6 +421,10 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     /** The open physical transport, or null while no unit is connected. */
     var tutorPhysicalTransport by mutableStateOf<Fm1Transport?>(null); private set
     var tutorPhysicalDevice by mutableStateOf<String?>(null); private set
+    /** Name of the FM-1 that currently enumerates on USB-MIDI, so the UI can offer the hardware tutor right away. */
+    var usbFm1Name by mutableStateOf<String?>(null); private set
+    /** What the last connection detected about the unit's firmware (SR HELLO or USB name). */
+    var tutorPhysicalDetected by mutableStateOf<FirmwareDetection?>(null); private set
     /** Firmware selected for the physical FM-1: x0x (notes + clock) or official LOOM-8 v0.46 (LC remote + SR text). */
     var tutorPhysicalFirmware by mutableStateOf(Tutor.firmwareOfFirmware(prefs.getString("tutor_physical_firmware", "x0x"))); private set
     private var tutorPhysicalLink: SysexLink? = null
@@ -444,31 +448,57 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         if (on) connectPhysicalTutor() else disconnectPhysicalTutor()
     }
 
-    /** Opens the USB-MIDI link to the real FM-1 (x0x or LOOM-8, whichever firmware is selected). */
+    /**
+     * One-tap entry to the hardware tutor: loads the bundled lesson for [e] (when given) and
+     * switches Tutor to the real FM-1. If a unit is already attached the connection opens and
+     * the detected firmware is applied; if not, the physical stage shows the connect button.
+     */
+    fun startPhysicalTutor(e: CatalogEntry? = tutorEntry) {
+        if (e != null && Tutor.supports(e) && (tutorEntry?.id != e.id || tutor == null)) loadBundledTutor(e)
+        useTutorPhysical(true)
+    }
+
+    /** Opens the USB-MIDI link to the real FM-1 and auto-detects x0x vs official LOOM-8 v0.46. */
     fun connectPhysicalTutor() {
         if (tutorPhysicalLink != null || tutorPhysicalConnecting) return
         tutorPhysicalConnecting = true
+        tutorPhysicalDetected = null
         tutorPhysicalStatus = "Ищу FM-1 на USB-MIDI…"
-        val firmware = tutorPhysicalFirmware
+        val saved = tutorPhysicalFirmware
         AppScope.scope.launch {
             val match: (DeviceDesc) -> Boolean = { d -> d.looksLikeFm1() && !d.isLoader && !d.name.contains("Update", true) }
             val link = runCatching { midi.open(3_000, match) }.getOrNull()
-            tutorPhysicalConnecting = false
             if (link == null) {
+                tutorPhysicalConnecting = false
                 tutorPhysicalStatus = "FM-1 не найден: подключи его по USB, включи и нажми «Подключить»"
                 return@launch
             }
             tutorPhysicalLink = link
             val name = link.desc?.name ?: "FM-1"
             tutorPhysicalDevice = name
+            // Probe the real firmware before building the transport: SR HELLO identifies LOOM-8
+            // (official v0.46 answers it), USB name covers "LOOM-8"/"x0x" devices, and a plain
+            // "FM-1" stays ambiguous (saved choice + explicit selector in the UI).
+            val detection = runCatching { Fm1FirmwareDetector.detect(link, link.desc) }.getOrNull()
+            tutorPhysicalConnecting = false
+            if (tutorPhysicalLink !== link) { runCatching { link.close() }; return@launch }
+            val firmware = detection?.firmware ?: saved
+            if (firmware != tutorPhysicalFirmware) {
+                tutorPhysicalFirmware = firmware
+                prefs.edit().putString("tutor_physical_firmware", firmware.id).apply()
+            }
+            tutorPhysicalDetected = detection
             tutorPhysicalTransport = PhysicalMidiTransport(link, firmware = firmware)
-            tutorPhysicalStatus = "Подключён: $name (${firmware.title})"
+            val version = detection?.version?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+            tutorPhysicalStatus = "Подключён: $name (${firmware.title}$version)"
+            // Any SR HELLO/SAY frames the probe consumed are gone; the link is clean for the lesson.
         }
     }
 
     fun disconnectPhysicalTutor() {
         tutorPhysicalTransport = null
         tutorPhysicalDevice = null
+        tutorPhysicalDetected = null
         runCatching { tutorPhysicalLink?.close() }
         tutorPhysicalLink = null
         tutorPhysicalStatus = if (tutorPhysical) "Не подключён" else null
@@ -1018,6 +1048,9 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     init {
         loadCatalog(); rescan(); syncNow(); hubSync(); refreshMbootTarget()
         viewModelScope.launch { backups = withContext(Dispatchers.IO) { runCatching { backupStore.list() }.getOrDefault(emptyList()) } }
+        viewModelScope.launch { midi.devices.collect { l ->
+            usbFm1Name = l.map { it.second }.firstOrNull { it.looksLikeFm1() && !it.isLoader && !it.name.contains("Update", true) }?.name
+        } }
         viewModelScope.launch { midi.devices.map { l -> l.map { it.second }.filter { it.looksLikeFm1() }.map { it.id } }.distinctUntilChanged().collect { ids ->
             if (flow is Flow.Running || sim != null) return@collect
             if (ids.isEmpty()) probe = null else { delay(700); check() }

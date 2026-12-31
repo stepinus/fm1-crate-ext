@@ -137,6 +137,7 @@ fun TutorScreen(vm: CrateViewModel, id: String) {
                 }
             }
         }
+        if (e != null && supported) TutorHardwarePanel(vm, e)
         TutorSettingsPanel(vm)
         Spacer(Modifier.height(12.dp))
     }
