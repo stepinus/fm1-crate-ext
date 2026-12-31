@@ -373,6 +373,16 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     // ---- firmware READMEs ----
     // ---- tutor: a generated, step-by-step lesson for one firmware ----
     private val tutorStore = TutorStore(File(app.filesDir, "tutor"))
+    /** Remote-first loader for the bundled x0x courses, with disk cache in filesDir/tutor. */
+    private val tutorCourses = TutorCourses(
+        dir = File(app.filesDir, "tutor"),
+        asset = { id -> runCatching { app.assets.open("tutor/$id.json").bufferedReader().use { it.readText() } }.getOrNull() },
+        log = { android.util.Log.i("FM1Tutor", it) },
+    )
+    init {
+        // Best-effort warm-up of the three bundled lessons; offline just keeps cache/assets.
+        viewModelScope.launch(Dispatchers.IO) { runCatching { tutorCourses.prefetch() } }
+    }
     var tutorUrl by mutableStateOf(prefs.getString("tutor_url", "").orEmpty().ifBlank { Tutor.DEFAULT_ENDPOINT }); private set
     var tutorKey by mutableStateOf(prefs.getString("tutor_key", "").orEmpty()); private set
     var tutorModel by mutableStateOf(prefs.getString("tutor_model", "").orEmpty().ifBlank { Tutor.DEFAULT_MODEL }); private set
@@ -398,8 +408,9 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         if (tutorGoal == goal) return
         tutorGoal = goal
         prefs.edit().putString("tutor_goal", goal.id).apply()
-        // Switching the goal while a tutor is open swaps in the matching bundled lesson right away.
-        tutorEntry?.let { e -> if (Tutor.supports(e)) bundledTutor(goal)?.let { tutor = it; tutorIndex = 0; tutorError = null } }
+        // Switching the goal while a tutor is open swaps in the matching lesson right away,
+        // then refreshes it remote-first in the background.
+        tutorEntry?.let { e -> if (Tutor.supports(e)) refreshTutorCourse(e, goal) }
     }
 
     /** Bundled lesson files shipped in `assets/tutor/`: LIVE, PRODUCTION and the general tour (OTHER). */
@@ -421,16 +432,39 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         return course
     }
 
-    /** The main path: open the bundled x0x lesson for the chosen goal without any network call. */
+    /** The main path: open the bundled x0x lesson for the chosen goal; remote-first, no modal errors. */
     fun loadBundledTutor(e: CatalogEntry? = tutorEntry, goal: TutorGoal = tutorGoal): Boolean {
         if (e == null) return false
         if (!Tutor.supports(e)) { tutorError = Tutor.X0X_ONLY; tutor = null; return false }
         tutorEntry = e
-        val course = bundledTutor(goal) ?: return false
+        val course = tutorCourses.cached(TutorCourses.assetFor(goal), goal) ?: bundledTutor(goal) ?: return false
         tutor = course
         tutorIndex = 0
         tutorError = null
+        // Refresh from the repository in the background; a failure keeps what is already shown.
+        refreshTutorCourse(e, goal, showImmediate = false)
         return true
+    }
+
+    /**
+     * Shows the cached (or bundled) course for [goal] at once, then tries the repository on a
+     * background thread and swaps in the remote lesson when it validates. Network problems are
+     * only logged; the screen keeps the offline course.
+     */
+    private fun refreshTutorCourse(e: CatalogEntry, goal: TutorGoal, showImmediate: Boolean = true) {
+        val id = TutorCourses.assetFor(goal)
+        if (showImmediate) {
+            (tutorCourses.cached(id, goal) ?: bundledTutor(goal))?.let { tutor = it }
+            tutorIndex = 0
+            tutorError = null
+        }
+        viewModelScope.launch {
+            val course = withContext(Dispatchers.IO) { tutorCourses.load(id, goal) } ?: return@launch
+            if (tutorEntry?.id == e.id && tutorGoal == goal && stack.lastOrNull() == Screen.Tutor(e.id)) {
+                tutor = course
+                tutorIndex = tutorIndex.coerceIn(0, (course.stepCount - 1).coerceAtLeast(0))
+            }
+        }
     }
     fun tutorConfigured(): Boolean = (tutorUrl.startsWith("http://") || tutorUrl.startsWith("https://")) && (tutorKey.isNotBlank() || localEndpoint(tutorUrl))
     private fun localEndpoint(url: String): Boolean = runCatching { java.net.URI(url.trim()).host?.let { it == "localhost" || it == "127.0.0.1" || it == "10.0.2.2" || it.startsWith("192.168.") || it.startsWith("10.") } == true }.getOrDefault(false)
@@ -447,11 +481,14 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
             open(Screen.Tutor(e.id))
             return
         }
-        // Main path: the hand-written bundled JSON for the chosen goal, loaded from assets.
+        // Main path: the hand-written JSON for the chosen goal. Show the disk cache (or bundled
+        // asset) at once, then refresh it from the repository in the background.
         val bundled = bundledTutor(tutorGoal)
-        val cached = bundled ?: tutorStore.read(e.id)?.takeIf { it.goal.isBlank() || it.goal == tutorGoal.id }
+        val cached = tutorCourses.cached(TutorCourses.assetFor(tutorGoal), tutorGoal) ?: bundled
+            ?: tutorStore.read(e.id)?.takeIf { it.goal.isBlank() || it.goal == tutorGoal.id }
         tutor = cached
         open(Screen.Tutor(e.id))
+        refreshTutorCourse(e, tutorGoal, showImmediate = false)
         // The tutor shows the lesson over the running FM-1: make sure the firmware package is on the phone.
         val need = e.sha256
         if (Emulator.available && need != null && e.packageSource != null && !packages.has(need)) fetch(e)

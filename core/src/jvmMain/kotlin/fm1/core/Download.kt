@@ -29,11 +29,12 @@ class CatalogRepository(
 }
 
 object Http {
-    fun getText(url: String, maxBytes: Long = MAX_TEXT_BYTES): String = getBytes(url, maxBytes).toString(Charsets.UTF_8)
+    fun getText(url: String, maxBytes: Long = MAX_TEXT_BYTES, connectTimeoutMs: Int = 15000, readTimeoutMs: Int = 30000): String =
+        getBytes(url, maxBytes, emptyMap(), connectTimeoutMs, readTimeoutMs).toString(Charsets.UTF_8)
 
     /** Reads at most [maxBytes] of [url]; a partial [headers] request (Range) is fine. */
-    fun getBytes(url: String, maxBytes: Long, headers: Map<String, String> = emptyMap()): ByteArray {
-        val c = openChecked(url, headers)
+    fun getBytes(url: String, maxBytes: Long, headers: Map<String, String> = emptyMap(), connectTimeoutMs: Int = 15000, readTimeoutMs: Int = 30000): ByteArray {
+        val c = openChecked(url, headers, connectTimeoutMs, readTimeoutMs)
         try {
             check(c.responseCode == 200 || c.responseCode == 206) { "HTTP ${c.responseCode}" }
             val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(16 * 1024)
@@ -145,12 +146,12 @@ object UrlPolicy {
 
 
 /** Open [url], following up to 5 redirects by hand so each hop is checked against [UrlPolicy]. */
-internal fun openChecked(url: String, headers: Map<String, String> = emptyMap()): HttpURLConnection {
+internal fun openChecked(url: String, headers: Map<String, String> = emptyMap(), connectTimeoutMs: Int = 15000, readTimeoutMs: Int = 30000): HttpURLConnection {
     var cur = url
     repeat(6) {
         require(UrlPolicy.allowed(cur)) { "Blocked link: $cur" }
         val c = URL(cur).openConnection() as HttpURLConnection
-        c.connectTimeout = 15000; c.readTimeout = 30000; c.setRequestProperty("User-Agent", "FM-1-Crate (+https://github.com/toonvank/fm1-crate)"); if (cur.contains("/releases/assets/")) c.setRequestProperty("Accept", "application/octet-stream"); c.instanceFollowRedirects = false
+        c.connectTimeout = connectTimeoutMs; c.readTimeout = readTimeoutMs; c.setRequestProperty("User-Agent", "FM-1-Crate (+https://github.com/toonvank/fm1-crate)"); if (cur.contains("/releases/assets/")) c.setRequestProperty("Accept", "application/octet-stream"); c.instanceFollowRedirects = false
         for ((k, v) in headers) c.setRequestProperty(k, v)
         val code = c.responseCode
         if (code in 300..399) {
