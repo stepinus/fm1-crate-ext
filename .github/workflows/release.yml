@@ -30,7 +30,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      - name: Android SDK
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_HOME="$SDK"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          test -d "$SDK/platforms" || { echo "::error::Android SDK platform not found at $SDK"; exit 1; }
+          ls "$SDK/platforms"
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: Prebuilt emulator libraries are present
         run: |
