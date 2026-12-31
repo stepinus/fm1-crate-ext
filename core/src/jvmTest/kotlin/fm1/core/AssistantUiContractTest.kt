@@ -1,0 +1,123 @@
+package fm1.core
+
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * Source-level contract for the Assistant UI and wiring, in the spirit of TutorUiContractTest:
+ * the tab exists and is wired, the settings panel masks the key, the assistant talks only to an
+ * OpenAI-compatible endpoint, and its tool surface stays FM-1-only (no flashing/install/library/
+ * shell/file/network tools) and never logs the API key.
+ */
+class AssistantUiContractTest {
+    private val appDir = File("../app/src/main/kotlin/com/toonvank/crate")
+    private fun source(name: String): String {
+        val f = File(appDir, name)
+        assertTrue(f.isFile, "expected app source ${f.path}")
+        return f.readText()
+    }
+
+    @Test fun assistantTabAndScreenAreWired() {
+        val main = source("MainActivity.kt")
+        assertTrue(main.contains("Tab.ASSISTANT"), "Tab.ASSISTANT is used in MainActivity")
+        assertTrue(main.contains("AssistantScreen(vm)"), "AssistantScreen(vm) is shown for the tab")
+        val vm = source("CrateViewModel.kt")
+        assertTrue(Regex("""enum class Tab\([^)]*\)\s*\{[^}]*ASSISTANT\(\"Assistant\"\)""").containsMatchIn(vm), "Tab.ASSISTANT(\"Assistant\") exists")
+        assertTrue(vm.contains("AssistantManager("), "the ViewModel owns the AssistantManager")
+        assertTrue(vm.contains("assistant.close()"), "the manager is closed from onCleared")
+        assertTrue(vm.contains("assistant.disconnectNow()"), "other link owners await the assistant link close before opening the port")
+        assertFalse(vm.contains("assistant.disconnectDevice()"), "no fire-and-forget disconnect before opening the same port")
+    }
+
+    @Test fun settingsPanelMasksTheKeyAndIsShownInSettings() {
+        val screen = source("AssistantScreen.kt")
+        assertTrue(screen.contains("fun AssistantSettingsPanel("), "panel exists")
+        assertTrue(screen.contains("PasswordVisualTransformation()"), "API key is a password field")
+        assertTrue(screen.contains("Save assistant settings"), "panel has a save button")
+        val unit = source("UnitScreens.kt")
+        assertTrue(unit.contains("AssistantSettingsPanel(vm)"), "Settings shows the assistant panel")
+        val vm = source("CrateViewModel.kt")
+        assertTrue(vm.contains("assistant_url") && vm.contains("assistant_key") && vm.contains("assistant_model") && vm.contains("assistant_system_prompt"), "assistant prefs exist")
+    }
+
+    @Test fun assistantUsesOnlyAnOpenAiCompatibleEndpointAndNeverLogsTheKey() {
+        val files = listOf("AssistantManager.kt", "AssistantScreen.kt", "AssistantDeviceController.kt").map { it to source(it) }
+        val coreAgent = File("../core/src/jvmMain/kotlin/fm1/core/AssistantAgent.kt").readText()
+        assertTrue(coreAgent.contains("TutorAgent.executor("), "the agent reuses the existing OpenAI-compatible client")
+        assertTrue(coreAgent.contains("TutorAgent.model("), "the agent reuses the existing model descriptor")
+        assertFalse(coreAgent.contains("localhost") || coreAgent.contains("127.0.0.1") || coreAgent.contains("ollama"), "no local LLM endpoint")
+        assertFalse(coreAgent.contains("0.0.0.0"), "no local server")
+        for ((name, text) in files) {
+            assertFalse(text.contains("Log.d") && text.contains("apiKey"), "$name must not log the API key")
+            assertFalse(text.contains("println("), "$name must not print debug output with settings")
+            assertFalse(text.contains("ollama"), "$name must not reference local models")
+        }
+        val screen = source("AssistantScreen.kt")
+        assertFalse(Regex("""Text\([^)]*apiKey""").containsMatchIn(screen), "the key is never rendered as plain text")
+    }
+
+    @Test fun toolSurfaceIsFm1Only() {
+        val tools = File("../core/src/jvmMain/kotlin/fm1/core/AssistantTools.kt").readText()
+        for (name in listOf("fm1_connect", "fm1_disconnect", "fm1_status", "fm1_events", "fm1_button", "fm1_turn", "fm1_note", "fm1_play", "fm1_stop", "fm1_master", "fm1_release_all", "fm1_wait")) {
+            assertTrue(tools.contains("\"$name\""), "tool $name is defined")
+        }
+        // No tools for flashing, installing, firmware/library changes, shell, files or the network.
+        for (forbidden in listOf("\"fm1_flash", "\"fm1_install", "\"fm1_shell", "\"fm1_file", "\"fm1_http", "\"fm1_upload", "\"fm1_library")) {
+            assertFalse(tools.contains(forbidden), "forbidden tool $forbidden")
+        }
+        val lcp = File("../core/src/jvmMain/kotlin/fm1/core/AssistantLcpTools.kt").readText() +
+            File("../core/src/jvmMain/kotlin/fm1/core/AssistantLcpMenuTools.kt").readText()
+        for (name in listOf(
+            "fm1_lcp_status", "fm1_lcp_get_state", "fm1_lcp_menu", "fm1_lcp_menu_action", "fm1_lcp_confirm", "fm1_lcp_ui_nav",
+            "fm1_lcp_param_set", "fm1_lcp_param_delta", "fm1_lcp_param_options", "fm1_lcp_select_track",
+            "fm1_lcp_transport", "fm1_lcp_tempo", "fm1_lcp_preset_step", "fm1_lcp_record_set", "fm1_lcp_mute_set", "fm1_lcp_brain_key", "fm1_lcp_scene_select", "fm1_lcp_scene_create", "fm1_lcp_scene_clear", "fm1_lcp_scene_page",
+            "fm1_lcp_pattern_select", "fm1_lcp_pattern_clear", "fm1_lcp_pattern_clone", "fm1_lcp_pattern_length", "fm1_lcp_clip_paste",
+            "fm1_lcp_step_toggle", "fm1_lcp_track_steps", "fm1_lcp_drum_steps", "fm1_lcp_drum_step_toggle",
+            "fm1_lcp_project_list", "fm1_lcp_project_save", "fm1_lcp_project_load",
+            "fm1_lcp_song_play", "fm1_lcp_song_edit_slot", "fm1_lcp_song_action", "fm1_lcp_song_stop",
+        )) {
+            assertTrue(lcp.contains("\"$name\""), "LCP tool $name is defined")
+        }
+        val bank = File("../core/src/jvmMain/kotlin/fm1/core/AssistantBankTools.kt").readText()
+        for (name in listOf(
+            "fm1_bank_info", "fm1_bank_read", "fm1_bank_list_staged",
+            "fm1_bank_plan_add_sample", "fm1_bank_plan_remove_sample", "fm1_bank_plan_replace_sample",
+            "fm1_bank_commit", "fm1_bank_abort",
+        )) {
+            assertTrue(bank.contains("\"$name\""), "bank tool $name is defined")
+        }
+        // Bank writes are two-step: plan tools never send ERASE/BEGIN/WRITE/HDR/END; commit requires confirm + plan_id.
+        assertTrue(bank.contains("confirm=false") && bank.contains("plan_id is required"), "commit refuses without confirm and plan_id")
+        assertTrue(bank.contains("confirm=true") && bank.contains("спросите", ignoreCase = true), "plan output tells the model to ask the user before confirm")
+        assertTrue(bank.contains("мог остаться невалидным"), "failed upload reports possible corruption")
+        assertTrue(bank.contains("LOOM-8 SD"), "SD card writes are refused")
+        // The firmware has no LCP preset/song-slot/song-state commands; the codec must not define them.
+        val codec = File("../core/src/commonMain/kotlin/fm1/core/Lcp.kt").readText()
+        for (absent in listOf("CMD_PRESET", "CMD_GET_PRESETS", "CMD_SONG_SLOT", "MSG_SONG_STATE", "MSG_PRESET_LIST")) {
+            assertFalse(Regex("\\b" + absent + "\\b").containsMatchIn(codec), "unsupported LCP constant $absent must not exist")
+        }
+        // No flashing, installing, firmware/library changes, shell, files or network tools; no bank delete/project-delete tools.
+        for (forbidden in listOf("\"fm1_lcp_sample", "\"fm1_sample", "\"fm1_project_delete", "\"fm1_lcp_project_delete", "\"fm1_bank_delete", "\"fm1_bank_erase")) {
+            assertFalse(lcp.contains(forbidden) || bank.contains(forbidden), "forbidden tool $forbidden")
+        }
+        // Bank tools have no file picker / filesystem tool: only staged inbox file names.
+        assertFalse(bank.contains("OpenDocument") || bank.contains("FilePicker"), "no file picker inside tools")
+        assertTrue(tools.contains("Device operation limit reached"), "the per-turn budget message exists")
+        assertTrue(tools.contains("DEFAULT_MAX_OPS = 16"), "the per-turn budget stays 16 for all tools including LCP")
+        assertFalse(tools.contains("ProcessBuilder") || tools.contains("Runtime.getRuntime"), "no shell access")
+        assertFalse(tools.contains("java.net.") || tools.contains("HttpClient"), "no network access from tools")
+        assertFalse(tools.contains("installer") || tools.contains("Installer"), "no installer access")
+    }
+
+    @Test fun assistantHasNoProactiveGuideLoop() {
+        // v1 is reactive: the manager starts LLM turns only from send(); events are read on demand.
+        val manager = source("AssistantManager.kt")
+        assertTrue(manager.contains("fun send("), "turns start from send()")
+        assertFalse(manager.contains("drainEvents()") && manager.contains("runTurn("), "no proactive turn driven by events")
+        val screen = source("AssistantScreen.kt")
+        assertTrue(screen.contains("ChatHistorySheet") && screen.contains("New chat"), "history and new chat are in the UI")
+        assertTrue(screen.contains("ModalBottomSheet"), "history opens as a bottom sheet")
+    }
+}

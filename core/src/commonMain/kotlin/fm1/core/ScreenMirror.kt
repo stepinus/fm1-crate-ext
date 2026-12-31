@@ -1,5 +1,7 @@
 package fm1.core
 
+import kotlinx.serialization.Serializable
+
 /** What a screen protocol the FM-1 spoke can be. */
 enum class MirrorProtocol { FM1_BASE, BIG_SCREEN, SR_TEXT }
 
@@ -191,6 +193,7 @@ class MirrorFramebuffer {
 }
 
 /** An fm1-base `0x53` input report: what the panel holds, turns and lights. */
+@Serializable
 data class MirrorInput(
     val buttons: Int,
     val keys: Int,
@@ -224,6 +227,7 @@ data class MirrorInput(
 }
 
 /** Big Screen FS v1 `05` lights report. */
+@Serializable
 data class MirrorFsLights(
     val litKeys: Set<Int>,
     val litButtons: Set<Int>,

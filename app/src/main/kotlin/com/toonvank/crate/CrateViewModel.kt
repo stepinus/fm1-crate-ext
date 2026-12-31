@@ -34,7 +34,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.time.LocalDate
 
-enum class Tab(val label: String) { DISCOVER("Discover"), QUEUE("Library"), SCREEN("Screen"), UNIT("My FM-1") }
+enum class Tab(val label: String) { DISCOVER("Discover"), QUEUE("Library"), SCREEN("Screen"), ASSISTANT("Assistant"), UNIT("My FM-1") }
 
 /** How the library shows its firmwares: even List rows or Covers in a horizontal row. */
 enum class LibraryView { LIST, COVERS }
@@ -535,6 +535,8 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         tutorPhysicalStatus = "Ищу FM-1 на USB-MIDI…"
         val saved = tutorPhysicalFirmware
         AppScope.scope.launch {
+            // Await the assistant link close before opening the same USB-MIDI port.
+            runCatching { assistant.disconnectNow() }
             val match: (DeviceDesc) -> Boolean = { d -> d.looksLikeFm1() && !d.isLoader && !d.name.contains("Update", true) }
             val link = runCatching { midi.open(3_000, match) }.getOrNull()
             if (link == null) {
@@ -947,6 +949,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         romBusy = true; romStatus = "Preparing backup"; romProgress = null
         val name = unitName(); val product = unitProduct()
         AppScope.scope.launch {
+            runCatching { assistant.disconnectNow() }
             val wake = romWake(); runCatching { wake.acquire(16 * 60_000L) }
             val result = runCatching { romManager.backup(name, product, ::setRomProgress) }
             result.onSuccess {
@@ -966,6 +969,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         romBusy = true; romStatus = "Preparing restore"; romProgress = null
         val name = unitName(); val product = unitProduct()
         AppScope.scope.launch {
+            runCatching { assistant.disconnectNow() }
             val wake = romWake(); runCatching { wake.acquire(16 * 60_000L) }
             val result = runCatching { romManager.restore(meta, name, product, ::setRomProgress) }
             result.onSuccess {
@@ -981,9 +985,51 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- assistant: chat + FM-1 tools; endpoint/key/model only through OpenAI-compatible RouterAI ----
+    /** Manager is lazy: it touches `midi` and the screen/tutor hooks only when the Assistant is first used. */
+    val assistant: AssistantManager by lazy {
+        AssistantManager(
+            app = app,
+            prefs = prefs,
+            transport = midi,
+            scope = AppScope.scope,
+            onReleaseOtherLinks = { disconnectScreen(); disconnectPhysicalTutor() },
+            onFirmwareChanged = { fw ->
+                AppScope.scope.launch {
+                    if (tutorPhysicalFirmware != fw) tutorPhysicalFirmware = fw
+                }
+            },
+        )
+    }
+    private fun assistantSetting(key: String, fallbackTutor: String, default: String): String =
+        prefs.getString(key, null)?.trim().orEmpty().ifBlank { prefs.getString(fallbackTutor, null)?.trim().orEmpty() }.ifBlank { default }
+    var assistantUrl by mutableStateOf(assistantSetting("assistant_url", "tutor_url", Tutor.DEFAULT_ENDPOINT)); private set
+    var assistantKey by mutableStateOf(prefs.getString("assistant_key", null)?.trim().orEmpty().ifBlank { prefs.getString("tutor_key", null)?.trim().orEmpty() }); private set
+    var assistantModel by mutableStateOf(assistantSetting("assistant_model", "tutor_model", Tutor.DEFAULT_MODEL)); private set
+    var assistantSystemPrompt by mutableStateOf(prefs.getString("assistant_system_prompt", null)?.trim().orEmpty()); private set
+    /** Saves the Assistant endpoint/key/model/prompt (blank clears the override and falls back to Tutor). */
+    fun saveAssistantSettings(url: String, key: String, model: String, systemPrompt: String) {
+        val k = key.trim()
+        // Empty override fields are stored empty so loadSettings() falls back to Tutor / RouterAI defaults.
+        val u = url.trim().takeIf { it.isNotBlank() && it != Tutor.DEFAULT_ENDPOINT }?.takeIf { it != prefs.getString("tutor_url", null)?.trim() }.orEmpty()
+        val m = model.trim().takeIf { it.isNotBlank() && it != Tutor.DEFAULT_MODEL }?.takeIf { it != prefs.getString("tutor_model", null)?.trim() }.orEmpty()
+        assistantUrl = url.trim().ifBlank { Tutor.DEFAULT_ENDPOINT }
+        assistantKey = k
+        assistantModel = model.trim().ifBlank { Tutor.DEFAULT_MODEL }
+        assistantSystemPrompt = systemPrompt.trim()
+        prefs.edit()
+            .putString("assistant_url", u)
+            .putString("assistant_key", k)
+            .putString("assistant_model", m)
+            .putString("assistant_system_prompt", assistantSystemPrompt)
+            .apply()
+        assistant.reloadSettings()
+    }
+
     // ---- the FM-1's screen ----
     private var screenMirror: ScreenMirrorSession? = null
     private var screenCollect: Job? = null
+    private var screenPending = false
     var screen by mutableStateOf(ScreenUiState()); private set
 
     /** Starts streaming the FM-1's display over USB-MIDI (one port user at a time). */
@@ -991,13 +1037,24 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         val cur = screenMirror
         if (cur != null) {
             val st = screen.status
-            if (st == ScreenStatus.CONNECTING || st == ScreenStatus.STREAMING || st == ScreenStatus.TEXT_ONLY) return
+            if (st == ScreenStatus.CONNECTING || st == ScreenStatus.STREAMING || st == ScreenStatus.TEXT_ONLY || screenPending) return
             disconnectScreen()
         }
-        val s = ScreenMirrorSession(sim ?: midi, AppScope.scope)
-        screenMirror = s
-        screenCollect = viewModelScope.launch { s.state.collect { screen = it } }
-        s.start()
+        if (screenPending) return
+        screenPending = true
+        viewModelScope.launch {
+            try {
+                // Await the assistant link close before ScreenMirrorSession opens the same USB-MIDI port.
+                runCatching { assistant.disconnectNow() }
+                if (screenMirror != null) return@launch
+                val s = ScreenMirrorSession(sim ?: midi, AppScope.scope)
+                screenMirror = s
+                screenCollect = viewModelScope.launch { s.state.collect { screen = it } }
+                s.start()
+            } finally {
+                screenPending = false
+            }
+        }
     }
 
     /** Stops streaming: sends mirror-off and closes the link. Safe to call when not connected. */
@@ -1044,6 +1101,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         disconnectScreen()
         romBusy = true; romStatus = "Checking m-flasher version"; romProgress = null
         AppScope.scope.launch {
+            runCatching { assistant.disconnectNow() }
             val wake = romWake(); runCatching { wake.acquire(16 * 60_000L) }
             val target = mbootTarget ?: withContext(Dispatchers.IO) { runCatching { bootFeed.load() }.getOrNull() }.also { if (it != null) mbootTarget = it }
             val result = runCatching { romManager.inspectBootloader(::setRomProgress) }
@@ -1082,6 +1140,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         val target = pending.target
         val name = unitName(); val product = unitProduct()
         AppScope.scope.launch {
+            runCatching { assistant.disconnectNow() }
             val wake = romWake(); runCatching { wake.acquire(16 * 60_000L) }
             val result = runCatching {
                 val bytes = withContext(Dispatchers.IO) {
@@ -1136,7 +1195,11 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         val src = e.packageSource ?: return
         disconnectScreen()
         prefetchReadme(e)
-        installer.prepare(Target(e.name, e.id, e.version, e.chip, true)) { p -> withContext(Dispatchers.IO) { packages.download(src, e.sha256!!, e.size, p).readBytes() } }
+        AppScope.scope.launch {
+            // Await the assistant link close before the installer probes/opens the same USB-MIDI port.
+            runCatching { assistant.disconnectNow() }
+            installer.prepare(Target(e.name, e.id, e.version, e.chip, true)) { p -> withContext(Dispatchers.IO) { packages.download(src, e.sha256!!, e.size, p).readBytes() } }
+        }
     }
     fun openFile(u: Uri, preview: Boolean) = viewModelScope.launch {
         withContext(Dispatchers.IO) { runCatching { packages.import(app.contentResolver.openInputStream(u)!!.use { s -> s.readBytes().also { require(it.size <= MAX_FIRMWARE_BYTES) { "too large" } } }) } }
@@ -1145,6 +1208,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
                 val e = catalog?.fm1?.firstOrNull { it.sha256 == p.sha256 }; val name = e?.name ?: p.product
                 if (preview) open(Screen.Preview(name, p.sha256, e?.id)) else {
                     disconnectScreen()
+                    runCatching { assistant.disconnectNow() }
                     installer.prepare(Target(name, e?.id, e?.version, e?.chip ?: "any", e != null)) { withContext(Dispatchers.IO) { f.readBytes() } }
                 }
             }.onFailure { message = "That is not an FM-1 firmware (.fwsc)" }
@@ -1172,5 +1236,10 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
             if (ids.isEmpty()) probe = null else { delay(700); check() }
         } }
         if (sim != null) viewModelScope.launch { delay(1500); check() }
+    }
+
+    override fun onCleared() {
+        runCatching { assistant.close() }
+        super.onCleared()
     }
 }

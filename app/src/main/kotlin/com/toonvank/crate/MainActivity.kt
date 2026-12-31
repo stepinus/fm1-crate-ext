@@ -43,6 +43,7 @@ private val Tab.icon: ImageVector
         Tab.DISCOVER -> Icons.Rounded.Explore
         Tab.QUEUE -> Icons.AutoMirrored.Rounded.PlaylistPlay
         Tab.SCREEN -> Icons.Rounded.Cast
+        Tab.ASSISTANT -> Icons.Rounded.ChatBubble
         Tab.UNIT -> Icons.Rounded.Piano
     }
 
@@ -80,6 +81,7 @@ fun Root(vm: CrateViewModel) {
                             Tab.DISCOVER -> DiscoverScreen(vm, grid)
                             Tab.QUEUE -> LibraryScreen(vm)
                             Tab.SCREEN -> ScreenScreen(vm)
+                            Tab.ASSISTANT -> AssistantScreen(vm)
                             Tab.UNIT -> UnitScreen(vm)
                         }
                     }
