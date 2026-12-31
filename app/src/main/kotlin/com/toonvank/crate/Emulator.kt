@@ -38,22 +38,39 @@ class EmuSession(pkg: ByteArray, newChip: Boolean, mhz: Int) {
     private fun loop() {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
         val fmt = AudioFormat.Builder().setSampleRate(RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build()
-        val min = AudioTrack.getMinBufferSize(RATE, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)
-        val track = AudioTrack.Builder().setAudioFormat(fmt).setBufferSizeInBytes(maxOf(min, BLOCK * 4 * 4)).setTransferMode(AudioTrack.MODE_STREAM)
-            .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()).build()
+        val min = runCatching { AudioTrack.getMinBufferSize(RATE, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT) }.getOrDefault(0)
+        // A phone always has an audio output, but an emulator without sound hardware has none:
+        // keep the firmware running at real-time pace instead of crashing the preview.
+        val track: AudioTrack? = runCatching {
+            AudioTrack.Builder().setAudioFormat(fmt).setBufferSizeInBytes(maxOf(min, BLOCK * 4 * 4)).setTransferMode(AudioTrack.MODE_STREAM)
+                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()).build()
+        }.getOrNull()
         val buf = ShortArray(BLOCK * 2)
         try {
-            track.play()
-            while (!stop.get()) {
-                if (paused) { track.pause(); while (paused && !stop.get()) Thread.sleep(40); track.play(); continue }
-                val t = System.nanoTime()
-                if (Emulator.render(h, buf, BLOCK) < 0) { failed = Emulator.error(h) ?: "The firmware stopped"; break }
-                load += ((System.nanoTime() - t) / (BLOCK * 1e9f / RATE) - load) * 0.02f
-                recorder?.block(buf) { px, seen -> Emulator.screen(h, px, seen) }
-                if (track.write(buf, 0, buf.size) < 0) { failed = "No sound output"; break }
+            if (track != null) {
+                runCatching { track.play() }
+                while (!stop.get()) {
+                    if (paused) { track.pause(); while (paused && !stop.get()) Thread.sleep(40); track.play(); continue }
+                    val t = System.nanoTime()
+                    if (Emulator.render(h, buf, BLOCK) < 0) { failed = Emulator.error(h) ?: "The firmware stopped"; break }
+                    load += ((System.nanoTime() - t) / (BLOCK * 1e9f / RATE) - load) * 0.02f
+                    recorder?.block(buf) { px, seen -> Emulator.screen(h, px, seen) }
+                    if (track.write(buf, 0, buf.size) < 0) { failed = "No sound output"; break }
+                }
+            } else {
+                while (!stop.get()) {
+                    if (paused) { while (paused && !stop.get()) Thread.sleep(40); continue }
+                    val t = System.nanoTime()
+                    if (Emulator.render(h, buf, BLOCK) < 0) { failed = Emulator.error(h) ?: "The firmware stopped"; break }
+                    load += ((System.nanoTime() - t) / (BLOCK * 1e9f / RATE) - load) * 0.02f
+                    recorder?.block(buf) { px, seen -> Emulator.screen(h, px, seen) }
+                    val due = t + (BLOCK * 1_000_000_000L / RATE)
+                    val left = due - System.nanoTime()
+                    if (left > 1_000_000) Thread.sleep(left / 1_000_000)
+                }
             }
-        } finally { runCatching { track.stop() }; track.release() }
+        } finally { runCatching { track?.stop() }; track?.release() }
     }
 
     fun screen(out: IntArray, seen: Int) = if (h == 0L) seen else Emulator.screen(h, out, seen)
