@@ -33,6 +33,9 @@ data class AssistantTurn(val answer: String, val traces: List<ToolTrace> = empty
  * never as an exception that would lose the chat.
  */
 object AssistantAgent {
+    /** Default agent loop budget per user turn: 8 was too tight, and the loop counts tool rounds twice. */
+    const val DEFAULT_MAX_ITERATIONS = 36
+
     const val DEFAULT_SYSTEM: String =
         "Ты — ассистент FM-1 Crate, встроенного чата приложения для синтезатора FM-1. " +
             "Управляй подключённым FM-1 только через доступные tools (fm1_*) и не выдумывай его возможности. " +
@@ -58,9 +61,14 @@ object AssistantAgent {
             "После commit проверь фактическое состояние через fm1_bank_read/результат commit. " +
             "Говори кратко по-русски. После действий проверяй результат через fm1_status/fm1_lcp_status или fm1_events."
 
-    /** System prompt actually sent: owner's prompt (or the built-in one) plus the session summary when present. */
+    /**
+     * System prompt actually sent: owner's prompt (or the built-in one), the LOOM-8 wiki manual
+     * (always present, even with a custom owner's prompt) and the session summary when present.
+     */
     fun systemPrompt(settings: AssistantSettings, session: ChatSession): String = buildString {
         append(settings.systemPrompt.trim().ifBlank { DEFAULT_SYSTEM })
+        append("\n\n")
+        append(AssistantManual.PROMPT)
         val summary = session.summary.trim()
         if (summary.isNotEmpty()) {
             append("\n\nКраткое содержание предыдущей части разговора:\n")
@@ -78,7 +86,7 @@ object AssistantAgent {
         userText: String,
         settings: AssistantSettings,
         device: AssistantDevice,
-        maxIterations: Int = 8,
+        maxIterations: Int = DEFAULT_MAX_ITERATIONS,
         promptExecutor: PromptExecutor? = null,
         bankInbox: java.io.File? = null,
     ): AssistantTurn {
@@ -111,17 +119,27 @@ object AssistantAgent {
             val text = answer.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
             when {
                 text != null -> AssistantTurn(text, toolSet.traces)
-                else -> {
-                    val why = describeError(answer.exceptionOrNull())
-                    AssistantTurn("Не удалось получить ответ от модели: $why. Проверь Endpoint, API key и Model в Settings → Assistant.", toolSet.traces)
-                }
+                else -> AssistantTurn(failureAnswer(answer.exceptionOrNull(), maxIterations), toolSet.traces)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            AssistantTurn("Не удалось получить ответ от модели: ${describeError(e)}. Проверь Endpoint, API key и Model в Settings → Assistant.", toolSet.traces)
+            AssistantTurn(failureAnswer(e, maxIterations), toolSet.traces)
         } finally {
             if (promptExecutor == null) runCatching { executor.close() }
+        }
+    }
+
+    /** Honest error text: a step-limit stop must not blame the endpoint, API key or model. */
+    internal fun failureAnswer(e: Throwable?, maxIterations: Int): String {
+        val name = e?.let { it::class.simpleName }.orEmpty()
+        val msg = e?.message.orEmpty()
+        val limit = name.contains("MaxNumberOfIterations", ignoreCase = true) || msg.contains("maxAgentIterations", ignoreCase = true)
+        return if (limit) {
+            "Ассистент остановлен по лимиту шагов (maxAgentIterations=$maxIterations): модель не успела завершить план. " +
+                "Это не ошибка Endpoint, API key или Model. Упрости запрос или разбей его на части и повтори."
+        } else {
+            "Не удалось получить ответ от модели: ${describeError(e)}. Проверь Endpoint, API key и Model в Settings → Assistant."
         }
     }
 

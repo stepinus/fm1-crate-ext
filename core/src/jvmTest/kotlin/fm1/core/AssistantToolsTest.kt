@@ -250,6 +250,19 @@ class AssistantToolsTest {
         assertEquals(1, d2.connects)
     }
 
+    @Test fun identicalRepeatCallsAreStoppedOnTheThirdTry() = runBlocking {
+        val d = FakeDevice()
+        val set = AssistantToolSet(d)
+        val a = Fm1ButtonArgs("HOME", 80)
+        assertFalse(set.button.execute(a).contains("повторный вызов"))
+        assertFalse(set.button.execute(a).contains("повторный вызов"))
+        val before = d.presses.size
+        val third = set.button.execute(a)
+        assertTrue(third.contains("повторный вызов"), third)
+        assertTrue(third.contains("без прогресса"), third)
+        assertEquals(before, d.presses.size, "the blocked third call must not touch the device")
+    }
+
     @Test fun waitClampsAndReturnsQuickly() = runBlocking {
         val set = AssistantToolSet(FakeDevice())
         assertTrue(set.wait.execute(Fm1WaitArgs(-5)).contains("waited 0 ms"))

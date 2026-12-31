@@ -30,6 +30,8 @@ data class DeviceSnapshot(
     val lights: MirrorFsLights? = null,
     /** True when the LOOM-8 answered LCP HELLO (LOOM-8 Control firmware); false for stock LOOM-8/x0x. */
     val lcp: Boolean = false,
+    /** Why the LCP handshake ended so: `ok`, `no_hello_reply`, `send_failed`, `not_loom8` or null if not tried. */
+    val lcpReason: String? = null,
     val lastEventAt: Long = 0,
 ) {
     val isX0x: Boolean get() = firmware == Fm1Firmware.X0X.id
@@ -114,7 +116,10 @@ data class LcpCommandResult(
     val error: String? = null,
 )
 
-const val LCP_UNAVAILABLE = "LCP недоступен: установи LOOM-8 Control"
+const val LCP_UNAVAILABLE = "LCP недоступен: установи/перешей LOOM-8 Control (0.47)"
+
+/** How long the controller waits for the firmware's LCP HELLO_REPLY right after opening the link. */
+const val LCP_HELLO_TIMEOUT_MS = 1200L
 
 const val BANK_UNAVAILABLE = "сэмпл-банк недоступен: нужна прошивка LOOM-8 (stock или LOOM-8 Control)"
 
