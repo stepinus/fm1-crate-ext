@@ -421,8 +421,21 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     /** The open physical transport, or null while no unit is connected. */
     var tutorPhysicalTransport by mutableStateOf<Fm1Transport?>(null); private set
     var tutorPhysicalDevice by mutableStateOf<String?>(null); private set
+    /** Firmware selected for the physical FM-1: x0x (notes + clock) or official LOOM-8 v0.46 (LC remote + SR text). */
+    var tutorPhysicalFirmware by mutableStateOf(Tutor.firmwareOfFirmware(prefs.getString("tutor_physical_firmware", "x0x"))); private set
     private var tutorPhysicalLink: SysexLink? = null
     private var tutorPhysicalConnecting = false
+
+    /** Picks which firmware runs on the physical FM-1; reconnects if a unit is already open. */
+    fun useTutorPhysicalFirmware(firmware: Fm1Firmware) {
+        if (tutorPhysicalFirmware == firmware) return
+        tutorPhysicalFirmware = firmware
+        prefs.edit().putString("tutor_physical_firmware", firmware.id).apply()
+        if (tutorPhysical) {
+            disconnectPhysicalTutor()
+            connectPhysicalTutor()
+        }
+    }
 
     /** Switches Tutor between the emulator and a real FM-1; opening the physical mode connects right away. */
     fun useTutorPhysical(on: Boolean) {
@@ -431,11 +444,12 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         if (on) connectPhysicalTutor() else disconnectPhysicalTutor()
     }
 
-    /** Opens the USB-MIDI link to the real FM-1 (x0x is a class-compliant USB-MIDI device). */
+    /** Opens the USB-MIDI link to the real FM-1 (x0x or LOOM-8, whichever firmware is selected). */
     fun connectPhysicalTutor() {
         if (tutorPhysicalLink != null || tutorPhysicalConnecting) return
         tutorPhysicalConnecting = true
         tutorPhysicalStatus = "Ищу FM-1 на USB-MIDI…"
+        val firmware = tutorPhysicalFirmware
         AppScope.scope.launch {
             val match: (DeviceDesc) -> Boolean = { d -> d.looksLikeFm1() && !d.isLoader && !d.name.contains("Update", true) }
             val link = runCatching { midi.open(3_000, match) }.getOrNull()
@@ -447,8 +461,8 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
             tutorPhysicalLink = link
             val name = link.desc?.name ?: "FM-1"
             tutorPhysicalDevice = name
-            tutorPhysicalTransport = PhysicalMidiTransport(link)
-            tutorPhysicalStatus = "Подключён: $name"
+            tutorPhysicalTransport = PhysicalMidiTransport(link, firmware = firmware)
+            tutorPhysicalStatus = "Подключён: $name (${firmware.title})"
         }
     }
 
@@ -460,17 +474,23 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         tutorPhysicalStatus = if (tutorPhysical) "Не подключён" else null
     }
 
-    /** Bundled lesson files shipped in `assets/tutor/`: LIVE, PRODUCTION and the general tour (OTHER). */
-    private fun bundledAsset(goal: TutorGoal): String = when (goal) {
-        TutorGoal.LIVE -> "tutor/x0x_live.json"
-        TutorGoal.PRODUCTION -> "tutor/x0x_production.json"
-        TutorGoal.OTHER -> "tutor/x0x_tour.json"
-    }
+    /** Bundled lesson files shipped in `assets/tutor/`: x0x and LOOM-8 LIVE, PRODUCTION and tour (OTHER). */
+    private fun bundledAsset(goal: TutorGoal, firmware: Fm1Firmware = Fm1Firmware.X0X): String =
+        if (firmware == Fm1Firmware.LOOM8) when (goal) {
+            TutorGoal.LIVE -> "tutor/loom8_live.json"
+            TutorGoal.PRODUCTION -> "tutor/loom8_production.json"
+            TutorGoal.OTHER -> "tutor/loom8_tour.json"
+        } else when (goal) {
+            TutorGoal.LIVE -> "tutor/x0x_live.json"
+            TutorGoal.PRODUCTION -> "tutor/x0x_production.json"
+            TutorGoal.OTHER -> "tutor/x0x_tour.json"
+        }
     private val tutorBundled = HashMap<String, TutorCourse>()
+    private fun firmwareFor(e: CatalogEntry?): Fm1Firmware = Tutor.firmwareOfEntry(e)
 
     /** Loads and sanitizes a hand-written lesson JSON from app assets; null when that goal has no bundled file. */
-    fun bundledTutor(goal: TutorGoal = tutorGoal): TutorCourse? {
-        val asset = bundledAsset(goal)
+    fun bundledTutor(goal: TutorGoal = tutorGoal, firmware: Fm1Firmware = firmwareFor(tutorEntry)): TutorCourse? {
+        val asset = bundledAsset(goal, firmware)
         tutorBundled[asset]?.let { return it }
         val text = runCatching { app.assets.open(asset).bufferedReader().use { it.readText() } }.getOrNull() ?: return null
         val course = runCatching { Tutor.sanitize(Tutor.parse(text), System.currentTimeMillis(), goal = goal.id) }
@@ -479,12 +499,13 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         return course
     }
 
-    /** The main path: open the bundled x0x lesson for the chosen goal; remote-first, no modal errors. */
+    /** The main path: open the bundled lesson for the chosen goal (x0x or LOOM-8); remote-first, no modal errors. */
     fun loadBundledTutor(e: CatalogEntry? = tutorEntry, goal: TutorGoal = tutorGoal): Boolean {
         if (e == null) return false
         if (!Tutor.supports(e)) { tutorError = Tutor.X0X_ONLY; tutor = null; return false }
         tutorEntry = e
-        val course = tutorCourses.cached(TutorCourses.assetFor(goal), goal) ?: bundledTutor(goal) ?: return false
+        val firmware = firmwareFor(e)
+        val course = tutorCourses.cached(TutorCourses.assetFor(goal, firmware), goal) ?: bundledTutor(goal, firmware) ?: return false
         tutor = course
         tutorIndex = 0
         tutorError = null
@@ -499,9 +520,10 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
      * only logged; the screen keeps the offline course.
      */
     private fun refreshTutorCourse(e: CatalogEntry, goal: TutorGoal, showImmediate: Boolean = true) {
-        val id = TutorCourses.assetFor(goal)
+        val firmware = firmwareFor(e)
+        val id = TutorCourses.assetFor(goal, firmware)
         if (showImmediate) {
-            (tutorCourses.cached(id, goal) ?: bundledTutor(goal))?.let { tutor = it }
+            (tutorCourses.cached(id, goal) ?: bundledTutor(goal, firmware))?.let { tutor = it }
             tutorIndex = 0
             tutorError = null
         }
@@ -530,8 +552,9 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         }
         // Main path: the hand-written JSON for the chosen goal. Show the disk cache (or bundled
         // asset) at once, then refresh it from the repository in the background.
-        val bundled = bundledTutor(tutorGoal)
-        val cached = tutorCourses.cached(TutorCourses.assetFor(tutorGoal), tutorGoal) ?: bundled
+        val firmware = firmwareFor(e)
+        val bundled = bundledTutor(tutorGoal, firmware)
+        val cached = tutorCourses.cached(TutorCourses.assetFor(tutorGoal, firmware), tutorGoal) ?: bundled
             ?: tutorStore.read(e.id)?.takeIf { it.goal.isBlank() || it.goal == tutorGoal.id }
         tutor = cached
         open(Screen.Tutor(e.id))
@@ -550,8 +573,8 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     fun generateTutor(e: CatalogEntry? = tutorEntry, force: Boolean = false) {
         if (e == null || tutorLoading) return
         if (!Tutor.supports(e)) { tutorError = Tutor.X0X_ONLY; return }
-        // Bundled lessons are the default: unless explicitly forced, never call the AI for x0x.
-        if (!force && bundledTutor(tutorGoal) != null) {
+        // Bundled lessons are the default: unless explicitly forced, never call the AI for x0x/LOOM-8.
+        if (!force && bundledTutor(tutorGoal, firmwareFor(e)) != null) {
             if (tutor?.steps?.isNotEmpty() != true) { loadBundledTutor(e); return }
             return
         }

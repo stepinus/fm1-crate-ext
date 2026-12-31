@@ -142,16 +142,25 @@ class TutorTest {
         assertEquals("https://api.openai.com/v1/chat/completions", TutorApi.chatUrl("https://api.openai.com/v1/chat/completions"))
     }
 
-    @Test fun tutorSupportsOnlyX0xFirmware() {
+    @Test fun tutorSupportsX0xAndLoom8Firmware() {
         assertTrue(Tutor.supportsFirmware("X0X"))
         assertTrue(Tutor.supportsFirmware("x0x"))
         assertTrue(Tutor.supportsFirmware("X0X-RMX"))
+        assertTrue(Tutor.supportsFirmware("LOOM-8"))
+        assertTrue(Tutor.supportsFirmware("loom8"))
+        assertTrue(Tutor.supportsFirmware("LOOM-8 v0.46"))
+        assertTrue(Tutor.isLoom8("loom"))
+        assertTrue(Tutor.isLoom8("LOOM-8"))
+        assertTrue(Tutor.isLoom8("charlesvestal/fm1-loom"))
+        assertFalse(Tutor.isLoom8("Loom FM-1"))
+        assertEquals(Fm1Firmware.LOOM8, Tutor.firmwareOfFirmware("LOOM-8"))
+        assertEquals(Fm1Firmware.X0X, Tutor.firmwareOfFirmware("X0X-RMX"))
         assertFalse(Tutor.supportsFirmware("Elixir"))
         assertFalse(Tutor.supportsFirmware("TRIBE"))
         assertFalse(Tutor.supportsFirmware("SLOOP 3"))
         assertFalse(Tutor.supportsFirmware(null))
         assertFalse(Tutor.supports(null))
-        assertEquals("Tutor пока только для x0x", Tutor.X0X_ONLY)
+        assertEquals("Tutor пока только для x0x и LOOM-8", Tutor.X0X_ONLY)
     }
 
     @Test fun sanitizeKeepsTheGoalId() {

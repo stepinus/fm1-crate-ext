@@ -5,9 +5,9 @@ import kotlinx.serialization.json.Json
 import java.io.File
 
 /**
- * The three hand-written x0x lessons are shipped in the APK as assets, but their source of truth
- * is the fork repository (`stepinus/fm1-crate-ext`): the app reads them remote-first so a lesson
- * can be corrected without rebuilding the APK.
+ * The hand-written lessons (x0x and LOOM-8) are shipped in the APK as assets, but their source
+ * of truth is the fork repository (`stepinus/fm1-crate-ext`): the app reads them remote-first so
+ * a lesson can be corrected without rebuilding the APK.
  *
  * Order for every load: remote JSON from `raw.githubusercontent.com` over plain HTTP ->
  * validated (x0x firmware, non-empty steps), saved to `filesDir/tutor/<id>.json` -> returned.
@@ -66,7 +66,7 @@ class TutorCourses(
     }.getOrDefault(false)
 
     /**
-     * Tries the branches in order (`dev`, then `feat/tutor`, then `main`) while a branch answers
+     * Tries the branches in order (`dev`, then `feat/loom8`, then `main`) while a branch answers
      * HTTP 404. Any other network error stops the chain at once so an offline open pays one short
      * timeout, not three. A good answer is saved to the cache; a malformed one is ignored and
      * leaves the cache untouched.
@@ -113,25 +113,31 @@ class TutorCourses(
         const val REPO = "stepinus/fm1-crate-ext"
         const val BASE_URL = "https://raw.githubusercontent.com/$REPO"
         const val ASSET_PATH = "app/src/main/assets/tutor"
-        val BRANCHES: List<String> = listOf("dev", "feat/tutor", "main")
-        val COURSES: List<String> = listOf("x0x_live", "x0x_production", "x0x_tour")
+        val BRANCHES: List<String> = listOf("dev", "feat/loom8", "main")
+        val COURSES: List<String> = listOf(
+            "x0x_live", "x0x_production", "x0x_tour",
+            "loom8_live", "loom8_production", "loom8_tour",
+        )
 
         /** Short timeouts: a stale course is never worth holding the tutor open. */
         const val CONNECT_TIMEOUT_MS = 4000
         const val READ_TIMEOUT_MS = 6000
         const val MAX_JSON_BYTES = 2_000_000L
 
-        /** Course id (same as its asset/remote file name) for a learning goal. */
-        fun assetFor(goal: TutorGoal): String = when (goal) {
-            TutorGoal.LIVE -> "x0x_live"
-            TutorGoal.PRODUCTION -> "x0x_production"
-            TutorGoal.OTHER -> "x0x_tour"
+        /** Course id (same as its asset/remote file name) for a learning goal and firmware. */
+        fun assetFor(goal: TutorGoal, firmware: Fm1Firmware = Fm1Firmware.X0X): String {
+            val prefix = if (firmware == Fm1Firmware.LOOM8) "loom8" else "x0x"
+            return "${prefix}_${when (goal) {
+                TutorGoal.LIVE -> "live"
+                TutorGoal.PRODUCTION -> "production"
+                TutorGoal.OTHER -> "tour"
+            }}"
         }
 
-        /** Learning goal of a course id. */
-        fun goalFor(id: String): TutorGoal = when (id) {
-            "x0x_production" -> TutorGoal.PRODUCTION
-            "x0x_tour" -> TutorGoal.OTHER
+        /** Learning goal of a course id (x0x or loom8). */
+        fun goalFor(id: String): TutorGoal = when {
+            id.endsWith("_production") -> TutorGoal.PRODUCTION
+            id.endsWith("_tour") -> TutorGoal.OTHER
             else -> TutorGoal.LIVE
         }
     }

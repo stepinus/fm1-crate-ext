@@ -1,0 +1,388 @@
+{
+  "firmware": "LOOM-8",
+  "goal": "other",
+  "title": "LOOM-8: обзор за 10 минут",
+  "steps": [
+    {
+      "id": "tour-01",
+      "module": "Знакомство",
+      "title": "Что такое LOOM-8 v0.46",
+      "text": "LOOM-8 — сценическая прошивка для FM-1: 27 клавиш делятся на белые (шаги 1–16 и ноты) и чёрные (звуки драмов и аккорды). В этом туре разберём кнопки, ручки, страницы и клавиши, не собирая обязательный трек.",
+      "targets": [
+        "ALGO",
+        "KEY"
+      ],
+      "menu": "HOME",
+      "enter": [],
+      "actions": [],
+      "expect": "На экране Arrange, горит HOME.",
+      "autoCredit": false,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/"
+    },
+    {
+      "id": "tour-02",
+      "module": "Кнопки и страницы",
+      "title": "SEQ открывает шаги",
+      "text": "Кнопка SEQ открывает страницу Steps — сетку из 16 шагов текущего трека. Белые клавиши включают и выключают шаги, чёрные выбирают звук драма. Повторное нажатие SEQ на Steps включает свободную игру клавишами.",
+      "targets": [
+        "SEQ",
+        "KEY"
+      ],
+      "menu": "SEQ",
+      "enter": [
+        "SEQ",
+        "SEQ"
+      ],
+      "actions": [
+        {
+          "op": "key",
+          "id": 14,
+          "label": "WHITE 1",
+          "holdMs": 70,
+          "gapMs": 200
+        }
+      ],
+      "expect": "Экран Steps, шаг 1 включён.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/"
+    },
+    {
+      "id": "tour-03",
+      "module": "Кнопки и страницы",
+      "title": "ALGORITHM выбирает трек",
+      "text": "Ручка ALGORITHM (в приложении ALGO) переключает активный трек на любой странице: T1–T8, COND, THROW, WEAVE, FX и MOD. Крути её, чтобы выбрать нужный трек перед настройкой.",
+      "targets": [
+        "ALGO"
+      ],
+      "menu": "SEQ",
+      "enter": [
+        "SEQ",
+        "SEQ"
+      ],
+      "actions": [
+        {
+          "op": "turn",
+          "id": 1,
+          "clicks": 1,
+          "label": "ALGO",
+          "gapMs": 240
+        }
+      ],
+      "expect": "Выбран следующий трек, имя трека на экране изменилось.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/"
+    },
+    {
+      "id": "tour-04",
+      "module": "Клавиши",
+      "title": "Белые и чёрные клавиши",
+      "text": "На Step-страницах белая клавиша 1 — это шаг 1, белая клавиша 5 — шаг 5. Чёрная клавиша 1 выбирает кик, чёрная 2 — снейр, чёрная 3 — хэт. Нажми белую 1 и чёрную 1, чтобы увидеть разницу.",
+      "targets": [
+        "KEY"
+      ],
+      "menu": "SEQ",
+      "enter": [
+        "SEQ",
+        "SEQ"
+      ],
+      "actions": [
+        {
+          "op": "key",
+          "id": 14,
+          "label": "WHITE 1",
+          "holdMs": 70,
+          "gapMs": 200
+        },
+        {
+          "op": "key",
+          "id": 15,
+          "label": "BLACK 1",
+          "holdMs": 70,
+          "gapMs": 200
+        }
+      ],
+      "expect": "Шаг 1 включён, выбран звук кика.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/",
+      "humanHint": "Белая 1 = F3, чёрная 1 = F#3."
+    },
+    {
+      "id": "tour-05",
+      "module": "Кнопки и страницы",
+      "title": "EDIT: звук и движок",
+      "text": "Кнопка EDIT открывает Engine — страницу звука текущего трека. KNOB 1 меняет основной параметр движка, PRESETS листает фабричные звуки, а ALGORITHM переключает трек. Нажми EDIT и поверни KNOB 1.",
+      "targets": [
+        "EDIT",
+        "K1",
+        "PRESET"
+      ],
+      "menu": "EDIT",
+      "enter": [
+        "EDIT",
+        "EDIT"
+      ],
+      "actions": [
+        {
+          "op": "turn",
+          "id": 2,
+          "clicks": 1,
+          "label": "K1",
+          "gapMs": 240
+        }
+      ],
+      "expect": "Страница Engine, KNOB 1 изменился.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/"
+    },
+    {
+      "id": "tour-06",
+      "module": "Кнопки и страницы",
+      "title": "ENV: огибающие и фильтр",
+      "text": "ENV открывает Amp Env, Filter Env, Mod Env 1, Mod Env 2 и Kit Filter. Поверни SELECT, чтобы перейти между страницами, а KNOB 1–4 меняют параметры огибающей; на Kit Filter — фильтр всего кита.",
+      "targets": [
+        "ENV",
+        "SELECT",
+        "K1"
+      ],
+      "menu": "ENV",
+      "enter": [
+        "ENV",
+        "ENV"
+      ],
+      "actions": [
+        {
+          "op": "turn",
+          "id": 0,
+          "clicks": 1,
+          "label": "SELECT",
+          "gapMs": 240
+        },
+        {
+          "op": "turn",
+          "id": 2,
+          "clicks": 1,
+          "label": "K1",
+          "gapMs": 240
+        }
+      ],
+      "expect": "Страница Filter Env, параметр KNOB 1 изменён.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/"
+    },
+    {
+      "id": "tour-07",
+      "module": "Кнопки и страницы",
+      "title": "LFO: модуляция",
+      "text": "LFO задаёт форму и скорость (KNOB 1), глубину (KNOB 2) и задержку (KNOB 3). Это универсальная модуляция для выбранной цели трека; на LFO 2 лежат дополнительные формы.",
+      "targets": [
+        "LFO",
+        "K1",
+        "K2"
+      ],
+      "menu": "LFO",
+      "enter": [
+        "LFO",
+        "LFO"
+      ],
+      "actions": [
+        {
+          "op": "turn",
+          "id": 2,
+          "clicks": 1,
+          "label": "K1",
+          "gapMs": 240
+        },
+        {
+          "op": "turn",
+          "id": 3,
+          "clicks": 1,
+          "label": "K2",
+          "gapMs": 240
+        }
+      ],
+      "expect": "Страница LFO, форма и глубина изменены.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/"
+    },
+    {
+      "id": "tour-08",
+      "module": "Кнопки и страницы",
+      "title": "FX: эффекты",
+      "text": "FX содержит Insert 1, Insert 2, Sends и Throws. SELECT переключает страницы, KNOB 1–4 — параметры эффекта. Insert стоит на треке, Sends посылает в шины, а Throws срабатывает от клавиши.",
+      "targets": [
+        "FX",
+        "SELECT",
+        "K1"
+      ],
+      "menu": "FX",
+      "enter": [
+        "FX",
+        "FX"
+      ],
+      "actions": [
+        {
+          "op": "turn",
+          "id": 0,
+          "clicks": 1,
+          "label": "SELECT",
+          "gapMs": 240
+        },
+        {
+          "op": "turn",
+          "id": 2,
+          "clicks": 1,
+          "label": "K1",
+          "gapMs": 240
+        }
+      ],
+      "expect": "Страница Insert 2, параметр эффекта изменён.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/"
+    },
+    {
+      "id": "tour-09",
+      "module": "Кнопки и страницы",
+      "title": "ARP: Players",
+      "text": "ARP открывает Players с типами Arp, Strum, Hold и Random; второй аккордный плеер — Players 2, а Weave доступен отдельной страницей. KNOB 1 выбирает тип, KNOB 2–4 — его параметры.",
+      "targets": [
+        "ARP",
+        "K1"
+      ],
+      "menu": "ARP",
+      "enter": [
+        "ARP",
+        "ARP"
+      ],
+      "actions": [
+        {
+          "op": "turn",
+          "id": 2,
+          "clicks": 1,
+          "label": "K1",
+          "gapMs": 240
+        }
+      ],
+      "expect": "Страница Players, выбран другой тип.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/"
+    },
+    {
+      "id": "tour-10",
+      "module": "Кнопки и страницы",
+      "title": "GLO: Mix и Master",
+      "text": "GLO открывает Mix и мастер-страницы: Master EQ, Master FX, Master Filter, Master Out. SELECT листает страницы, KNOB 1–4 меняют параметры. На Master Out KNOB 4 — pump для подкачки микса.",
+      "targets": [
+        "GLO",
+        "SELECT",
+        "K4"
+      ],
+      "menu": "GLO",
+      "enter": [
+        "GLO",
+        "GLO"
+      ],
+      "actions": [
+        {
+          "op": "turn",
+          "id": 0,
+          "clicks": 2,
+          "label": "SELECT",
+          "gapMs": 240
+        },
+        {
+          "op": "turn",
+          "id": 5,
+          "clicks": 1,
+          "label": "K4",
+          "gapMs": 240
+        }
+      ],
+      "expect": "Страница Master EQ или Master FX, параметр изменён.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/"
+    },
+    {
+      "id": "tour-11",
+      "module": "Кнопки и страницы",
+      "title": "HOME и списки SEL",
+      "text": "HOME возвращает на Arrange, повторное нажатие открывает Song. Кнопка SEL (в приложении подписана SCL) открывает списки выбора пресетов, паттернов и настроек; нажми её, чтобы увидеть список.",
+      "targets": [
+        "HOME",
+        "SCL"
+      ],
+      "menu": "HOME",
+      "enter": [],
+      "actions": [
+        {
+          "op": "press",
+          "id": 3,
+          "label": "SCL",
+          "holdMs": 90,
+          "gapMs": 160
+        }
+      ],
+      "expect": "Открыт список выбора на странице Arrange.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/"
+    },
+    {
+      "id": "tour-12",
+      "module": "Транспорт",
+      "title": "PLAY и SAVE",
+      "text": "PLAY запускает и останавливает секвенсор, а на странице Song — проигрывание песни. SAVE сохраняет проект на устройство. Нажми PLAY, чтобы услышать текущий паттерн, затем SAVE, чтобы записать его.",
+      "targets": [
+        "PLAY",
+        "SAVE"
+      ],
+      "menu": "HOME",
+      "enter": [],
+      "actions": [
+        {
+          "op": "press",
+          "id": 12,
+          "label": "PLAY",
+          "holdMs": 90,
+          "gapMs": 160
+        },
+        {
+          "op": "press",
+          "id": 9,
+          "label": "SAVE",
+          "holdMs": 90,
+          "gapMs": 160
+        }
+      ],
+      "expect": "PLAY горит, проект сохранён.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/"
+    },
+    {
+      "id": "tour-13",
+      "module": "Финал",
+      "title": "Глобальные настройки",
+      "text": "В GLO нажми SEL и выбери SETTINGS: там USB PORT, CARD, BT MIDI, BT AUDIO, CLOCK, NOTES OUT, AUTOSAVE и другие опции. Это финальная точка тура: экран настроек показывает, как LOOM-8 подключается к остальным устройствам.",
+      "targets": [
+        "GLO",
+        "SCL",
+        "K1"
+      ],
+      "menu": "GLO",
+      "enter": [
+        "GLO",
+        "GLO"
+      ],
+      "actions": [
+        {
+          "op": "turn",
+          "id": 2,
+          "clicks": 1,
+          "label": "K1",
+          "gapMs": 240
+        }
+      ],
+      "expect": "Страница GLO, параметр K1 изменён; список настроек доступен кнопкой SEL.",
+      "autoCredit": true,
+      "source": "https://charlesvestal.github.io/fm1-loom/manual/"
+    }
+  ]
+}
