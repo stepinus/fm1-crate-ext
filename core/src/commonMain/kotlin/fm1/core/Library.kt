@@ -89,6 +89,7 @@ data class Library(val format: Int = 1, val cells: Map<String, Map<String, Cell>
     companion object {
         const val STOCK_ID = "stock-v15"
         const val MAX_HISTORY = 500
+        const val FORMAT = 1
         const val MAX_TAG_LENGTH = 24
         const val MAX_TAGS = 12
         private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }

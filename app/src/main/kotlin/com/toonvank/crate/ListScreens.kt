@@ -112,6 +112,9 @@ fun LibraryScreen(vm: CrateViewModel) {
                 else "${q.size} in library · ${q.count { it.sha256 in vm.stored }} ready offline",
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (vm.backupState is BackupState.Connected) IconButton({ vm.backupNow() }, enabled = !vm.backupBusy) {
+                        if (vm.backupBusy) LoadingIndicator(Modifier.size(24.dp)) else Icon(Icons.Rounded.CloudUpload, "Back up to GitHub")
+                    }
                     FilterChip(!covers, { vm.useLibraryView(LibraryView.LIST) }, { Text("List") }, leadingIcon = { Icon(Icons.Rounded.ViewList, null, Modifier.size(18.dp)) })
                     FilterChip(covers, { vm.useLibraryView(LibraryView.COVERS) }, { Text("Covers") }, leadingIcon = { Icon(Icons.Rounded.GridView, null, Modifier.size(18.dp)) })
                 }
