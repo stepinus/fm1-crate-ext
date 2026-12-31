@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -23,6 +24,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import fm1.core.BackupMeta
@@ -275,6 +278,84 @@ private fun SourcesPanel(vm: CrateViewModel) {
     }
 }
 
+/** GitHub Gist backup with a PAT kept in the Keystore, plus a local export/import file. */
+@Composable
+private fun BackupPanel(vm: CrateViewModel) {
+    val c = LocalContext.current
+    val state = vm.backupState
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { u -> if (u != null) vm.exportBackup(u) }
+    val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) vm.importBackup(u) }
+    Panel {
+        Text("Backup to GitHub", style = MaterialTheme.typography.titleLarge)
+        Text("Keeps your library, wishlist, ratings, notes, tags, history and app settings in a secret Gist of your own GitHub account. After a reinstall, connect with the same token to get them back; firmware files are downloaded again when the library needs them.",
+            style = MaterialTheme.typography.bodyMedium)
+        when (state) {
+            is BackupState.Disconnected -> {
+                var pat by remember { mutableStateOf("") }
+                Text("Crate cannot sign in to GitHub directly, so paste a personal access token (PAT). Use a classic token with only the gist scope. Fine-grained tokens do not support Gists.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("A secret gist is not private: anyone who has its link can read it. The token is stored encrypted on this phone and can be revoked on GitHub at any time.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                TextButton({ c.web("https://github.com/settings/tokens/new?scopes=gist&description=FM-1+Crate") }, contentPadding = PaddingValues(0.dp)) {
+                    Text("Create a classic token with the gist scope")
+                }
+                OutlinedTextField(pat, { pat = it.trim().take(200) }, Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text("Personal access token") }, shape = RoundedCornerShape(20.dp),
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                Button({
+                    val token = pat
+                    pat = ""
+                    vm.connectBackup(token)
+                }, enabled = pat.isNotBlank() && !vm.backupBusy) {
+                    if (vm.backupBusy) LoadingIndicator(Modifier.size(18.dp)) else Text("Connect")
+                }
+            }
+            is BackupState.Connected -> {
+                Text("Connected as ${state.login}", style = MaterialTheme.typography.titleMedium)
+                state.gistId?.let { Text("Gist ${it.take(8)}… · secret (anyone with the link can read it)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Text(state.lastBackupAt?.let { "Last backup ${dateTime(it)}" } ?: "No backup written from this phone yet",
+                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                state.lastError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(vm::backupNow, enabled = !vm.backupBusy) { Text("Back up now") }
+                    OutlinedButton(vm::restoreFromGithub, enabled = !vm.backupBusy) { Text("Restore") }
+                }
+                OutlinedButton(vm::disconnectBackup, enabled = !vm.backupBusy) { Text("Disconnect") }
+            }
+        }
+        if (vm.backupBusy) BusyLine("Talking to GitHub…")
+        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+        Text("Local file", style = MaterialTheme.typography.titleMedium)
+        Text("Export the same backup to a .json file, or import one and merge it into this phone. Useful without GitHub.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button({ export.launch("fm1-crate-backup.json") }, enabled = !vm.backupBusy) {
+                Icon(Icons.Rounded.Download, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Export a file")
+            }
+            OutlinedButton({ importFile.launch(arrayOf("application/json", "*/*")) }, enabled = !vm.backupBusy) { Text("Import a file") }
+        }
+    }
+    vm.backupChoice?.let { remote ->
+        val s = remote.summary()
+        AlertDialog(
+            onDismissRequest = vm::dismissBackupChoice,
+            title = { Text("A backup exists on GitHub") },
+            text = {
+                Text("GitHub holds ${s.cells} marked firmwares, ${s.queue} in the library and ${s.history} installs (saved ${dateTime(s.updatedAt)}).\n\n" +
+                    "Merge keeps changes from both sides, newest wins. Replace overwrites the library and settings on this phone with the GitHub backup.\n\n" +
+                    "Your downloaded firmware files are not deleted; missing ones are fetched again when needed.")
+            },
+            confirmButton = { TextButton({ vm.chooseBackupMode(BackupMode.MERGE) }) { Text("Merge") } },
+            dismissButton = {
+                Row {
+                    TextButton({ vm.chooseBackupMode(BackupMode.REPLACE) }) { Text("Replace", color = MaterialTheme.colorScheme.error) }
+                    TextButton(vm::dismissBackupChoice) { Text("Cancel") }
+                }
+            },
+        )
+    }
+}
+
 @Composable
 fun SettingsScreen(vm: CrateViewModel) {
     val c = LocalContext.current
@@ -286,6 +367,7 @@ fun SettingsScreen(vm: CrateViewModel) {
             Text("Settings", style = MaterialTheme.typography.headlineMedium)
         }
         HubPanel(vm)
+        BackupPanel(vm)
         SourcesPanel(vm)
         TutorSettingsPanel(vm)
         Panel {

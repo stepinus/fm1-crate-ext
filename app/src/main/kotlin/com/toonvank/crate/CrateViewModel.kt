@@ -278,6 +278,74 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- backup to GitHub / a local file ----
+    val backup = LibraryBackupManager(app)
+    val backupState get() = backup.state
+    val backupBusy get() = backup.busy
+    /** A backup read from GitHub, waiting for the user to choose Merge or Replace. */
+    var backupChoice by mutableStateOf<LibraryBackup?>(null); private set
+
+    fun connectBackup(pat: String) = viewModelScope.launch {
+        backup.connect(pat).onSuccess { o ->
+            val remote = o.remote
+            when {
+                remote == null -> message = "Connected to GitHub as ${o.login}. No backup there yet: tap Back up now."
+                lib.cells.isEmpty() && lib.history.isEmpty() -> { applyBackup(remote); message = "Restored your library from GitHub" }
+                else -> { backupChoice = remote; message = "Connected to GitHub as ${o.login}" }
+            }
+        }.onFailure { message = it.message ?: "Could not connect to GitHub" }
+    }
+    fun dismissBackupChoice() { backupChoice = null }
+    fun chooseBackupMode(mode: BackupMode) {
+        backupChoice = null
+        viewModelScope.launch {
+            backup.restore(mode, backup.buildBackup(lib)).onSuccess { b ->
+                applyBackup(b)
+                message = if (mode == BackupMode.MERGE) "Merged the backup from GitHub" else "Replaced this phone with the backup from GitHub"
+            }.onFailure { message = it.message ?: "Restore failed" }
+        }
+    }
+    fun backupNow() = viewModelScope.launch {
+        backup.backup(backup.buildBackup(lib)).onSuccess { b ->
+            applyBackup(b)
+            message = "Backed up to GitHub"
+        }.onFailure { message = it.message ?: "Backup failed" }
+    }
+    fun restoreFromGithub() = viewModelScope.launch {
+        backup.previewRemote().onSuccess { remote ->
+            if (remote == null) message = "There is no backup on GitHub yet" else backupChoice = remote
+        }.onFailure { message = it.message ?: "Could not read the backup from GitHub" }
+    }
+    fun disconnectBackup() = viewModelScope.launch {
+        backup.disconnect()
+        backupChoice = null
+        message = "Disconnected from GitHub; the token was removed from this phone"
+    }
+    fun exportBackup(u: Uri) = viewModelScope.launch {
+        backup.export(u, backup.buildBackup(lib)).onSuccess { message = "Backup exported" }.onFailure { message = it.message ?: "Export failed" }
+    }
+    fun importBackup(u: Uri) = viewModelScope.launch {
+        backup.import(u).onSuccess { b -> applyBackup(backup.buildBackup(lib).merge(b)); message = "Backup imported and merged" }
+            .onFailure { message = it.message ?: "That file is not an FM-1 Crate backup" }
+    }
+    /** Keep the restored library, apply its settings and fetch missing firmware files again. */
+    private fun applyBackup(b: LibraryBackup) {
+        keep(b.library)
+        backup.applySettings(b.settings)
+        reloadSettings()
+        for (e in b.library.queue.mapNotNull { byId[it] }) {
+            val sha = e.sha256 ?: continue
+            if (sha !in stored) fetch(e)
+        }
+    }
+    private fun reloadSettings() {
+        sort = Sort.parse(prefs.getString("sort", null))
+        libraryView = if (prefs.getString("library_view", null) == "covers") LibraryView.COVERS else LibraryView.LIST
+        saved = runCatching { Json.decodeFromString<List<SavedFilter>>(prefs.getString("filters", "[]")!!) }.getOrDefault(emptyList())
+        alerts = prefs.getBoolean("alerts", true)
+        refreshState()
+    }
+
     // ---- the account on The Firmware Hub ----
     private val hubApi = HubApi(session = prefs.getString("hub_session", null)) { prefs.edit().putString("hub_session", it).apply() }
     var hub by mutableStateOf(HubState(email = prefs.getString("hub_email", null))); private set
