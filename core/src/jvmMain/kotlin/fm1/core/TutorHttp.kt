@@ -46,7 +46,7 @@ object TutorApi {
 
     fun generate(entryName: String, author: String, version: String?, readme: String, manual: String, links: List<String>, baseUrl: String, apiKey: String, model: String): TutorCourse {
         val user = TutorPrompt.user(entryName, author, version, readme, manual, links)
-        val raw = complete(baseUrl, apiKey, model, TutorPrompt.SYSTEM, user)
+        val raw = complete(baseUrl, apiKey, model, TutorPrompt.DEFAULT_SYSTEM, user)
         return Tutor.sanitize(Tutor.parse(raw), System.currentTimeMillis())
     }
 }

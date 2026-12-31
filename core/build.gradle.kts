@@ -19,6 +19,11 @@ kotlin {
             implementation(kotlin("test"))
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
         }
+        // The tutor agent is JVM-only (it runs on the phone; the web build has no AI tutor).
+        // Koog 0.5.4 is the newest release built with Kotlin 2.2.10, the compiler this project uses.
+        jvmMain.dependencies {
+            implementation("ai.koog:koog-agents:0.5.4")
+        }
     }
 }
 tasks.withType<Test> { useJUnitPlatform(); environment("FM1_TEST_CATALOG", System.getenv("FM1_TEST_CATALOG") ?: "") }

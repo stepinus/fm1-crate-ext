@@ -29,15 +29,23 @@ fun TutorSettingsPanel(vm: CrateViewModel, onSaved: (() -> Unit)? = null) {
     var url by remember(vm.tutorUrl) { mutableStateOf(vm.tutorUrl) }
     var key by remember(vm.tutorKey) { mutableStateOf(vm.tutorKey) }
     var model by remember(vm.tutorModel) { mutableStateOf(vm.tutorModel) }
+    var systemPrompt by remember(vm.tutorSystemPrompt) { mutableStateOf(vm.tutorSystemPrompt) }
     var saved by remember { mutableStateOf(false) }
     Panel {
         Text("Tutor", style = MaterialTheme.typography.titleLarge)
-        Text("An OpenAI-compatible endpoint writes short interactive lessons from each firmware's README. The key is stored only on this phone.", style = MaterialTheme.typography.bodyMedium)
+        Text("An OpenAI-compatible endpoint writes short interactive lessons from each firmware's README: a planner reads the manual, then each section is written by its own agent. The key is stored only on this phone.", style = MaterialTheme.typography.bodyMedium)
         OutlinedTextField(url, { url = it; saved = false }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(18.dp), label = { Text("Endpoint") }, placeholder = { Text("https://api.openai.com/v1") })
         OutlinedTextField(key, { key = it; saved = false }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(18.dp), label = { Text("API key") }, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
         OutlinedTextField(model, { model = it; saved = false }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(18.dp), label = { Text("Model") }, placeholder = { Text("gpt-4o-mini") })
+        OutlinedTextField(
+            systemPrompt, { systemPrompt = it; saved = false }, Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp), minLines = 4, maxLines = 10,
+            label = { Text("System prompt") },
+            supportingText = { Text("Optional. Leave empty for the built-in tutor prompt; write it to change the lesson language or tone, for example: \"Write the lesson in English\". It is given to the planner and to every section writer.") },
+            placeholder = { Text("Write the lesson in English, calmly and briefly…") },
+        )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button({ vm.saveTutorSettings(url, key, model); saved = true; onSaved?.invoke() }) { Text(if (saved) "Saved" else "Save tutor settings") }
+            Button({ vm.saveTutorSettings(url, key, model, systemPrompt); saved = true; onSaved?.invoke() }) { Text(if (saved) "Saved" else "Save tutor settings") }
             if (saved) Text("Ready", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
         }
     }

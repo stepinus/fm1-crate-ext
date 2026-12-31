@@ -32,6 +32,23 @@ data class TutorCourse(
     val stepCount: Int get() = modules.sumOf { it.steps.size }
 }
 
+/**
+ * The tutor's plan: a handful of sections the owner should learn in order, each with a goal and
+ * the pages it is based on. Made by the planner agent, then written out section by section.
+ */
+@Serializable
+data class TutorPlanSection(
+    val title: String = "",
+    val goal: String = "",
+    val sources: List<String> = emptyList(),
+)
+
+@Serializable
+data class TutorPlan(
+    val title: String = "",
+    val sections: List<TutorPlanSection> = emptyList(),
+)
+
 object Tutor {
     /** The controls a lesson may mention. Names match the labels drawn by the app's FM-1 layout. */
     val CONTROLS: List<String> = listOf(
@@ -111,6 +128,15 @@ object Tutor {
         val candidates = buildList { add(cleaned); val a = cleaned.indexOf('{'); val b = cleaned.lastIndexOf('}'); if (a >= 0 && b > a) add(cleaned.substring(a, b + 1)) }
         for (c in candidates) runCatching { return json.decodeFromString<TutorCourse>(c) }
         throw IllegalArgumentException("The tutor did not return a lesson (no valid JSON)")
+    }
+
+    /** Parses the planner's answer, tolerating code fences and a sentence around the JSON object. */
+    fun parsePlan(text: String): TutorPlan {
+        val cleaned = text.trim().removePrefix("```json").removePrefix("```").trim().removeSuffix("```").trim()
+        val json = Json { ignoreUnknownKeys = true; isLenient = true; explicitNulls = false }
+        val candidates = buildList { add(cleaned); val a = cleaned.indexOf('{'); val b = cleaned.lastIndexOf('}'); if (a >= 0 && b > a) add(cleaned.substring(a, b + 1)) }
+        for (c in candidates) runCatching { return json.decodeFromString<TutorPlan>(c) }
+        throw IllegalArgumentException("The tutor did not return a plan (no valid JSON)")
     }
 
     const val MAX_STEPS = 40

@@ -376,6 +376,8 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     var tutorUrl by mutableStateOf(prefs.getString("tutor_url", "").orEmpty()); private set
     var tutorKey by mutableStateOf(prefs.getString("tutor_key", "").orEmpty()); private set
     var tutorModel by mutableStateOf(prefs.getString("tutor_model", "gpt-4o-mini").orEmpty().ifBlank { "gpt-4o-mini" }); private set
+    /** The owner's own system prompt for the tutor agents; empty means the built-in default. */
+    var tutorSystemPrompt by mutableStateOf(prefs.getString("tutor_system_prompt", "").orEmpty()); private set
     var tutorEntry by mutableStateOf<CatalogEntry?>(null); private set
     var tutor by mutableStateOf<TutorCourse?>(null); private set
     var tutorLoading by mutableStateOf(false); private set
@@ -383,9 +385,11 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     var tutorError by mutableStateOf<String?>(null); private set
     var tutorIndex by mutableStateOf(0); private set
 
-    fun saveTutorSettings(url: String, key: String, model: String) {
+    fun saveTutorSettings(url: String, key: String, model: String, systemPrompt: String = tutorSystemPrompt) {
         tutorUrl = url.trim(); tutorKey = key.trim(); tutorModel = model.trim().ifBlank { "gpt-4o-mini" }
-        prefs.edit().putString("tutor_url", tutorUrl).putString("tutor_key", tutorKey).putString("tutor_model", tutorModel).apply()
+        tutorSystemPrompt = systemPrompt.trim()
+        prefs.edit().putString("tutor_url", tutorUrl).putString("tutor_key", tutorKey).putString("tutor_model", tutorModel)
+            .putString("tutor_system_prompt", tutorSystemPrompt).apply()
     }
     fun tutorConfigured(): Boolean = tutorUrl.startsWith("http://") || tutorUrl.startsWith("https://")
     private fun localEndpoint(url: String): Boolean = runCatching { java.net.URI(url.trim()).host?.let { it == "localhost" || it == "127.0.0.1" || it == "10.0.2.2" || it.startsWith("192.168.") || it.startsWith("10.") } == true }.getOrDefault(false)
@@ -417,11 +421,12 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
                     val readme = cached ?: repo?.let { runCatching { readmeStore.fetch(it).also { text -> readmeStore.write(it, text, e.id) } }.getOrNull() }
                     val doc = (readme ?: listOfNotNull(e.what, e.cheat, e.name).joinToString("\n")).trim()
                     if (doc.isBlank()) throw IllegalStateException("No README or description was found for this firmware.")
-                    tutorProgress = "Fetching the manual…"
-                    val manual = runCatching { TutorManual.fetch(doc, repo, 4) }.getOrDefault("")
+                    tutorProgress = "Reading the manual…"
                     val links = TutorManual.links(doc, repo, 6)
-                    tutorProgress = "Asking the model for a lesson…"
-                    TutorApi.generate(e.name, e.author, e.version, doc, manual, links, tutorUrl, tutorKey, tutorModel)
+                    tutorProgress = "Asking the agent for a lesson…"
+                    // Koog agents: a planner reads the manual with readPage (plain HTTP) and plans sections,
+                    // then each section is written by its own agent, all with the owner's system prompt.
+                    TutorAgent.generate(e.name, e.author, e.version, doc, links, tutorUrl, tutorKey, tutorModel, systemPrompt = tutorSystemPrompt)
                 }
                 tutor = result
                 tutorIndex = 0
