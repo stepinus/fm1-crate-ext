@@ -1,9 +1,12 @@
 package fm1.core
 
+import kotlinx.serialization.Serializable
+
 /**
  * Which FM-1 a tutor step is played on: the built-in emulator or a real unit over USB-MIDI.
  * The chosen target is saved as `tutor_physical` (true = physical).
  */
+@Serializable
 enum class Fm1Target(val id: String, val title: String) {
     EMULATOR("emulator", "Эмулятор FM-1"),
     PHYSICAL("physical", "Физический FM-1");
@@ -15,6 +18,7 @@ enum class Fm1Target(val id: String, val title: String) {
 }
 
 /** Which firmware family runs on the target: x0x (notes + clock over MIDI) or LOOM-8 (LC remote + SR text). */
+@Serializable
 enum class Fm1Firmware(val id: String, val title: String) {
     X0X("x0x", "x0x"),
     LOOM8("loom8", "LOOM-8");
@@ -37,6 +41,7 @@ enum class Fm1Firmware(val id: String, val title: String) {
  * command for menu navigation, so [menuGuard] is false there. LOOM-8 v0.46 answers the platform
  * `LC` remote for buttons/keys/encoders/MASTER and speaks its state as text over `SR`.
  */
+@Serializable
 data class Fm1Capabilities(
     /** Face buttons 0..13 (HOME, EDIT, SEQ, PLAY, ...). */
     val buttons: Boolean,
