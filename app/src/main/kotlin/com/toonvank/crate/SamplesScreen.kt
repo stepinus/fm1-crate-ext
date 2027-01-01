@@ -76,20 +76,15 @@ private fun policyLabel(p: PackPolicy): String = when (p) {
     PackPolicy.REPLACE_ALL -> "Заменить весь банк этим паком"
 }
 
-private fun slotFactsLine(s: BankDraftSlot): String {
-    val o = s.original
-    return if (s.kind == BankDraftSlot.Kind.KEPT && o != null) {
-        val f = BankDraftUi.facts(o)
-        val bpm = f.bpm?.let { " · $it BPM" } ?: ""
-        String.format(Locale.US, "%.2f с · %.1f кГц · %d КБ%s", f.seconds, f.rateHz / 1000.0, f.bytes / 1024, bpm)
-    } else {
-        val rate = s.rate ?: s.srcRate ?: 0
-        val frames = s.srcFrames ?: 0
-        val seconds = if (rate > 0 && frames > 0) frames.toDouble() / rate else 0.0
-        val bpm = if (s.bars > 0 && seconds > 0.0) " · ${((s.bars * 4 * 60.0) / seconds).toInt()} BPM" else ""
-        String.format(Locale.US, "%.2f с · %.1f кГц · %d КБ%s", seconds, rate / 1000.0, (s.srcBytes ?: 0) / 1024, bpm) +
-            (s.file?.let { " · $it" } ?: " · файл не найден")
-    }
+private fun slotFactsLine(s: BankDraftSlot, chosenRate: Int = 0): String {
+    // Facts reflect the CURRENT draft slot: for KEPT patched bars/rate/loop/cuts are live;
+    // for NEW duration is the source duration (srcFrames/srcRate) and KB is the final size
+    // after resampling to the draft/chosen rate.
+    val f = BankDraftUi.slotFacts(s, chosenRate)
+    val bpm = f.bpm?.let { " · $it BPM" } ?: ""
+    val line = String.format(Locale.US, "%.2f с · %.1f кГц · %d КБ%s", f.seconds, f.rateHz / 1000.0, f.bytes / 1024, bpm)
+    return if (s.kind == BankDraftSlot.Kind.KEPT) line
+    else line + (s.file?.let { " · $it" } ?: " · файл не найден")
 }
 
 /**
@@ -239,7 +234,7 @@ fun SamplesScreen(vm: CrateViewModel) {
                                     )
                                     Text(s.name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
-                                Text(slotFactsLine(s), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                Text(slotFactsLine(s, sum?.chosenRate ?: 0), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                             }
                             IconButton({ vm.assistant.playDraftSlot(i) }, Modifier.size(34.dp)) {
                                 Icon(if (playing) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, if (playing) "Стоп" else "Играть")

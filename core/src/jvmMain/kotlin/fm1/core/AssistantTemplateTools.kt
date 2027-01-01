@@ -185,7 +185,7 @@ data class Fm1TemplatePlanArgs(
 
 @Serializable
 data class Fm1TemplateApplyArgs(
-    @property:LLMDescription("Template id from fm1_template_list, or a generated pattern id (magenta-<uuid>) from fm1_pattern_generate.")
+    @property:LLMDescription("Template id from fm1_template_list, or a generated pattern id from fm1_pattern_generate: `magenta-<uuid>` (legacy Magenta) or `drumsedge-<uuid>` (Drums Edge). Both are accepted.")
     val template: String,
     @property:LLMDescription("Must be true only after the user explicitly agreed to replace slot 1 (bundled .loom8) or to change drum steps (generated pattern). False/omitted only returns the plan and sends nothing.")
     val confirm: Boolean = false,
@@ -258,11 +258,12 @@ internal object TemplateTooling {
 }
 
 /**
- * Application of a generated Magenta pattern (`magenta-<uuid>`) through the same
- * `fm1_template_apply` tool: confirm=false returns only the plan (no device/LCP access at all);
- * confirm=true reads the current drum masks of bar page 0 on the target drum track over LCP,
- * toggles ONLY the steps that differ for the mapped kit sounds (never other tracks/sounds),
- * then reads the masks back and verifies.
+ * Application of a generated pattern (`magenta-<uuid>` legacy Magenta or `drumsedge-<uuid>` Drums
+ * Edge) through the same `fm1_template_apply` tool: confirm=false returns only the plan (no
+ * device/LCP access at all); confirm=true reads the current drum masks of bar page 0 on the target
+ * drum track over LCP, toggles ONLY the steps that differ for the mapped kit sounds (never other
+ * tracks/sounds), then reads the masks back and verifies. For Drums Edge patterns only the step
+ * masks are applied on the FM-1: velocity/lateness stay in the stored pattern for preview/future.
  */
 internal object GeneratedPatternTooling {
     private fun classesPerSound(): Map<Int, List<String>> {
@@ -329,6 +330,7 @@ internal object GeneratedPatternTooling {
         put("warning", "меняет только звуки кита ${targets.keys.joinToString(", ")} на треке T${trk + 1} (страница 0, шаги 0..15); другие звуки, треки и сэмплы не трогаются")
         put("note", "confirm=false: только план, без LCP-команд. При confirm=true тул прочитает текущие drum-маски по LCP, переключит только отличающиеся шаги " +
             "(недостающие включит, лишние на этих звуках выключит), перечитает маски и проверит результат.")
+        if (p.engine == "drumsedge" || p.velocities.isNotEmpty()) put("velocityNote", DrumsEdgePatterns.VELOCITY_NOTE)
     }
 
     private fun errorJson(p: GeneratedPattern, trk: Int, status: String, error: String, extra: Map<String, JsonPrimitive> = emptyMap()): String =
@@ -456,6 +458,11 @@ internal object GeneratedPatternTooling {
             put("temperature", p.temperature)
             put("bars", p.bars)
             put("seed", p.seed)
+            p.engine?.let { put("engine", it) }
+            p.bpm?.let { put("bpm", it) }
+            p.heat?.let { put("heat", it) }
+            p.fill?.let { put("fill", it) }
+            if (p.engine == "drumsedge" || p.velocities.isNotEmpty()) put("velocityNote", DrumsEdgePatterns.VELOCITY_NOTE)
             if (verified) {
                 put("message", "Паттерн ${p.id} применён к треку T${trk + 1} (страница 0): переключено $sent шагов (включено $enabled, выключено $disabled); " +
                     "readback совпал с масками. Другие звуки кита, треки и сэмплы не тронуты.")
@@ -541,9 +548,9 @@ class Fm1TemplateApplyTool(set: AssistantToolSet) : AssistantArgsTool<Fm1Templat
     override val name: String = "fm1_template_apply"
     override val description: String =
         "Applies a LOOM-8 template (full project: BPM, notes/velocity, scenes) to slot 1 over USB-MIDI restore, " +
-            "OR a generated pattern (magenta-<uuid> from fm1_pattern_generate) to drum steps of trk 0..7 over LCP. " +
+            "OR a generated pattern (`magenta-<uuid>` legacy Magenta or `drumsedge-<uuid>` Drums Edge) to drum steps of trk 0..7 over LCP. " +
             "Requires confirm=true and the user's explicit agreement: bundled templates replace slot 1 (other slots/presets untouched); " +
-            "generated patterns toggle only differing drum steps on the mapped kit sounds of the target track and read them back. " +
+            "generated patterns toggle only differing drum steps on the mapped kit sounds of the target track and read them back (velocity/lateness of Drums Edge patterns are stored in the pattern for preview/future, NOT applied to the FM-1). " +
             "Call fm1_template_plan (bundled) or confirm=false first and ask the user; with confirm=false only the plan is returned, without device or network access. " +
             "Bundled templates: user must STOP the transport and confirm SEL on the FM-1 screen after the data is sent."
 

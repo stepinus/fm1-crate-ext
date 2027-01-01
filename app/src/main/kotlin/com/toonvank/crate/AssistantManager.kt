@@ -1425,12 +1425,24 @@ class AssistantManager(
                 val session = draftSession()
                 val out = session.withBankSession { session.commit(plan.planId, confirm = true) }
                 val ok = out.contains("\"ok\":true")
+                val committed = out.contains("\"committed\":true")
                 val msg = Regex("\"message\":\"([^\"]*)\"").find(out)?.groupValues?.get(1).orEmpty()
                 if (ok) {
                     val fresh = runCatching { session.withBankSession { BankDraftEditor(session).load() } }.getOrNull()
                     _state.update { it.copy(bankLoading = false, bankPlanPending = null, bankError = null) }
                     val note = "Банк записан и перечитан: ${plan.samples} слотов. ${msg.take(200)}".trim()
                     if (fresh != null) setDraft(fresh, message = note) else _state.update { it.copy(bankMessage = note) }
+                } else if (committed) {
+                    // The bank image was written to the FM-1, but readback/verification failed.
+                    // The one-shot plan was consumed (removed from BankPlanStore), so it cannot be
+                    // retried; the user must re-read the bank and check the slots.
+                    _state.update {
+                        it.copy(
+                            bankLoading = false, bankPlanPending = null, bankMessage = null,
+                            bankError = "Банк записан, но readback не удался: ${msg.ifBlank { out.take(240) }}. " +
+                                "План удалён (одноразовый) — перечитай банк кнопкой «Прочитать банк» и проверь слоты; не выключай питание FM-1.",
+                        )
+                    }
                 } else {
                     _state.update {
                         it.copy(

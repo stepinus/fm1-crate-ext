@@ -179,4 +179,104 @@ class SamplesUiCoreTest {
         assertFalse(BankPlanStore.shared.contains(plan.planId), "plan is single-use")
         assertEquals(listOf("base", "pack 1 kick"), Bank.keptOf(dev.image!!).map { it.name })
     }
+
+    @Test
+    fun replaceSelectedWithMoreCellsThanPackFilesIsAnHonestError() = runBlocking {
+        val base = listOf(item("a"), item("b"), item("c"), item("d"))
+        val dev = FakeBankDevice(image = Bank.userBank(base))
+        val (s, ed) = editor(dev)
+        val draft = s.withBankSession { ed.load() }
+        val f1 = wav("one.wav")
+        val f2 = wav("two.wav")
+        // 3 selected cells, only 2 pack files -> refuse instead of silently leaving a selected cell untouched
+        val err = assertFailsWith<Bank.BankError> {
+            BankPackPolicy.apply(ed, draft, listOf(f1, f2), PackPolicy.REPLACE_SELECTED, selected = listOf(0, 2, 3))
+        }
+        assertTrue(err.message!!.contains("выбрано ячеек больше"), err.message)
+        assertTrue(err.message!!.contains("файлов"), err.message)
+        // fewer selected cells than files still replaces selected and appends the rest (existing behaviour)
+        val ok = BankPackPolicy.apply(ed, draft, listOf(f1, f2), PackPolicy.REPLACE_SELECTED, selected = listOf(1))
+        assertEquals(5, ok.slots.size)
+        assertEquals(listOf("a", "b", "c", "d", "two"), ok.slots.map { it.name })
+    }
+
+    @Test
+    fun slotFactsForNewUseSourceDurationAndFinalResampledSize() {
+        val srcRate = 48000
+        val srcFrames = 48000L // 1.0 s at source rate
+        val newSlot = BankDraftSlot(
+            kind = BankDraftSlot.Kind.NEW, file = "kick48.wav", name = "kick", bars = 2,
+            rate = 22050, srcRate = srcRate, srcFrames = srcFrames, srcBytes = 200_000L,
+        )
+        val f = BankDraftUi.slotFacts(newSlot)
+        assertEquals(1.0, f.seconds, 1e-9, "duration is the source duration srcFrames/srcRate, not frames/finalRate")
+        assertEquals(22050, f.rateHz)
+        assertEquals(Bank.lengthAt(srcFrames.toInt(), srcRate, 22050), f.frames)
+        assertEquals(Bank.sampleBytes(f.frames, 0), f.bytes, "KB is the final size after resampling, not srcBytes")
+        assertTrue(f.bytes < 200_000, "resampled to a lower rate is smaller than the source file")
+        assertEquals(480, f.bpm, "2 bars in 1.0 s = 480 BPM")
+
+        // Auto rate: use the build summary's chosen rate for the final size when the slot has no explicit rate.
+        val autoSlot = newSlot.copy(rate = null)
+        val autoFacts = BankDraftUi.slotFacts(autoSlot, chosenRate = 16000)
+        assertEquals(16000, autoFacts.rateHz)
+        assertEquals(1.0, autoFacts.seconds, 1e-9)
+        assertEquals(16000, autoFacts.frames)
+        assertEquals(Bank.sampleBytes(16000, 0), autoFacts.bytes)
+        // Without a chosen rate the facts fall back to the source rate honestly.
+        assertEquals(48000, BankDraftUi.slotFacts(autoSlot).rateHz)
+    }
+
+    @Test
+    fun slotFactsForKeptReflectCurrentDraftPatchNotOriginal() = runBlocking {
+        val baseItem = item("orig", frames = 22050) // 1.0 s at 22050 Hz, bars = 0
+        val dev = FakeBankDevice(image = Bank.userBank(listOf(baseItem)))
+        val (s, ed) = editor(dev)
+        val loaded = s.withBankSession { ed.load() }
+        val patched = s.withBankSession {
+            ed.patchSlot(loaded, 0, name = "renamed", root = 65, bars = 2, rate = 16000, loop = intArrayOf(0, 1000))
+        }
+        val slot = patched.slots[0]
+        assertEquals("renamed", slot.name)
+        val f = BankDraftUi.slotFacts(slot)
+        assertEquals(16000, f.rateHz, "rate comes from the current draft slot")
+        assertEquals(22050, f.frames, "KEPT audio frames stay the original audio")
+        assertEquals(22050.0 / 16000.0, f.seconds, 1e-9, "seconds reflect the patched rate, not the original 22050 Hz")
+        assertEquals(Bank.sampleBytes(22050, 0), f.bytes)
+        assertEquals(((2 * 4 * 60.0) / f.seconds).toInt(), f.bpm, "BPM reflects the patched bars=2 and rate")
+        // Original (unpatched) facts differ, proving the draft values are used.
+        val origFacts = BankDraftUi.slotFacts(loaded.slots[0])
+        assertEquals(22050, origFacts.rateHz)
+        assertEquals(1.0, origFacts.seconds, 1e-9)
+        assertNull(origFacts.bpm, "bars=0 in the original -> no BPM")
+    }
+
+    @Test
+    fun bankPlanStoreCapsPlansAndExpiresOldOnes() {
+        var clock = 1_000_000L
+        val store = BankPlanStore(maxPlans = 3, ttlMs = 1_000L, now = { clock })
+        fun plan(id: String, created: Long) = BankSession.Plan(
+            id = id, op = "draft", target = "x", image = ByteArray(1), chosenRate = 22050,
+            count = 0, own = 0, factory = 0, dataLen = 0, freeBytes = 0, crc = 0L,
+            entries = emptyList(), warnings = emptyList(), created = created,
+        )
+        // Max 3 plans: putting a 4th evicts the oldest by created.
+        store.put(plan("p1", clock))
+        store.put(plan("p2", clock + 1))
+        store.put(plan("p3", clock + 2))
+        store.put(plan("p4", clock + 3))
+        assertEquals(3, store.size())
+        assertNull(store.get("p1"), "oldest plan evicted")
+        assertNotNull(store.get("p4"))
+        // TTL: after 30 min (here 1 s) old plans are dropped on get.
+        clock = 1_000_000L + 3 + 1_001L
+        assertNull(store.get("p4"), "expired plan dropped on get")
+        assertEquals(0, store.size())
+        // Fresh plan after expiry is kept.
+        store.put(plan("p5", clock))
+        assertNotNull(store.get("p5"))
+        // Defaults are documented constants.
+        assertEquals(16, BankPlanStore.MAX_PLANS)
+        assertEquals(30 * 60 * 1000L, BankPlanStore.TTL_MS)
+    }
 }

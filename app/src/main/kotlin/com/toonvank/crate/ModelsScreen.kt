@@ -101,8 +101,8 @@ fun ModelsScreen(vm: CrateViewModel) {
         }
         Text("BPM: ${dBpm.toInt()} (60..200)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
         Slider(value = dBpm, onValueChange = { dBpm = it }, valueRange = 60f..200f, modifier = Modifier.fillMaxWidth())
-        Text("Heat: ${"%.2f".format(dHeat)} (ниже — безопаснее, выше — рискованнее; 0.1..1.0)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Slider(value = dHeat, onValueChange = { dHeat = it }, valueRange = 0.1f..1f, modifier = Modifier.fillMaxWidth())
+        Text("Heat: ${"%.2f".format(dHeat)} (ниже — безопаснее, выше — рискованнее; 0.1..2.0)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Slider(value = dHeat, onValueChange = { dHeat = it }, valueRange = 0.1f..2f, modifier = Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Fill", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             FilterChip(selected = !dFill, onClick = { dFill = false }, label = { Text("без филла", style = MaterialTheme.typography.labelSmall) })
@@ -147,7 +147,7 @@ fun ModelsScreen(vm: CrateViewModel) {
                         "Паттерн ${de.id} · Drums Edge · ${de.style} · bpm ${de.bpm} · heat ${de.heat} · fill ${de.fill} · bar ${de.bars} · seed ${de.seed} · шагов ON: ${MagentaPattern.totalOn(de.masks)}/16",
                         style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace,
                     )
-                    Text("Маски 9 классов × 16 шагов (x = шаг включён; velocity 1..127 и lateness сохранены в шаблоне):", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Маски 9 классов × 16 шагов (x = шаг включён; velocity 1..127 и lateness сохранены в шаблоне для превью/будущего; на FM-1 сейчас передаются только шаги/маски — velocity/lateness не применяются):", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     // 9 x 16 grid
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text("класс", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(76.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)

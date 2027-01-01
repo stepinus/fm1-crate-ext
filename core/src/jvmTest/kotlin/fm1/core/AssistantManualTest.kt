@@ -90,6 +90,8 @@ class AssistantManualTest {
         }
         int("page")?.let { req(it in -1..15, "page must be -1..15") }
         dbl("bpm")?.let { req(it in 40.0..220.0, "bpm must be 40..220") }
+        dbl("heat")?.let { req(it in 0.1..2.0, "heat must be 0.1..2.0") }
+        str("engine")?.let { if (name == "fm1_pattern_generate") req(it in setOf("auto", "drumsedge", "magenta"), "pattern engine must be auto/drumsedge/magenta") }
         if (name == "fm1_lcp_tempo") req(dbl("bpm") != null, "tempo needs bpm")
         int("scene")?.let {
             val lo = if (name == "fm1_lcp_song_edit_slot") -1 else 0
@@ -162,6 +164,7 @@ class AssistantManualTest {
             "fm1_midi_note", "fm1_midi_cc", "fm1_midi_record_steps", "fm1_midi_listen",
             "fm1_sample_generate", "tinygroove", "Генеративные модели", "Скачать tinygroove",
             "fm1_pattern_generate", "Magenta", "drums_2bar_lokl_small", "Скачать Magenta drums", "magenta-<uuid>", "9 классов", "16 шагов", "seedNote",
+            "Drums Edge", "drumsedge-<uuid>", "\"engine\":\"drumsedge\"", "rock, funk", "0.1..2.0", "только шаги", "velocity",
             "fm1_texture_generate", "TinyAudio-MF", "Stable Audio 3", "sa3cpp", "durationMs", "engine", "txt_<slug>_<seed>_<n>.wav", "a heavy door slams shut in a stone hallway",
             "909 techno kick, tight decay", "microhouse rimshot, dry", "warehouse clap",
             "RECORD_SET(2)", "канал 13", "выбранный трек", "step record", "TRS", "BLE",

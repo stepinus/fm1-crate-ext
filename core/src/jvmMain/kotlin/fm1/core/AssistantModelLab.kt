@@ -1,10 +1,7 @@
 package fm1.core
 
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
-import kotlinx.serialization.json.putJsonObject
 
 /**
  * Thin entry points for the temporary «Models lab» UI and the on-device pattern generators:
@@ -55,77 +52,14 @@ object AssistantModelLab {
                 put("error", ("ошибка Drums Edge: " + (e.message ?: e::class.simpleName ?: "ошибка")).take(400))
             }.toString()
         }
-        val id = set.patternStore.newDrumsEdgeId()
-        val stored = GeneratedPattern(
-            id = id,
-            style = pattern.style,
-            temperature = pattern.heat,
-            bars = pattern.bar,
-            seed = pattern.seed,
-            classes = DrumsEdge.CLASSES,
-            masks = pattern.masks,
-            seedNote = pattern.seedNote,
-            createdAt = System.currentTimeMillis(),
-            engine = "drumsedge",
-            bpm = pattern.bpm,
-            heat = pattern.heat,
-            fill = pattern.fill,
-            velocities = pattern.velocities,
-            lateness = pattern.lateness,
-        )
-        if (!set.patternStore.save(stored)) {
+        val (id, err) = DrumsEdgePatterns.save(set, pattern)
+        if (id == null) {
             return buildJsonObject {
                 put("ok", false)
                 put("engine", "drumsedge")
-                put("error", "не удалось сохранить шаблон $id в хранилище. Проверь свободное место и повтори.")
+                put("error", err ?: "не удалось сохранить шаблон в хранилище. Проверь свободное место и повтори.")
             }.toString()
         }
-        return buildJsonObject {
-            put("ok", true)
-            put("id", id)
-            put("engine", "drumsedge")
-            put("style", pattern.style)
-            put("bpm", pattern.bpm)
-            put("heat", pattern.heat)
-            put("fill", pattern.fill)
-            put("bar", pattern.bar)
-            put("seed", pattern.seed)
-            putJsonArray("classes") { for (c in DrumsEdge.CLASSES) add(JsonPrimitive(c)) }
-            putJsonObject("masks") {
-                for (c in DrumsEdge.CLASSES) {
-                    putJsonArray(c) { for (v in pattern.stepsOf(c)) add(JsonPrimitive(v)) }
-                }
-            }
-            putJsonObject("masks32") {
-                for (c in DrumsEdge.CLASSES) {
-                    val m = pattern.masks32[c] ?: 0
-                    putJsonArray(c) { for (i in 0 until DrumsEdge.GENERATED_STEPS) add(JsonPrimitive((m shr i) and 1)) }
-                }
-            }
-            putJsonObject("velocities") {
-                for (c in DrumsEdge.CLASSES) {
-                    putJsonArray(c) { for (v in pattern.velocities[c].orEmpty()) add(JsonPrimitive(v)) }
-                }
-            }
-            putJsonObject("lateness") {
-                for (c in DrumsEdge.CLASSES) {
-                    putJsonArray(c) { for (v in pattern.lateness[c].orEmpty()) add(JsonPrimitive(v)) }
-                }
-            }
-            putJsonObject("kit") {
-                for (c in DrumsEdge.CLASSES) {
-                    val sound = MagentaPattern.KIT_MAP.getValue(c)
-                    putJsonObject(c) {
-                        put("sound", sound)
-                        put("name", MagentaPattern.kitName(sound))
-                    }
-                }
-            }
-            put("stepsOn", pattern.stepsOn)
-            put("steps", DrumsEdge.STEPS_PER_BAR)
-            put("seedNote", pattern.seedNote)
-            put("hint", "Шаблон '$id' сохранён. Вызови fm1_template_apply({\"template\":\"$id\",\"confirm\":false}) и покажи план; " +
-                "только после явного согласия — fm1_template_apply({\"template\":\"$id\",\"confirm\":true}).")
-        }.toString()
+        return DrumsEdgePatterns.resultJson(id, pattern)
     }
 }

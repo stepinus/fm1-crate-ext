@@ -75,6 +75,44 @@ object BankDraftUi {
         val bpm = if (item.bars > 0 && seconds > 0.0) ((item.bars * 4 * 60.0) / seconds).toInt() else null
         return BankSlotFacts(seconds, rate, bytes, bpm, frames)
     }
+
+    /**
+     * Honest UI facts for a DRAFT slot (before and after edits):
+     *  - KEPT: audio of the original slot, but bar/rate/name/loop/cuts come from the CURRENT draft slot
+     *    (after patchSlot), so patched bars/rate are reflected in seconds/BPM/rate/bytes;
+     *  - NEW: duration/BPM are computed from the source rate (srcFrames / srcRate, the original
+     *    duration); when the final rate is known ([BankDraftSlot.rate] or [chosenRate] from the build
+     *    summary) the frame count and KB are after resampling at the final rate.
+     */
+    fun slotFacts(s: BankDraftSlot, chosenRate: Int = 0): BankSlotFacts {
+        if (s.kind == BankDraftSlot.Kind.KEPT) {
+            val o = s.original ?: return BankSlotFacts(0.0, s.rate ?: s.srcRate ?: 0, 0, null, 0)
+            if (Bank.isWt(o)) {
+                val rate = o.rate ?: Bank.WT_RATE
+                val frames = o.n
+                val bytes = o.adpcm.size
+                val seconds = if (rate > 0) frames.toDouble() / rate else 0.0
+                val bpm = if (s.bars > 0 && seconds > 0.0) ((s.bars * 4 * 60.0) / seconds).toInt() else null
+                return BankSlotFacts(seconds, rate, bytes, bpm, frames)
+            }
+            val rate = s.rate ?: o.rate ?: Bank.WT_RATE
+            val frames = o.n
+            val bytes = Bank.sampleBytes(frames, (s.cuts ?: o.cuts)?.size ?: 0)
+            val seconds = if (rate > 0) frames.toDouble() / rate else 0.0
+            val bpm = if (s.bars > 0 && seconds > 0.0) ((s.bars * 4 * 60.0) / seconds).toInt() else null
+            return BankSlotFacts(seconds, rate, bytes, bpm, frames)
+        }
+        val srcRate = s.srcRate ?: 0
+        val srcFrames = s.srcFrames ?: 0L
+        val seconds = if (srcRate > 0 && srcFrames > 0) srcFrames.toDouble() / srcRate else 0.0
+        val targetRate = s.rate ?: chosenRate.takeIf { it > 0 } ?: srcRate
+        val finalFrames = if (srcRate > 0 && targetRate > 0 && targetRate != srcRate && srcFrames in 0..Int.MAX_VALUE.toLong())
+            Bank.lengthAt(srcFrames.toInt(), srcRate, targetRate)
+        else srcFrames.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        val bytes = if (targetRate > 0) Bank.sampleBytes(finalFrames, s.cuts?.size ?: 0) else 0
+        val bpm = if (s.bars > 0 && seconds > 0.0) ((s.bars * 4 * 60.0) / seconds).toInt() else null
+        return BankSlotFacts(seconds, targetRate, bytes, bpm, finalFrames)
+    }
 }
 
 /** Turns a built candidate into the lightweight summary kept in UI state. */
@@ -113,6 +151,12 @@ object BankPackPolicy {
                     throw Bank.BankError("не выбрано ни одной ячейки: отметь ячейки (чекбоксы) для замены сэмплами пака")
                 for (i in idxs) if (i !in draft.slots.indices)
                     throw Bank.BankError("ячейка $i вне диапазона 0..${draft.slots.size - 1}")
+                if (idxs.size > files.size)
+                    throw Bank.BankError(
+                        "выбрано ячеек больше, чем файлов пака: выбрано ${idxs.size}, файлов ${files.size}; " +
+                            "лишние выбранные ячейки не останутся без изменений молча — отметь не больше ${files.size} ячеек " +
+                            "или используй «Дописать в конец»/«Заменить весь банк»"
+                    )
                 var d = draft
                 var i = 0
                 while (i < idxs.size && i < files.size) {

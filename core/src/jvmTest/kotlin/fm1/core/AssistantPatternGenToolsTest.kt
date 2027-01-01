@@ -296,6 +296,121 @@ class AssistantPatternGenToolsTest {
         f.writeText(text)
     }
 
+    @Test fun drumsEdgeEngineInToolGeneratesStoresPlansAndAppliesThroughTemplateApply() = runBlocking {
+        val store = GeneratedPatternStore(null)
+        val toolSet = set(null, store, NoopDevice())
+        val out = toolSet.patternGenerate.execute(
+            Fm1PatternGenerateArgs(style = "rock", engine = "drumsedge", bpm = 96.0, heat = 0.9, fill = false, bar = 1, seed = 1)
+        )
+        val json = Json.parseToJsonElement(out).jsonObject
+        assertTrue(json["ok"]!!.jsonPrimitive.boolean, out.take(300))
+        val id = json["id"]!!.jsonPrimitive.content
+        assertTrue(id.matches(Regex("drumsedge-[0-9a-f-]{36}")), "drums edge id: $id")
+        assertEquals("drumsedge", json["engine"]!!.jsonPrimitive.content)
+        assertEquals("rock", json["style"]!!.jsonPrimitive.content)
+        assertEquals(96.0, json["bpm"]!!.jsonPrimitive.double, 1e-9)
+        assertEquals(0.9, json["heat"]!!.jsonPrimitive.double, 1e-9)
+        assertEquals(1, json["bar"]!!.jsonPrimitive.int)
+        assertEquals(16, json["steps"]!!.jsonPrimitive.int)
+        val masks = json["masks"]!!.jsonObject
+        assertEquals(DrumsEdge.CLASSES.toSet(), masks.keys)
+        for (c in DrumsEdge.CLASSES) assertEquals(16, masks[c]!!.jsonArray.size)
+        assertEquals(DrumsEdge.CLASSES.toSet(), json["masks32"]!!.jsonObject.keys)
+        for (c in DrumsEdge.CLASSES) assertEquals(32, json["masks32"]!!.jsonObject[c]!!.jsonArray.size)
+        assertTrue(json["velocities"]!!.jsonObject.keys.containsAll(DrumsEdge.CLASSES), "velocities present")
+        assertTrue(json["lateness"]!!.jsonObject.keys.containsAll(DrumsEdge.CLASSES), "lateness present")
+        val kickMask = masks["kick"]!!.jsonArray.withIndex().sumOf { (i, v) -> if (v.jsonPrimitive.int == 1) 1 shl i else 0 }
+        assertEquals(17673, kickMask, "rock 96 bpm heat 0.9 seed 1 bar 1 kick mask matches the Drums Edge golden")
+        assertTrue(json["velocityNote"]!!.jsonPrimitive.content.contains("только шаги"), "honest note: FM-1 gets only step masks")
+        assertTrue(json["velocityNote"]!!.jsonPrimitive.content.contains("velocity"), "velocity note names velocity/lateness")
+        assertTrue(json["hint"]!!.jsonPrimitive.content.contains(id))
+        assertTrue(json["hint"]!!.jsonPrimitive.content.contains("fm1_template_apply"))
+
+        val saved = store.load(id)
+        assertNotNull(saved)
+        assertEquals("drumsedge", saved.engine)
+        assertEquals(96.0, saved.bpm)
+        assertEquals(0.9, saved.heat)
+        assertEquals(false, saved.fill)
+        assertEquals(1, saved.bars)
+        assertEquals(DrumsEdge.CLASSES, saved.classes)
+        assertTrue(saved.velocities.values.any { it.any { v -> v > 0 } }, "velocities stored in the pattern")
+        assertTrue(saved.lateness.isNotEmpty(), "lateness stored in the pattern")
+
+        // fm1_template_apply parses the drumsedge-<uuid> id: confirm=false is a plan with no device access.
+        val d = FakeDrumDevice(emptyMap())
+        val applySet = set(null, store, d)
+        val planOut = applySet.templateApply.execute(Fm1TemplateApplyArgs(template = id, confirm = false, trk = 0))
+        val plan = Json.parseToJsonElement(planOut).jsonObject
+        assertEquals(id, plan["template"]!!.jsonPrimitive.content)
+        assertEquals("generated-pattern", plan["kind"]!!.jsonPrimitive.content)
+        assertEquals("drumsedge", plan["engine"]!!.jsonPrimitive.content)
+        assertEquals("not_sent", plan["status"]!!.jsonPrimitive.content)
+        assertTrue(plan["velocityNote"]!!.jsonPrimitive.content.contains("только шаги"), "plan also states velocity is not applied")
+        assertTrue(d.commands.isEmpty() && d.touches == 0, "plan never touches the device")
+
+        // confirm=true applies the Drums Edge masks to the drum track and verifies the readback.
+        val applied = Json.parseToJsonElement(applySet.templateApply.execute(Fm1TemplateApplyArgs(template = id, confirm = true, trk = 0))).jsonObject
+        assertTrue(applied["ok"]!!.jsonPrimitive.boolean, applied.toString())
+        assertEquals("applied", applied["status"]!!.jsonPrimitive.content)
+        assertTrue(applied["verified"]!!.jsonPrimitive.boolean)
+        assertEquals("drumsedge", applied["engine"]!!.jsonPrimitive.content)
+        assertTrue(applied["velocityNote"]!!.jsonPrimitive.content.contains("только шаги"))
+    }
+
+    @Test fun drumsEdgeEngineDefaultsAndValidationAreHonest() = runBlocking {
+        // Auto engine routes Drums Edge styles to Drums Edge and legacy Magenta styles to Magenta.
+        val store = GeneratedPatternStore(null)
+        val gen = okGen()
+        val toolSet = set(gen, store)
+        val autoEdge = Json.parseToJsonElement(toolSet.patternGenerate.execute(Fm1PatternGenerateArgs(style = "funk", seed = 2))).jsonObject
+        assertTrue(autoEdge["id"]!!.jsonPrimitive.content.startsWith("drumsedge-"), autoEdge.toString())
+        assertEquals("drumsedge", autoEdge["engine"]!!.jsonPrimitive.content)
+        assertEquals(DrumsEdge.DEFAULT_BPM, autoEdge["bpm"]!!.jsonPrimitive.double, 1e-9, "default bpm 110")
+        assertEquals(DrumsEdge.DEFAULT_HEAT, autoEdge["heat"]!!.jsonPrimitive.double, 1e-9, "default heat 0.9")
+        assertTrue(gen.requests.isEmpty(), "auto drumsedge style does not call the Magenta generator")
+        // Explicit engine=magenta with a Magenta style still works.
+        val legacy = Json.parseToJsonElement(toolSet.patternGenerate.execute(Fm1PatternGenerateArgs(style = "minimal", engine = "magenta"))).jsonObject
+        assertEquals("magenta", legacy["id"]!!.jsonPrimitive.content.substringBefore("-"))
+        assertEquals(1, gen.requests.size)
+        // bars falls back for Drums Edge bar when bar is omitted; bar=2 selects the second bar.
+        val bar2 = Json.parseToJsonElement(toolSet.patternGenerate.execute(Fm1PatternGenerateArgs(style = "rock", engine = "drumsedge", bar = 2, seed = 1))).jsonObject
+        assertEquals(2, bar2["bar"]!!.jsonPrimitive.int)
+        val barViaBars = Json.parseToJsonElement(toolSet.patternGenerate.execute(Fm1PatternGenerateArgs(style = "rock", engine = "drumsedge", bars = 2, seed = 1))).jsonObject
+        assertEquals(2, barViaBars["bar"]!!.jsonPrimitive.int)
+
+        // Validation: readable errors, no pattern saved, generator not called.
+        val badDir = dir("edge-invalid")
+        val badStore = GeneratedPatternStore(badDir)
+        val badSet = set(gen, badStore)
+        val badEngine = badSet.patternGenerate.execute(Fm1PatternGenerateArgs(style = "rock", engine = "polka"))
+        assertTrue(badEngine.contains("engine должен"), badEngine)
+        val badBpmLo = badSet.patternGenerate.execute(Fm1PatternGenerateArgs(style = "rock", engine = "drumsedge", bpm = 59.0))
+        assertTrue(badBpmLo.contains("bpm"), badBpmLo)
+        val badBpmHi = badSet.patternGenerate.execute(Fm1PatternGenerateArgs(style = "rock", engine = "drumsedge", bpm = 200.5))
+        assertTrue(badBpmHi.contains("bpm"), badBpmHi)
+        val badHeatLo = badSet.patternGenerate.execute(Fm1PatternGenerateArgs(style = "rock", engine = "drumsedge", heat = 0.05))
+        assertTrue(badHeatLo.contains("heat"), badHeatLo)
+        val badHeatHi = badSet.patternGenerate.execute(Fm1PatternGenerateArgs(style = "rock", engine = "drumsedge", heat = 2.1))
+        assertTrue(badHeatHi.contains("heat"), badHeatHi)
+        val badSeed = badSet.patternGenerate.execute(Fm1PatternGenerateArgs(style = "rock", engine = "drumsedge", seed = -1))
+        assertTrue(badSeed.contains("seed"), badSeed)
+        val badBar = badSet.patternGenerate.execute(Fm1PatternGenerateArgs(style = "rock", engine = "drumsedge", bar = 3))
+        assertTrue(badBar.contains("bar"), badBar)
+        val badStyleEdge = badSet.patternGenerate.execute(Fm1PatternGenerateArgs(style = "minimal", engine = "drumsedge"))
+        assertTrue(badStyleEdge.contains("style") && badStyleEdge.contains("minimal"), badStyleEdge)
+        val badStyleMagenta = badSet.patternGenerate.execute(Fm1PatternGenerateArgs(style = "rock", engine = "magenta"))
+        assertTrue(badStyleMagenta.contains("Magenta legacy") && badStyleMagenta.contains("rock"), badStyleMagenta)
+        assertTrue(badDir.listFiles().orEmpty().isEmpty(), "no pattern saved for invalid arguments")
+        // Boundaries accepted.
+        for ((bpm, heat) in listOf(60.0 to 0.1, 200.0 to 2.0)) {
+            val ok = Json.parseToJsonElement(
+                toolSet.patternGenerate.execute(Fm1PatternGenerateArgs(style = "rock", engine = "drumsedge", bpm = bpm, heat = heat, seed = 4))
+            ).jsonObject
+            assertTrue(ok["ok"]!!.jsonPrimitive.boolean, ok.toString())
+        }
+    }
+
     @Test fun costsOneOperationAndIsNotRepeatExempt() = runBlocking {
         val gen = okGen()
         assertFalse("fm1_pattern_generate" in AssistantToolSet.REPEAT_EXEMPT)
