@@ -298,6 +298,16 @@ fun AssistantSettingsPanel(vm: CrateViewModel, onSaved: (() -> Unit)? = null) {
     var prompt by remember(vm.assistantSystemPrompt) { mutableStateOf(vm.assistantSystemPrompt) }
     var audioModel by remember(vm.assistantAudioModel) { mutableStateOf(vm.assistantAudioModel) }
     var saved by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val st by vm.assistant.state.collectAsState()
+    val reviewPick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            vm.assistant.importReviewAudio(uri)
+        }
+    }
     val defaults = AssistantSettings()
     Panel {
         Text("Assistant", style = MaterialTheme.typography.titleLarge)
@@ -316,9 +326,9 @@ fun AssistantSettingsPanel(vm: CrateViewModel, onSaved: (() -> Unit)? = null) {
         OutlinedTextField(
             audioModel, { audioModel = it; saved = false }, Modifier.fillMaxWidth(), singleLine = true,
             shape = RoundedCornerShape(18.dp),
-            label = { Text("Assistant audio model") },
+            label = { Text("Аудио модель") },
             placeholder = { Text("google/gemini-2.5-flash") },
-            supportingText = { Text("Модель анализа звука для fm1_audio_analyze (должна уметь слушать аудио). Пусто — тул скажет, что модель не задана.") },
+            supportingText = { Text("Модель RouterAI с поддержкой аудио для fm1_audio_analyze и review_audio (например, google/gemini-2.5-flash). Пусто — ошибка до сети: тулы скажут, что аудио модель не задана.") },
         )
         OutlinedTextField(
             prompt, { prompt = it; saved = false }, Modifier.fillMaxWidth(),
@@ -330,6 +340,20 @@ fun AssistantSettingsPanel(vm: CrateViewModel, onSaved: (() -> Unit)? = null) {
             Button({ vm.saveAssistantSettings(url, key, model, prompt, audioModel); saved = true; onSaved?.invoke() }) { Text(if (saved) "Saved" else "Save assistant settings") }
             if (saved) Text("Ready", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
         }
+        HorizontalDivider()
+        Text("Self-review звука (review_audio)", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "Записи из папки filesDir/assistant/review-audio доступны как source=review. Превью встроенного эмулятора (Recordings) доступны как source=recording. " +
+                "Реальный FM-1 по USB звук НЕ передаёт: запиши его отдельно (микрофон/диктофон/линия) и импортируй сюда WAV или другое аудио (MP3/M4A/OGG конвертируются в WAV).",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = { reviewPick.launch(arrayOf("audio/*")) }, enabled = !st.reviewBusy) {
+                Text(if (st.reviewBusy) "Импорт…" else "Добавить WAV для review_audio")
+            }
+        }
+        st.reviewError?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
+        st.reviewMessage?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
     }
 }
 @Composable

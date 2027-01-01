@@ -29,12 +29,13 @@ class AssistantToolSet(
     val maxOps: Int = DEFAULT_MAX_OPS,
     bankInbox: java.io.File? = null,
     recordingsDir: java.io.File? = null,
+    reviewDir: java.io.File? = null,
     audio: AudioAnalysisConfig? = null,
     audioPost: AudioPost? = null,
 ) {
     val bank = BankSession(device, bankInbox)
-    /** Model/credentials and WAV directories for [Fm1AudioAnalyzeTool]; defaults keep old call sites source-compatible. */
-    val audioConfig: AudioAnalysisConfig = audio ?: AudioAnalysisConfig(inbox = bankInbox, recordings = recordingsDir)
+    /** Model/credentials and WAV directories for the audio tools; defaults keep old call sites source-compatible. */
+    val audioConfig: AudioAnalysisConfig = audio ?: AudioAnalysisConfig(inbox = bankInbox, recordings = recordingsDir, review = reviewDir)
     /** HTTP POST used by the audio tool; injectable so tests never touch the network. */
     val audioPost: AudioPost = audioPost ?: { url, body, headers, maxBytes, readTimeoutMs ->
         Http.postJson(url, body, headers, maxBytes, connectTimeoutMs = 30000, readTimeoutMs = readTimeoutMs)
@@ -109,8 +110,9 @@ class AssistantToolSet(
     val bankCommit = Fm1BankCommitTool(this)
     val bankAbort = Fm1BankAbortTool(this)
 
-    // Phase 3: cloud audio analysis of a WAV from the Samples inbox / preview recordings.
+    // Phase 3: cloud audio analysis of a WAV from the Samples inbox / preview recordings, and self-review.
     val audioAnalyze = Fm1AudioAnalyzeTool(this)
+    val reviewAudio = Fm1ReviewAudioTool(this)
 
     val tools: List<SimpleTool<*>> = listOf(
         connect, disconnect, status, events, button, turn, note, play, stop, master, releaseAll, wait,
@@ -122,7 +124,7 @@ class AssistantToolSet(
         lcpProjectList, lcpProjectSave, lcpProjectLoad,
         lcpSongPlay, lcpSongEditSlot, lcpSongAction, lcpSongStop,
         bankInfo, bankRead, bankListStaged, bankPlanAdd, bankPlanRemove, bankPlanReplace, bankCommit, bankAbort,
-        audioAnalyze,
+        audioAnalyze, reviewAudio,
     )
 
     fun registry(): ToolRegistry = ToolRegistry { for (t in tools) tool(t) }

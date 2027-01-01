@@ -44,8 +44,8 @@ class AssistantManualTest {
         assertTrue(mentioned.isNotEmpty(), "the manual must name concrete tools")
         val unknown = mentioned - registry
         assertTrue(unknown.isEmpty(), "manual names tools that do not exist: $unknown")
-        // And the tool surface is still the expected 57 tools (12 base + 36 LCP + 8 bank + 1 audio).
-        assertEquals(57, registry.size, "tool registry changed: ${registry.sorted()}")
+        // And the tool surface is still the expected 58 tools (12 base + 36 LCP + 8 bank + 2 audio).
+        assertEquals(58, registry.size, "tool registry changed: ${registry.sorted()}")
     }
 
     @Test fun manualJsonExamplesDecodeAgainstRealArgsWithValidRanges() {
@@ -150,7 +150,7 @@ class AssistantManualTest {
             "fm1_lcp_status", "fm1_lcp_tempo", "fm1_lcp_drum_step_toggle", "fm1_lcp_transport",
             "fm1_lcp_track_steps", "fm1_lcp_menu_action", "fm1_lcp_confirm", "fm1_lcp_project_save",
             "fm1_bank_list_staged", "fm1_bank_plan_add_sample", "fm1_bank_commit", "fm1_bank_read",
-            "fm1_audio_analyze", "Assistant audio model",
+            "fm1_audio_analyze", "review_audio", "Аудио модель", "Self-review", "3–4 ревью",
             "confirm", "planId", "allowFactoryReplace", "factory",
             "не поддерживается", "SONG_STATE", "x0x", "fm1_button", "fm1_note",
         )) {
@@ -179,6 +179,29 @@ class AssistantManualTest {
         assertContains(custom, "CUSTOM: будь краток")
         assertContains(custom, AssistantManual.PROMPT)
         assertFalse(custom.contains(AssistantAgent.DEFAULT_SYSTEM.take(40)))
+    }
+
+    @Test fun manualReviewAudioExampleDecodesAndStaysWithinLimits() {
+        val p = AssistantManual.PROMPT
+        val rx = Regex("""review_audio\(\s*(\{[^{}]*\})\s*\)""")
+        val examples = rx.findAll(p).map { it.groupValues[1] }.toList()
+        assertTrue(examples.isNotEmpty(), "the manual must carry a review_audio JSON example")
+        val tool = toolsByName["review_audio"]
+        assertTrue(tool != null, "review_audio tool is registered")
+        for (text in examples) {
+            val obj = Json.parseToJsonElement(text).jsonObject
+            val allowed = tool!!.argsSerializer.descriptor.elementNames.toSet()
+            assertEquals(setOf("source", "file", "goal"), allowed)
+            assertTrue((obj.keys - allowed).isEmpty(), "review_audio example has unknown args: $text")
+            tool.decodeArgs(obj)
+            assertTrue(obj["file"]!!.jsonPrimitive.content.isNotBlank(), "review_audio example file must be non-empty")
+            assertTrue(obj["source"]!!.jsonPrimitive.content in setOf("review", "recording", "inbox"), "review_audio source must be review/recording/inbox")
+        }
+        // Manual prompt and full system prompt stay within the size budget.
+        val manual = AssistantManual.PROMPT.length
+        assertTrue(manual in 4000..18000, "manual size $manual chars")
+        val total = AssistantAgent.DEFAULT_SYSTEM.length + manual
+        assertTrue(total < 22000, "system prompt is $total chars")
     }
 
     @Test fun promptStaysCompact() {

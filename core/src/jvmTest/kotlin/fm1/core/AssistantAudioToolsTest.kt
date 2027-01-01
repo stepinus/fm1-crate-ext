@@ -92,8 +92,8 @@ class AssistantAudioToolsTest {
     private fun sine(rate: Int, seconds: Double, freq: Double = 440.0, amp: Double = 0.25): DoubleArray =
         DoubleArray((rate * seconds).toInt()) { i -> amp * sin(2.0 * PI * freq * i / rate) }
 
-    private fun config(inbox: File?, recordings: File?, model: String = "google/gemini-2.5-flash", key: String = "test-key", endpoint: String = "https://routerai.ru/api/v1") =
-        AudioAnalysisConfig(model = model, endpoint = endpoint, apiKey = key, inbox = inbox, recordings = recordings)
+    private fun config(inbox: File?, recordings: File?, model: String = "google/gemini-2.5-flash", key: String = "test-key", endpoint: String = "https://routerai.ru/api/v1", review: File? = null) =
+        AudioAnalysisConfig(model = model, endpoint = endpoint, apiKey = key, inbox = inbox, recordings = recordings, review = review)
 
     private fun set(cfg: AudioAnalysisConfig, capture: Capture, device: NoopDevice = NoopDevice(), maxOps: Int = AssistantToolSet.DEFAULT_MAX_OPS) =
         AssistantToolSet(device, maxOps = maxOps, audio = cfg, audioPost = capture.post)
@@ -185,8 +185,8 @@ class AssistantAudioToolsTest {
 
         val noModel = set(config(dir, null, model = "  "), cap)
         val r1 = noModel.audioAnalyze.execute(Fm1AudioAnalyzeArgs(file = "a.wav"))
-        assertTrue(r1.contains("Модель анализа звука не задана"), r1)
-        assertTrue(r1.contains("Settings → Assistant → Assistant audio model"), r1)
+        assertTrue(r1.contains("Аудио модель не задана"), r1)
+        assertTrue(r1.contains("Settings → Assistant → Аудио модель"), r1)
         assertTrue(r1.contains("google/gemini-2.5-flash"), r1)
         assertEquals(0, cap.calls, "blank audio model never hits the network")
 
@@ -203,7 +203,7 @@ class AssistantAudioToolsTest {
         // The default constructor keeps old call sites working: audio model is blank, no network.
         val plain = AssistantToolSet(NoopDevice())
         val r4 = plain.audioAnalyze.execute(Fm1AudioAnalyzeArgs(file = "a.wav"))
-        assertTrue(r4.contains("Модель анализа звука не задана"), r4)
+        assertTrue(r4.contains("Аудио модель не задана"), r4)
     }
 
     @Test fun rejectsTraversalNonWavMissingAndOversizedFilesBeforeAnyNetwork() = runBlocking {
@@ -417,6 +417,212 @@ class AssistantAudioToolsTest {
         val content = body["messages"]!!.jsonArray[1].jsonObject["content"]!!.jsonArray
         assertEquals("опиши ритм", content[0].jsonObject["text"]!!.jsonPrimitive.content)
         assertEquals("wav", content[1].jsonObject["input_audio"]!!.jsonObject["format"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun reviewAudioListingIsOfflineAndShowsAllThreeSources() = runBlocking {
+        val review = scratchDir("review-list")
+        val recs = scratchDir("review-recs")
+        val inbox = scratchDir("review-inbox")
+        File(review, "take.wav").writeBytes(wav16(16000, arrayOf(sine(16000, 0.5))))
+        File(recs, "preview.wav").writeBytes(wav16(22050, arrayOf(sine(22050, 1.0))))
+        File(inbox, "kick.wav").writeBytes(wav16(44100, arrayOf(sine(44100, 0.25))))
+        val cap = Capture()
+        val toolSet = set(config(inbox, recs, model = "", review = review), cap)
+
+        val rvList = toolSet.reviewAudio.execute(Fm1ReviewAudioArgs())
+        assertTrue(rvList.contains("take.wav"), rvList)
+        assertTrue(rvList.contains("0.50") || rvList.contains("0.5"), "duration shown: $rvList")
+        assertTrue(rvList.contains("16000 Hz") && rvList.contains("KB"), rvList)
+        assertTrue(rvList.contains("review_audio") && rvList.contains("\"source\":\"review\""), rvList)
+
+        val recList = toolSet.reviewAudio.execute(Fm1ReviewAudioArgs(source = "recording", file = ""))
+        assertTrue(recList.contains("preview.wav") && recList.contains("22050 Hz"), recList)
+        assertTrue(recList.contains("\"source\":\"recording\""), recList)
+
+        val inList = toolSet.reviewAudio.execute(Fm1ReviewAudioArgs(source = "inbox", file = ""))
+        assertTrue(inList.contains("kick.wav") && inList.contains("\"source\":\"inbox\""), inList)
+        assertEquals(0, cap.calls, "listing is offline")
+
+        val emptyReview = scratchDir("review-empty")
+        val empty = set(config(inbox, recs, review = emptyReview), cap)
+        val emptyList = empty.reviewAudio.execute(Fm1ReviewAudioArgs(file = ""))
+        assertTrue(emptyList.contains("WAV-файлов нет") && emptyList.contains("Добавить WAV для review_audio"), emptyList)
+
+        val missing = set(config(inbox, recs, review = File("build/tmp/no-such-review-dir"), model = ""), cap)
+        val hint = missing.reviewAudio.execute(Fm1ReviewAudioArgs(source = "review", file = ""))
+        assertTrue(hint.contains("Review-записи") && hint.contains("Добавить WAV для review_audio"), hint)
+
+        val bad = empty.reviewAudio.execute(Fm1ReviewAudioArgs(source = "microphone", file = ""))
+        assertTrue(bad.contains("review") && bad.contains("recording") && bad.contains("inbox"), bad)
+    }
+
+    @Test fun reviewAudioBlankModelKeyOrEndpointMakesNoNetworkCall() = runBlocking {
+        val review = scratchDir("review-nonet")
+        File(review, "take.wav").writeBytes(wav16(8000, arrayOf(sine(8000, 0.2))))
+        val cap = Capture()
+
+        val noModel = set(config(null, null, model = "  ", review = review), cap)
+        val r1 = noModel.reviewAudio.execute(Fm1ReviewAudioArgs(file = "take.wav"))
+        assertTrue(r1.contains("Аудио модель не задана") && r1.contains("Аудио модель"), r1)
+        assertTrue(r1.contains("google/gemini-2.5-flash"), r1)
+        assertEquals(0, cap.calls, "blank audio model never hits the network")
+
+        val noKey = set(config(null, null, key = "", review = review), cap)
+        assertTrue(noKey.reviewAudio.execute(Fm1ReviewAudioArgs(file = "take.wav")).contains("API key"))
+        assertEquals(0, cap.calls)
+
+        val badEndpoint = set(config(null, null, endpoint = "not-a-url", review = review), cap)
+        assertTrue(badEndpoint.reviewAudio.execute(Fm1ReviewAudioArgs(file = "take.wav")).contains("Endpoint"))
+        assertEquals(0, cap.calls)
+
+        val configured = set(config(null, null, review = review), cap)
+        val badName = configured.reviewAudio.execute(Fm1ReviewAudioArgs(file = "../evil.wav", source = "review"))
+        assertTrue(badName.contains("простым именем") || badName.contains("выходит за пределы"), badName)
+        val missing = configured.reviewAudio.execute(Fm1ReviewAudioArgs(file = "nope.wav", source = "review"))
+        assertTrue(missing.contains("не найден") && missing.contains("без file"), missing)
+        assertEquals(0, cap.calls)
+    }
+
+    @Test fun reviewAudioSendsWavToModelWithReviewPromptAndGoal() = runBlocking {
+        val review = scratchDir("review-send")
+        val recs = scratchDir("review-send-rec")
+        File(review, "take.wav").writeBytes(wav16(44100, arrayOf(sine(44100, 1.0))))
+        File(recs, "preview.wav").writeBytes(wav16(16000, arrayOf(sine(16000, 0.2))))
+        val cap = Capture()
+        cap.reply = """{"choices":[{"message":{"content":"1) Слышно 4/4... 5) вердикт: iterate"}}]}"""
+        val d = NoopDevice()
+        val toolSet = set(config(null, recs, review = review), cap, d)
+
+        val goal = "проверь плотность кика и баланс микса"
+        val out = toolSet.reviewAudio.execute(Fm1ReviewAudioArgs(source = "review", file = "take.wav", goal = goal))
+        assertTrue(out.startsWith("Self-review 'take.wav'"), out)
+        assertTrue(out.contains("вердикт: iterate"), out)
+        assertEquals(0, d.touches, "review_audio never touches the FM-1")
+        assertEquals(1, cap.calls)
+        assertEquals("https://routerai.ru/api/v1/chat/completions", cap.urls.single())
+        assertEquals("Bearer test-key", cap.headers.single()["Authorization"])
+        val body = Json.parseToJsonElement(cap.bodies.single()).jsonObject
+        assertEquals("google/gemini-2.5-flash", body["model"]!!.jsonPrimitive.content)
+        val msgs = body["messages"]!!.jsonArray
+        val system = msgs[0].jsonObject["content"]!!.jsonPrimitive.content
+        assertTrue(system.contains("продюсер-ревизор") && system.contains("вердикт accept/iterate") && system.contains("1) что слышно"), system)
+        val content = msgs[1].jsonObject["content"]!!.jsonArray
+        assertEquals("text", content[0].jsonObject["type"]!!.jsonPrimitive.content)
+        val text = content[0].jsonObject["text"]!!.jsonPrimitive.content
+        assertTrue(text.contains(goal), "goal reaches the model: $text")
+        val audio = content[1].jsonObject
+        assertEquals("input_audio", audio["type"]!!.jsonPrimitive.content)
+        assertEquals("wav", audio["input_audio"]!!.jsonObject["format"]!!.jsonPrimitive.content)
+        val b64 = audio["input_audio"]!!.jsonObject["data"]!!.jsonPrimitive.content
+        assertTrue(b64.startsWith("UklGR"), b64.take(8))
+        val sent = Base64.getDecoder().decode(b64)
+        assertEquals("RIFF", ascii(sent, 0)); assertEquals("WAVE", ascii(sent, 8))
+        assertEquals(16000, u32(sent, 24)); assertEquals(1, u16(sent, 22))
+        assertEquals(44 + 32000, sent.size)
+
+        // Key and base64 never appear in output, traces or args; trace args stay short.
+        val trace = toolSet.traces.single()
+        assertEquals("review_audio", trace.tool)
+        assertFalse(out.contains("test-key") || out.contains(b64.take(24)), out)
+        assertFalse(trace.result.contains("test-key") || trace.result.contains(b64.take(24)), trace.result)
+        assertFalse(trace.args.contains(b64.take(24)) || trace.args.contains("test-key"), trace.args)
+        assertTrue(trace.args.contains(goal), "the goal is in the trace summary")
+        assertTrue(trace.args.length < 220, "trace args stay short: ${trace.args.length}")
+
+        // source=recording also works.
+        val recOut = toolSet.reviewAudio.execute(Fm1ReviewAudioArgs(source = "recording", file = "preview.wav", goal = "другой"))
+        assertTrue(recOut.startsWith("Self-review 'preview.wav'"), recOut)
+        assertEquals(2, cap.calls)
+    }
+
+    @Test fun reviewAudioRepeatGuardBudgetAndErrorRedaction() = runBlocking {
+        val review = scratchDir("review-repeat")
+        File(review, "take.wav").writeBytes(wav16(8000, arrayOf(sine(8000, 0.1))))
+        val cap = Capture()
+        val toolSet = set(config(null, null, review = review), cap)
+        val args = Fm1ReviewAudioArgs(source = "review", file = "take.wav", goal = "ритм")
+        assertFalse(toolSet.reviewAudio.execute(args).contains("повторный вызов"))
+        assertFalse(toolSet.reviewAudio.execute(args).contains("повторный вызов"))
+        assertEquals(2, cap.calls)
+        val third = toolSet.reviewAudio.execute(args)
+        assertTrue(third.contains("повторный вызов"), third)
+        assertEquals(2, cap.calls, "the blocked third paid call must not hit the network")
+        assertFalse(AssistantToolSet.REPEAT_EXEMPT.contains("review_audio"), "review_audio must not be repeat-exempt")
+
+        // One operation from the 250 budget; the budget check happens before the network call.
+        val cap2 = Capture()
+        val limited = set(config(null, null, review = review), cap2, maxOps = 1)
+        val first = limited.reviewAudio.execute(Fm1ReviewAudioArgs(file = "take.wav", goal = "первый"))
+        assertTrue(first.startsWith("Self-review"), first)
+        val second = limited.reviewAudio.execute(Fm1ReviewAudioArgs(file = "take.wav", goal = "второй"))
+        assertTrue(second.contains("Device operation limit reached (1)"), second)
+        assertEquals(1, cap2.calls)
+
+        // Network error: honest message, no key/base64 leak.
+        val cap3 = Capture()
+        cap3.error = IllegalStateException("HTTP 401: invalid api key test-key Bearer test-key")
+        val errSet = set(config(null, null, review = review), cap3)
+        val err = errSet.reviewAudio.execute(Fm1ReviewAudioArgs(file = "take.wav"))
+        assertTrue(err.contains("ошибка self-review звука"), err)
+        assertFalse(err.contains("test-key") || err.contains("UklGR"), err)
+        val trace = errSet.traces.single()
+        assertFalse(trace.result.contains("test-key"), "no key in trace")
+
+        // Empty model reply.
+        cap3.error = null
+        cap3.reply = """{"choices":[{"message":{"content":""}}]}"""
+        assertTrue(errSet.reviewAudio.execute(Fm1ReviewAudioArgs(file = "take.wav", goal = "x")).contains("пустой ответ"))
+    }
+
+    private class ReviewTurnExecutor : PromptExecutor {
+        val toolNames = ArrayList<List<String>>()
+        private val meta = ResponseMetaInfo.create(Clock.System)
+
+        override suspend fun execute(prompt: Prompt, model: LLModel, tools: List<ToolDescriptor>): List<Message.Response> {
+            toolNames += tools.map { it.name }
+            val last = prompt.messages.lastOrNull()
+            return if (last !is Message.Tool.Result) {
+                listOf(
+                    Message.Tool.Call(
+                        id = "call-review",
+                        tool = "review_audio",
+                        content = """{"source":"review","file":"take.wav","goal":"проверь микс"}""",
+                        metaInfo = meta,
+                    ),
+                )
+            } else {
+                listOf(Message.Assistant("Готово: self-review получен.", meta, "stop"))
+            }
+        }
+
+        override fun executeStreaming(prompt: Prompt, model: LLModel, tools: List<ToolDescriptor>): Flow<StreamFrame> = emptyFlow()
+        override suspend fun moderate(prompt: Prompt, model: LLModel): ai.koog.prompt.dsl.ModerationResult = error("not used")
+        override fun close() {}
+    }
+
+    @Test fun runTurnWiresReviewDirAndReviewAudioTool() = runBlocking {
+        val review = scratchDir("turn-review")
+        File(review, "take.wav").writeBytes(wav16(8000, arrayOf(sine(8000, 0.2))))
+        val cap = Capture()
+        val settings = AssistantSettings(
+            endpoint = "https://routerai.ru/api/v1", apiKey = "test-key", model = "~deepseek/deepseek-v4-flash-latest",
+            audioModel = "google/gemini-2.5-flash",
+        )
+        val session = ChatSession(id = "review-turn", title = "review", messages = listOf(ChatMessage("user", "сделай ревью", 1)))
+        val fake = ReviewTurnExecutor()
+        val turn = AssistantAgent.runTurn(
+            session, "сделай ревью", settings, NoopDevice(),
+            promptExecutor = fake, reviewDir = review, audioPost = cap.post,
+        )
+        assertEquals("Готово: self-review получен.", turn.answer)
+        assertTrue(fake.toolNames.first().contains("review_audio"), "review_audio is offered to the model")
+        val trace = turn.traces.single()
+        assertEquals("review_audio", trace.tool)
+        assertTrue(trace.result.startsWith("Self-review 'take.wav'"), trace.result)
+        assertEquals(1, cap.calls)
+        assertEquals("Bearer test-key", cap.headers.single()["Authorization"])
+        val body = Json.parseToJsonElement(cap.bodies.single()).jsonObject
+        assertEquals("google/gemini-2.5-flash", body["model"]!!.jsonPrimitive.content)
     }
 
     private fun testKey(): String = "test-key"

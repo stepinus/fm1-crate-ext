@@ -53,6 +53,10 @@ data class AssistantUiState(
     val samplesBusy: Boolean = false,
     val samplesError: String? = null,
     val samplesMessage: String? = null,
+    /** SAF import of a WAV for review_audio (self-review) is running. */
+    val reviewBusy: Boolean = false,
+    val reviewError: String? = null,
+    val reviewMessage: String? = null,
     /** Staged WAV inbox metadata, loaded off the main thread and refreshed after import/delete. */
     val staged: List<StagedSample> = emptyList(),
     val stagedLoading: Boolean = false,
@@ -88,8 +92,10 @@ class AssistantManager(
     private val store = AssistantSessionStore(File(app.filesDir, "assistant/sessions"))
     /** Staged sample inbox for the bank tools (UI picks files here via SAF; tools never open pickers). */
     val samplesInbox: File = File(app.filesDir, "assistant/samples-inbox").also { it.mkdirs() }
-    /** Preview recordings (`filesDir/recordings`, WAV); read-only source for fm1_audio_analyze. */
+    /** Preview recordings (`filesDir/recordings`, WAV); read-only source for fm1_audio_analyze and review_audio. */
     val recordingsDir: File = File(app.filesDir, "recordings")
+    /** User-imported takes for review_audio (self-review); created on import via SampleImport.importToInbox. */
+    val reviewDir: File = File(app.filesDir, "assistant/review-audio")
     private val controller = AssistantDeviceController(
         transport = transport,
         scope = scope,
@@ -208,7 +214,7 @@ class AssistantManager(
                 }
                 publish(started)
                 val turn = try {
-                    AssistantAgent.runTurn(started, text, settings, controller, bankInbox = samplesInbox, recordingsDir = recordingsDir)
+                    AssistantAgent.runTurn(started, text, settings, controller, bankInbox = samplesInbox, recordingsDir = recordingsDir, reviewDir = reviewDir)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
@@ -366,6 +372,19 @@ class AssistantManager(
                 refreshStaged()
             } catch (e: Throwable) {
                 _state.update { it.copy(samplesBusy = false, samplesError = "Не удалось импортировать файл: ${e.message ?: e::class.simpleName}") }
+            }
+        }
+    }
+
+    /** Copies/transcodes a SAF-picked audio file into `assistant/review-audio` for review_audio (WAV validated; other audio -> WAV). */
+    fun importReviewAudio(uri: Uri) {
+        _state.update { it.copy(reviewBusy = true, reviewError = null, reviewMessage = null) }
+        work.launch {
+            try {
+                val f = SampleImport.importToInbox(app, uri, reviewDir)
+                _state.update { it.copy(reviewBusy = false, reviewMessage = "Добавлено для review_audio: ${f.name} (source=review)") }
+            } catch (e: Throwable) {
+                _state.update { it.copy(reviewBusy = false, reviewError = "Не удалось импортировать файл для review_audio: ${e.message ?: e::class.simpleName}") }
             }
         }
     }

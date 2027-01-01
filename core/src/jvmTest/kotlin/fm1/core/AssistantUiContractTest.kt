@@ -42,12 +42,21 @@ class AssistantUiContractTest {
         assertTrue(vm.contains("assistant_url") && vm.contains("assistant_key") && vm.contains("assistant_model") && vm.contains("assistant_system_prompt"), "assistant prefs exist")
         assertTrue(vm.contains("assistant_audio_model"), "assistant audio model pref exists")
         assertTrue(vm.contains("putString(\"assistant_audio_model\""), "the audio model is persisted from the settings panel")
-        assertTrue(screen.contains("Assistant audio model") && screen.contains("google/gemini-2.5-flash"), "the audio model field with its placeholder is in the panel")
+        assertTrue(screen.contains("Text(\"Аудио модель\")") && screen.contains("google/gemini-2.5-flash"), "the «Аудио модель» field with its placeholder is in the panel")
+        assertFalse(screen.contains("Assistant audio model"), "the old English label is gone")
+        assertTrue(screen.contains("supportingText") && screen.contains("review_audio") && screen.contains("fm1_audio_analyze"), "the audio model hint mentions both audio tools")
         assertTrue(screen.contains("saveAssistantSettings(url, key, model, prompt, audioModel)"), "the audio model is passed to saveAssistantSettings")
         val manager = source("AssistantManager.kt")
         assertTrue(manager.contains("assistant_audio_model"), "the manager reads the audio model pref")
         assertFalse(Regex("""audioModel[^\n]*tutor_(model|url)""").containsMatchIn(manager), "the audio model never falls back to Tutor")
         assertTrue(manager.contains("recordingsDir = recordingsDir"), "the manager passes the recordings directory to runTurn")
+        assertTrue(manager.contains("reviewDir = reviewDir"), "the manager passes the review directory to runTurn")
+        assertTrue(manager.contains("assistant/review-audio"), "the review folder lives under filesDir/assistant/review-audio")
+        assertTrue(manager.contains("fun importReviewAudio(") && manager.contains("SampleImport.importToInbox(app, uri, reviewDir)"), "importReviewAudio imports WAV into the review folder via SampleImport")
+        assertTrue(manager.contains("reviewMessage") && manager.contains("reviewError"), "review import state is surfaced in AssistantManager")
+        assertTrue(screen.contains("importReviewAudio(") && screen.contains("ActivityResultContracts.OpenDocument()"), "the settings panel imports review WAV via SAF")
+        assertTrue(screen.contains("Добавить WAV для review_audio"), "the review import button exists")
+        assertTrue(screen.contains("source=recording") && screen.contains("НЕ передаёт"), "the panel explains Recordings previews and that the real FM-1 does not send audio over USB")
     }
 
     @Test fun assistantUsesOnlyAnOpenAiCompatibleEndpointAndNeverLogsTheKey() {
@@ -121,12 +130,15 @@ class AssistantUiContractTest {
         // Audio analysis is its own file: the tool only talks through Http.postJson, never raw sockets/java.net clients.
         val audio = File("../core/src/jvmMain/kotlin/fm1/core/AssistantAudioTools.kt").readText()
         assertTrue(audio.contains("\"fm1_audio_analyze\""), "audio tool is defined")
+        assertTrue(audio.contains("\"review_audio\""), "review_audio tool is defined")
+        assertTrue(audio.contains("class Fm1ReviewAudioTool"), "review_audio tool class exists")
         assertTrue(audio.contains("Http.postJson"), "audio tool posts through the shared Http helper")
         assertFalse(audio.contains("java.net.") || audio.contains("HttpClient") || audio.contains("ProcessBuilder"), "no raw network/shell in the audio tool")
         assertFalse(audio.contains("Log.d") || audio.contains("println("), "audio tool never logs settings or audio")
         // Paid audio requests must stay under the repeat guard, not in REPEAT_EXEMPT.
         val exempt = tools.substringAfter("val REPEAT_EXEMPT").substringBefore("val json")
         assertFalse(exempt.contains("fm1_audio_analyze"), "audio analysis must not be repeat-exempt")
+        assertFalse(exempt.contains("review_audio"), "review_audio must not be repeat-exempt")
         assertFalse(tools.contains("installer") || tools.contains("Installer"), "no installer access")
     }
 

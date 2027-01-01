@@ -72,14 +72,15 @@ class AssistantToolsTest {
                 "fm1_lcp_project_list", "fm1_lcp_project_save", "fm1_lcp_project_load",
                 "fm1_lcp_song_play", "fm1_lcp_song_edit_slot", "fm1_lcp_song_action", "fm1_lcp_song_stop",
                 "fm1_bank_info", "fm1_bank_read", "fm1_bank_list_staged", "fm1_bank_plan_add_sample", "fm1_bank_plan_remove_sample", "fm1_bank_plan_replace_sample", "fm1_bank_commit", "fm1_bank_abort",
-                "fm1_audio_analyze",
+                "fm1_audio_analyze", "review_audio",
             ),
             set.tools.map { it.name },
         )
         assertEquals(set.tools.map { it.name }.toSet(), set.registry().tools.map { it.name }.toSet())
         assertTrue(set.tools.all { it.description.isNotBlank() }, "every tool is described for the model")
-        // There are no flashing/flashing-adjacent/shell/file/network tools.
-        for (name in set.tools.map { it.name }) assertTrue(name.startsWith("fm1_"), name)
+        // There are no flashing/flashing-adjacent/shell/file/network tools. review_audio is the one
+        // non-fm1_ name (the required self-review audio tool); everything else is fm1_*.
+        for (name in set.tools.map { it.name }) assertTrue(name.startsWith("fm1_") || name == "review_audio", name)
     }
 
     @Test fun buttonMapsNameToIdHoldsAndReleases() = runBlocking {
