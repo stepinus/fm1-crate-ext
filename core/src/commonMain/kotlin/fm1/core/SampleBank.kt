@@ -58,6 +58,13 @@ object Bank {
     const val CMD_WRITE = 12
     const val CMD_HDR = 16
     const val CMD_END = 13
+    // Kits (samples.c: SB_KPUT = 31, SB_UGET = 32, SB_KGET = 33, SB_KNAMES = 34; presets.js KIT_PUT/KIT_GET)
+    /** Save a 7-bit-packed 343-byte kit image: args [slot, fmt & 127, (fmt >> 7) & 127, packed…], reply [slot, rc]. */
+    const val CMD_KIT_PUT = 31
+    /** Read one user kit: args [slot], reply [slot, rc, fmt & 127, (fmt >> 7) & 127, packed…]. */
+    const val CMD_KIT_GET = 33
+    /** Names of the 8 user kits (K1..K8): no args, reply [count, name 0-terminated × count]. */
+    const val CMD_KIT_NAMES = 34
     const val RC_OK = 0
     const val RC_SIZE = 1
     const val RC_ERASING = 2

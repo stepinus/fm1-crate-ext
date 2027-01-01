@@ -31,6 +31,9 @@ import fm1.core.Bank
 import fm1.core.BankDraftSlot
 import fm1.core.BankDraftUi
 import fm1.core.BankPackPolicy
+import fm1.core.KitKeyChoice
+import fm1.core.KitLayout
+import fm1.core.KitMaker
 import fm1.core.PackPolicy
 import fm1.core.TinyGrooveCatalog
 import fm1.core.TinyGrooveManifest
@@ -132,6 +135,10 @@ fun SamplesScreen(vm: CrateViewModel) {
 
     val draft = st.draft
     val sum = st.draftSummary
+    // «Make a kit»: read kitdata.json + KIT_NAMES once the bank draft is here (state lives in the manager).
+    LaunchedEffect(draft != null) {
+        if (draft != null && st.kitLayout == null && !st.kitBusy) vm.assistant.kitRefresh()
+    }
     val okPads = st.packPads.filter { it.ok && it.file != null }
     val packBytes = okPads.sumOf { it.sizeBytes }
 
@@ -722,6 +729,134 @@ fun SamplesScreen(vm: CrateViewModel) {
             }
         }
 
+        // ---- Make a kit: own kit K1..K8 (kitdata.json + KIT_NAMES/KIT_GET/KIT_PUT; kit.js) ----
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        Text("Make a kit (свой кит K1..K8)", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "Каждой из 11 чёрных клавиш — drum-модель, factory-сэмпл (17 имён: 13 factory + 4 breaks) или сэмпл из текущего банка " +
+                "(user 1… = nfact 17 + номер среди своих не-wavetable). Остальное (огибающие, фильтр, уровень) — от стартового кита.",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (draft == null) {
+            Text(
+                "Сначала прочитай банк с FM-1 («Прочитать банк»): кит сохраняется на FM-1 и ссылается на сэмплы банка.",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        } else {
+            val kl = st.kitLayout
+            if (kl == null) {
+                Button(
+                    onClick = { vm.assistant.kitRefresh() },
+                    enabled = !st.kitBusy && st.device.connected,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                ) { Text(if (st.kitBusy) "Чтение китов…" else "Загрузить киты (KIT_NAMES)") }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                    OutlinedButton(onClick = { vm.assistant.kitRefresh() }, enabled = !st.kitBusy) { Text("Обновить киты") }
+                    Text(
+                        "K1..K8: " + st.kitNames.withIndex().joinToString(" · ") { (i, n) -> "K${i + 1} ${n.ifEmpty { "—" }}" },
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                // Start from: LOOM-8's 11 factory kits + user kits on the FM-1
+                val fromOptions: List<Pair<String, String>> =
+                    kl.kits.mapIndexed { i, kt -> "f$i" to "LOOM-8: ${kt.name}" } +
+                        st.kitNames.mapIndexedNotNull { i, n -> if (n.isNotEmpty()) "u$i" to "K${i + 1}: $n" else null }
+                KitPicker(
+                    label = "Start from (стартовый кит)",
+                    value = st.kitBaseId,
+                    options = fromOptions,
+                    enabled = !st.kitBusy,
+                    onPick = { vm.assistant.kitSetFrom(it) },
+                )
+                OutlinedTextField(
+                    value = st.kitName,
+                    onValueChange = { vm.assistant.kitSetName(it) },
+                    label = { Text("Имя кита (ASCII, ≤11)") },
+                    singleLine = true,
+                    enabled = !st.kitBusy,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                )
+                // 11 black keys: model / LOOM-8's sounds / user sample of the current draft
+                val keyOpts = kl.keys
+                for (k in 0 until kl.keyCount) {
+                    val ch = st.kitKeys.getOrNull(k)
+                    val hint = vm.assistant.kitKeyHint(k)
+                    val options = ArrayList<Pair<String, String>>()
+                    for (m in kl.models.indices) if (m != kl.sampleModel) options.add("m$m" to kl.models[m].name)
+                    for (s in kl.samples.indices) options.add("f$s" to kl.samples[s])
+                    val slotList = draft.slots
+                    for (i in slotList.indices) {
+                        val sl = slotList[i]
+                        if (sl.isFactory || sl.isWavetable) continue
+                        val pos = KitMaker.ownSlots(slotList).indexOf(i)
+                        if (pos < 0) continue
+                        options.add("u$i" to "user ${pos + 1}: ${sl.name}")
+                    }
+                    val curValue = when (ch?.kind) {
+                        KitKeyChoice.Kind.MODEL -> "m${ch.model}"
+                        KitKeyChoice.Kind.FACTORY -> "f${ch.factory}"
+                        KitKeyChoice.Kind.USER -> slotList.indexOfFirst { it === ch.userSlot }.takeIf { it >= 0 }?.let { "u$it" } ?: "lost"
+                        KitKeyChoice.Kind.LOST -> "lost"
+                        null -> ""
+                    }
+                    if (curValue == "lost") options.add("lost" to "(сэмпла нет в списке)")
+                    Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                        KitPicker(
+                            label = "Клавиша ${k + 1}: ${keyOpts.getOrElse(k) { "" }}${if (k in st.kitChanged) " • изменена" else ""}",
+                            value = curValue,
+                            options = options,
+                            enabled = !st.kitBusy,
+                            onPick = { v ->
+                                val n = v.drop(1).toIntOrNull()
+                                if (v.startsWith("m") && n != null) vm.assistant.kitSetKeyModel(k, n)
+                                else if (v.startsWith("f") && n != null) vm.assistant.kitSetKeyFactory(k, n)
+                                else if (v.startsWith("u") && n != null) vm.assistant.kitSetKeyUser(k, n)
+                            },
+                        )
+                        if (hint.first.isNotEmpty()) {
+                            Text(
+                                hint.first,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (hint.second) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                // Save to K1..K8
+                val slotOptions = st.kitNames.mapIndexed { i, n ->
+                    i.toString() to "K${i + 1}${if (n.isNotEmpty()) " (заменит $n)" else " (пустой)"}"
+                }
+                KitPicker(
+                    label = "On the FM-1, save to (K1..K8)",
+                    value = st.kitSlot.toString(),
+                    options = slotOptions,
+                    enabled = !st.kitBusy,
+                    onPick = { v -> v.toIntOrNull()?.let { vm.assistant.kitSetSlot(it) } },
+                )
+                if (draft.changed) {
+                    Text(
+                        "Изменения банка будут записаны ПЕРВЫМИ (commit банка), затем KIT_PUT: номера user-сэмплов пересчитаются по новому порядку банка.",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+                Button(
+                    onClick = { vm.assistant.kitSave() },
+                    enabled = !st.kitBusy && st.kitBase != null && !(st.bankUpload?.active ?: false),
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                ) { Text(if (st.kitBusy) "Сохранение кита…" else "Сохранить кит") }
+                st.kitMessage?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
+                st.kitError?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
+                st.kitReadback?.let { Text("Readback: $it", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace) }
+            }
+            if (st.kitBusy && kl == null) {
+                Text("Чтение китов…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            st.kitError?.takeIf { kl == null }?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
+        }
+
         Spacer(Modifier.height(24.dp))
     }
 
@@ -804,6 +939,38 @@ private fun BankUploadProgress(u: BankUploadState) {
                 style = MaterialTheme.typography.labelSmall,
                 color = if (u.stage == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+/** Dropdown picker of the «Make a kit» block: options are (id, label) pairs kept in manager state, not here. */
+@Composable
+private fun KitPicker(
+    label: String,
+    value: String,
+    options: List<Pair<String, String>>,
+    enabled: Boolean = true,
+    onPick: (String) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    val current = options.firstOrNull { it.first == value }?.second ?: value
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box {
+            OutlinedButton(
+                onClick = { open = true },
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            ) { Text(current.ifEmpty { "—" }, maxLines = 1, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f)) }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.heightIn(max = 420.dp)) {
+                for ((id, text) in options) {
+                    DropdownMenuItem(
+                        text = { Text(text, style = MaterialTheme.typography.labelMedium) },
+                        onClick = { open = false; onPick(id) },
+                    )
+                }
+            }
         }
     }
 }

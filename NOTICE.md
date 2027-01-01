@@ -63,7 +63,14 @@ It is not affiliated with M-VAVE, The Firmware Hub or any firmware maker.
   https://github.com/charlesvestal/loom8-fw-build. LOOM-8 is MPL-2.0 file by file (its acid engine and 909 kit
   models are GPL-3.0-only; the firmware as a whole is GPL-3.0-only; MPL-2.0 §3.3 permits this combination with
   GPL-3.0 code). FM-1 Crate's sample bank format, IMA ADPCM, WAV handling, resampler and wavetable generator are
-  Kotlin ports written against its `app/web/samples/loom_samples.js` and `tools/sampleio.py` (MPL-2.0).
+  Kotlin ports written against its `app/web/samples/loom_samples.js`, `app/web/samples/kit.js` and
+  `tools/sampleio.py` (MPL-2.0). The «Make a kit» editor (`KitImage.kt`, `KitClient.kt`, `KitMaker.kt`) is a Kotlin port
+  of `app/web/samples/kit.js` (key layout, 343-byte kit images, KIT_NAMES/KIT_GET/KIT_PUT) and the kit part of
+  `app/web/presets/presets.js`. Bundled unchanged: `app/src/main/assets/samples/kitdata.json` (14 123 B, SHA-256
+  `d942d3b190e017b2562e40b7d81b379d689f6680b16b797c4d3f226c9196767f`, LOOM-8's `app/web/samples/kitdata.json`,
+  MPL-2.0) — the kit layout/format constants, 30 drum models, 17 factory sample names and the 11 factory kit images
+  (Loom, Nylon, Elastane, Wire, Burlap, Sequin, Frayed, Denim, Linen, Velvet, Twill) written from the firmware's
+  `kitdata` command; the kits play the same factory set/breaks samples credited below.
   Bundled unchanged as bank images: `app/src/main/assets/bank/factory_bank.bin` (134 022 B, LOOM-8's
   «Drums and instruments», 13 factory entries: kick/snare/hat/clap from 9W9 — renders under MPL-2.0 with
   athousanddetails's permission, credited to **athousanddetails**; the closed hat and 909 cymbals from

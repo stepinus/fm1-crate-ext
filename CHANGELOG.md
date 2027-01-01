@@ -21,6 +21,24 @@
     when bars>0 (unless given), even-slices 4/8/16 buttons in the slice editor.
   - **Licensing**: NOTICE.md + `assets/licenses/LOOM-8-NOTICE.txt` + MPL-2.0 text; attribution for 9W9/
     athousanddetails, ER-99, VSCO 2 CE, hollandm, u/FCTRYBEATS.
+- **Make a kit / свои киты K1..K8 (паритет с kit.js официальной страницы Samples).**
+  - Bundled `app/src/main/assets/samples/kitdata.json` (14 123 B, SHA-256 `d942d3b1…`, MPL-2.0, NOTICE.md): kit
+    layout (format 21, kit_len 343, name_len 12, keys_at 51, dp_n 20, x_at 271, dpx_n 4, sample_model 10, nfact 17,
+    nuser 32), 11 key names, 30 drum models, 17 factory sample names, 11 factory kit images.
+  - `KitImage.kt` (commonMain): exact 343-byte kit parse/encode — name/engine header, 11 key blocks (model, k1..k4,
+    x-block), `withName`/`withKeyModel`/`withKeySample` golden-tested against `app/web/samples/kit.js`.
+  - Protocol: `Bank.CMD_KIT_PUT = 31`, `CMD_KIT_GET = 33`, `CMD_KIT_NAMES = 34`; `KitClient.kitNames()` (retry 3×2000 ms),
+    `kitGet(slot)` (retry 3×3000 ms; null for empty/old <18/wrong size/bad name), `kitPut(slot, image)` (single
+    5000 ms, fmt 21 packed as `[21, 0]`, returns LOOM-8's rc, 99 on malformed reply).
+  - «Make a kit» UI in SamplesScreen (state in AssistantManager, not `remember`): start-from factory (f0..f10) or
+    user kit (u0..u7 via KIT_GET), name ≤11 printable ASCII, 11 black keys (model / 17 factory names / user sample
+    from the current draft, number = nfact 17 + own non-wavetable index), K1..K8 slot, «Сохранить кит». If the bank
+    draft changed it is committed first (plan + `BankSession.commit`), then `KitSaver` builds the kit from the new order
+    and sends KIT_PUT, then KIT_GET readback and KIT_NAMES refresh; progress/errors/readback shown.
+- **New tests** `KitProtocolTest` (11): kitdata parse, factory kits roundtrip, setModel/setSample/setName golden,
+  pack7/fmt framing, KIT_NAMES/GET/PUT over fake device, retries/timeouts/rc, old-format refusal, nfact+own sample
+  mapping (factory/breaks/user/wavetables excluded), kitImage renumbering, bank-commit-before-KIT_PUT order +
+  readback, end-to-end bank commit renumbering; `KitUiContractTest` (1) source contract.
 - **New tests** `SamplesParityTest` (12): RAW roundtrip, factory byte-for-byte, breaks metadata, wavetable golden,
   KEPT resample, AIFF PCM 8/16/24/32 mono/stereo + sowt, add multiple, discard, summary wavetable count, root→53,
   even slices.

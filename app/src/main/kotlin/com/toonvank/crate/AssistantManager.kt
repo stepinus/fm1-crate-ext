@@ -30,6 +30,14 @@ import fm1.core.Fm1TextureGenerateArgs
 import fm1.core.TransportKind
 import fm1.core.BankPackPlan
 import fm1.core.BankSession
+import fm1.core.KitClient
+import fm1.core.KitError
+import fm1.core.KitImage
+import fm1.core.KitKeyChoice
+import fm1.core.KitLayout
+import fm1.core.KitMaker
+import fm1.core.KitSaver
+import fm1.core.kitRcText
 import fm1.core.StagedSample
 import fm1.core.ChatMessage
 import fm1.core.ChatSession
@@ -152,6 +160,26 @@ data class AssistantUiState(
     val draftPlaying: Int? = null,
     /** Prepared bank plan from the draft awaiting explicit confirmation (nothing is written yet). */
     val bankPlanPending: BankDraftPlan? = null,
+    // ---- Samples tab: «Make a kit» (kitdata.json + KIT_NAMES/KIT_GET/KIT_PUT, user kits K1..K8) ----
+    /** Kit layout + factory kits parsed from assets/samples/kitdata.json (null until [AssistantManager.kitRefresh]). */
+    val kitLayout: KitLayout? = null,
+    /** Names of the 8 user kits K1..K8 from KIT_NAMES ("" = empty slot). */
+    val kitNames: List<String> = emptyList(),
+    val kitBusy: Boolean = false,
+    val kitError: String? = null,
+    val kitMessage: String? = null,
+    val kitReadback: String? = null,
+    /** Start-from kit image (factory or user KIT_GET result) the keys are edited on. */
+    val kitBase: KitImage? = null,
+    /** "f0".."f10" (LOOM-8's kits) or "u0".."u7" (a user kit on the FM-1). */
+    val kitBaseId: String = "f0",
+    val kitName: String = "My kit",
+    /** The 11 black keys' choices (model / factory sample / user sample / lost). */
+    val kitKeys: List<KitKeyChoice> = emptyList(),
+    /** Keys changed here (the others keep the start kit's knobs as they were). */
+    val kitChanged: Set<Int> = emptySet(),
+    /** Target user kit K1..K8 (slot 0..7). */
+    val kitSlot: Int = 0,
     // ---- temporary Models lab tab: Magenta patterns + TinyAudio-MF / Stable Audio 3 textures ----
     val magentaPattern: GeneratedPattern? = null,
     val patternBusy: Boolean = false,
@@ -1612,6 +1640,297 @@ class AssistantManager(
         _state.update { it.copy(bankPlanPending = null, bankError = null, bankMessage = "План отменён: на устройство ничего не записано") }
         work.launch {
             withContext(Dispatchers.IO) { runCatching { BankSession(controller, samplesInbox).abort(plan.planId) } }
+        }
+    }
+
+    // ---- «Make a kit»: KIT_NAMES / KIT_GET / KIT_PUT, 11 black keys, user kits K1..K8 (kit.js) ----
+
+    @Volatile
+    private var kitLayoutCache: KitLayout? = null
+
+    private fun loadKitLayoutBlocking(): KitLayout =
+        kitLayoutCache ?: KitLayout.parse(app.assets.open("samples/kitdata.json").use { it.readBytes().toString(Charsets.UTF_8) })
+            .also { kitLayoutCache = it }
+
+    private fun kitErrText(e: Throwable): String = when (e) {
+        is KitError -> e.message ?: "ошибка кита"
+        is Bank.BankError -> e.message ?: "ошибка банка"
+        else -> bankHint(e)
+    }
+
+    /** Reads kitdata.json + KIT_NAMES and starts the kit maker from LOOM-8's first kit (Loom) if none yet. */
+    fun kitRefresh() {
+        if (_state.value.kitBusy) return
+        val guard = usbBankGuard()
+        if (guard != null) {
+            _state.update { it.copy(kitError = guard, kitMessage = null) }
+            return
+        }
+        _state.update { it.copy(kitBusy = true, kitError = null, kitMessage = "Чтение китов с FM-1 (KIT_NAMES)…") }
+        work.launch {
+            try {
+                val layout = withContext(Dispatchers.IO) { loadKitLayoutBlocking() }
+                val names = KitClient(controller, layout).kitNames()
+                val cur = _state.value
+                val slots = cur.draft?.slots ?: emptyList()
+                var next = cur.copy(kitLayout = layout, kitNames = names, kitBusy = false, kitError = null)
+                if (next.kitBase == null && layout.kits.isNotEmpty()) {
+                    val base = KitImage.of(layout.kits[0].img, layout)
+                    val empty = names.indexOfFirst { it.isEmpty() }
+                    next = next.copy(
+                        kitBase = base, kitBaseId = "f0", kitName = "My kit",
+                        kitKeys = KitMaker.keysFrom(layout, base, slots), kitChanged = emptySet(),
+                        kitSlot = if (empty < 0) 0 else empty,
+                    )
+                } else if (next.kitBase != null && (next.kitKeys.isEmpty() || next.kitKeys.size != layout.keyCount)) {
+                    next = next.copy(kitKeys = KitMaker.keysFrom(layout, next.kitBase!!, slots), kitChanged = emptySet())
+                }
+                val filled = names.count { it.isNotEmpty() }
+                _state.update { next.copy(kitMessage = "Киты на FM-1: заполнено $filled из ${KitLayout.USER_KITS}") }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _state.update { it.copy(kitBusy = false, kitMessage = null, kitError = kitErrText(e)) }
+            }
+        }
+    }
+
+    private fun kitStart(id: String, base: KitImage, name: String) {
+        _state.update { cur ->
+            val layout = cur.kitLayout ?: return@update cur
+            cur.copy(
+                kitBase = base, kitBaseId = id, kitName = KitMaker.cleanName(layout, name),
+                kitKeys = KitMaker.keysFrom(layout, base, cur.draft?.slots ?: emptyList()),
+                kitChanged = emptySet(), kitError = null, kitReadback = null,
+            )
+        }
+    }
+
+    /** «Start from»: a factory kit (f0..f10) instantly, or a user kit on the FM-1 (u0..u7) via KIT_GET. */
+    fun kitSetFrom(id: String) {
+        val st = _state.value
+        val layout = st.kitLayout ?: run {
+            _state.update { it.copy(kitError = "Kit-данные ещё не загружены: нажми «Обновить киты»") }
+            return
+        }
+        if (st.kitBusy) return
+        if (id.startsWith("f")) {
+            val kt = layout.kits.getOrNull(id.drop(1).toIntOrNull() ?: -1)
+            if (kt == null) {
+                _state.update { it.copy(kitError = "Нет factory-кита '$id'") }
+                return
+            }
+            kitStart(id, KitImage.of(kt.img, layout), kt.name)
+            _state.update { it.copy(kitMessage = "Стартовый кит: ${kt.name}") }
+            return
+        }
+        val slot = id.drop(1).toIntOrNull() ?: -1
+        if (slot !in 0 until KitLayout.USER_KITS) {
+            _state.update { it.copy(kitError = "Слот кита '$id' вне K1..K8") }
+            return
+        }
+        val guard = usbBankGuard()
+        if (guard != null) {
+            _state.update { it.copy(kitError = guard) }
+            return
+        }
+        _state.update { it.copy(kitBusy = true, kitError = null, kitMessage = "Чтение K${slot + 1} (KIT_GET)…") }
+        work.launch {
+            try {
+                val img = KitClient(controller, layout).kitGet(slot)
+                if (img == null) {
+                    _state.update {
+                        it.copy(
+                            kitBusy = false, kitMessage = null,
+                            kitError = "K${slot + 1} пуст или сохранён в старом формате (до 18): загрузи его на FM-1 и сохрани заново.",
+                        )
+                    }
+                    return@launch
+                }
+                kitStart(id, img, img.name)
+                _state.update { it.copy(kitBusy = false, kitMessage = "Стартовый кит: K${slot + 1} ${img.name}".trim()) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _state.update { it.copy(kitBusy = false, kitMessage = null, kitError = kitErrText(e)) }
+            }
+        }
+    }
+
+    /** Name field: printable ASCII, at most name_len - 1 (11) characters (kit.js setName). */
+    fun kitSetName(name: String) {
+        val layout = _state.value.kitLayout ?: return
+        _state.update { it.copy(kitName = KitMaker.cleanName(layout, name), kitError = null) }
+    }
+
+    /** Target user kit K1..K8. */
+    fun kitSetSlot(slot: Int) {
+        if (slot !in 0 until KitLayout.USER_KITS) return
+        _state.update { it.copy(kitSlot = slot, kitError = null) }
+    }
+
+    fun kitSetKey(k: Int, choice: KitKeyChoice) {
+        _state.update { cur ->
+            if (k !in cur.kitKeys.indices) return@update cur
+            cur.copy(
+                kitKeys = cur.kitKeys.toMutableList().also { it[k] = choice },
+                kitChanged = cur.kitChanged + k, kitError = null, kitReadback = null,
+            )
+        }
+    }
+
+    fun kitSetKeyModel(k: Int, model: Int) = kitSetKey(k, KitKeyChoice.model(model))
+
+    fun kitSetKeyFactory(k: Int, sample: Int) = kitSetKey(k, KitKeyChoice.factory(sample))
+
+    /** Picks a sample from the CURRENT draft (index in draft.slots; must be a non-factory, non-wavetable slot). */
+    fun kitSetKeyUser(k: Int, draftSlotIndex: Int) {
+        val slot = _state.value.draft?.slots?.getOrNull(draftSlotIndex) ?: run {
+            _state.update { it.copy(kitError = "Слот $draftSlotIndex не найден в драфте банка") }
+            return
+        }
+        if (slot.isFactory || slot.isWavetable) {
+            _state.update { it.copy(kitError = "«${slot.name}» не пользовательский сэмпл (factory/wavetable не входит в user-сэмплы кита)") }
+            return
+        }
+        kitSetKey(k, KitKeyChoice.user(slot))
+    }
+
+    /** Note beside a key: what it plays or why it won't play (name/facts for the UI, no remember). */
+    fun kitKeyHint(k: Int): Pair<String, Boolean> {
+        val st = _state.value
+        val layout = st.kitLayout ?: return "" to false
+        val ch = st.kitKeys.getOrNull(k) ?: return "" to false
+        return when (ch.kind) {
+            KitKeyChoice.Kind.MODEL ->
+                (layout.models.getOrNull(ch.model)?.knobs?.filter { it.isNotBlank() }?.joinToString(", ").orEmpty()) to false
+            KitKeyChoice.Kind.FACTORY -> {
+                val name = layout.samples.getOrNull(ch.factory).orEmpty()
+                val present = (st.draft?.slots ?: emptyList()).any { it.name.equals(name, ignoreCase = true) }
+                if (present) name to false else "$name: нет в банке — добавь набор Drums and instruments / breaks" to true
+            }
+            KitKeyChoice.Kind.USER -> {
+                val slots = st.draft?.slots ?: emptyList()
+                val pos = KitMaker.sampleNumber(layout, slots, ch.userSlot)
+                val userNo = if (pos >= 0) pos - layout.nfact + 1 else -1
+                when {
+                    pos < 0 -> "сэмпла больше нет в списке — выбери другой звук" to true
+                    ch.userSlot?.file != null -> "${ch.userSlot?.name.orEmpty()}: user $userNo (новый — уйдёт с банком)" to false
+                    else -> "${ch.userSlot?.name.orEmpty()}: user $userNo" to false
+                }
+            }
+            KitKeyChoice.Kind.LOST -> {
+                val s = ch.lost
+                (if (s >= layout.nfact) "user ${s + 1 - layout.nfact} нет в списке" else "сэмпла нет в списке") to true
+            }
+        }
+    }
+
+    /**
+     * «Сохранить кит»: if the bank draft changed, the whole bank is committed FIRST (plan + confirm through
+     * [BankSession]; user sample numbers follow the new order), then KIT_PUT writes the kit and KIT_GET reads
+     * it back; KIT_NAMES refreshes K1..K8. State lives here, the UI only calls this.
+     */
+    fun kitSave() {
+        val st = _state.value
+        if (st.kitBusy) return
+        val layout = st.kitLayout ?: run {
+            _state.update { it.copy(kitError = "Kit-данные ещё не загружены: нажми «Обновить киты»") }
+            return
+        }
+        val base = st.kitBase ?: run {
+            _state.update { it.copy(kitError = "Сначала выбери стартовый кит (Start from)") }
+            return
+        }
+        val draft = st.draft ?: run {
+            _state.update { it.copy(kitError = "Сначала прочитай банк с FM-1 («Прочитать банк»): кит ссылается на его сэмплы") }
+            return
+        }
+        val guard = usbBankGuard()
+        if (guard != null) {
+            _state.update { it.copy(kitError = guard, kitMessage = null) }
+            return
+        }
+        val changed = draft.changed
+        if (changed) {
+            val sum = st.draftSummary
+            if (sum == null) {
+                _state.update { it.copy(kitError = "Подожди, идёт пересчёт драфта…") }
+                return
+            }
+            if (sum.tooLong != null) {
+                _state.update { it.copy(kitError = "Сэмплы не помещаются в банк FM-1: ${sum.tooLong}. Кит не отправлен.") }
+                return
+            }
+        }
+        _state.update {
+            it.copy(
+                kitBusy = true, kitError = null, kitReadback = null,
+                kitMessage = if (changed) "Запись банка, затем кита…" else "Сохранение кита (KIT_PUT)…",
+            )
+        }
+        work.launch {
+            try {
+                val session = draftSession()
+                val kitClient = KitClient(controller, layout)
+                var freshDraft: BankDraft? = null
+                var bankNote = ""
+                val saver = KitSaver(
+                    layout = layout,
+                    commitBank = {
+                        val plan = session.withBankSession { BankDraftEditor(session).planFromDraft(draft) }
+                        val out = session.withBankSession { session.commit(plan.planId, confirm = true) }
+                        val ok = out.contains("\"ok\":true")
+                        val committed = out.contains("\"committed\":true")
+                        val msg = Regex("\"message\":\"([^\"]*)\"").find(out)?.groupValues?.get(1).orEmpty()
+                        if (!ok) {
+                            throw Bank.BankError(
+                                if (committed) "Банк записан, но readback не удался: ${msg.ifBlank { out.take(200) }} — кит не отправлен; перечитай банк."
+                                else "Банк не записан: ${msg.ifBlank { out.take(200) }} — кит не отправлен."
+                            )
+                        }
+                        freshDraft = runCatching { session.withBankSession { BankDraftEditor(session).load() } }.getOrNull()
+                        bankNote = "Банк записан (${plan.samples} слотов)."
+                    },
+                    put = { slot, img -> kitClient.kitPut(slot, img) },
+                    readback = { slot -> kitClient.kitGet(slot) },
+                )
+                val res = saver.save(base, st.kitName, st.kitKeys, st.kitChanged, draft.slots, st.kitSlot, hasBankChanges = changed)
+                val names = runCatching { kitClient.kitNames() }.getOrDefault(st.kitNames)
+                val fresh = freshDraft
+                if (fresh != null) setDraft(fresh, message = "Банк записан и перечитан: ${fresh.slots.size} слотов")
+                if (res.rc != 0) {
+                    _state.update {
+                        it.copy(
+                            kitBusy = false, kitMessage = null, kitNames = names,
+                            kitError = "FM-1 не сохранил кит: ${kitRcText(res.rc)} (rc ${res.rc}). $bankNote".trim(),
+                        )
+                    }
+                    return@launch
+                }
+                val slotsNow = fresh?.slots ?: draft.slots
+                val back = res.readback
+                val same = back != null && back.toBytes().contentEquals(res.image.toBytes())
+                val rb = when {
+                    same -> "readback KIT_GET совпал: ${back!!.name} (${back.size} B)"
+                    back == null -> "readback KIT_GET не вернул кит из K${st.kitSlot + 1}"
+                    else -> "readback KIT_GET отличается от отправленного (${back.name}, ${back.size} B)"
+                }
+                _state.update { cur ->
+                    cur.copy(
+                        kitBusy = false, kitNames = names,
+                        kitBase = res.image, kitBaseId = "u${st.kitSlot}",
+                        kitKeys = KitMaker.keysFrom(layout, res.image, slotsNow),
+                        kitChanged = emptySet(), kitError = null, kitReadback = rb,
+                        kitMessage = "Кит «${res.image.name}» сохранён в K${st.kitSlot + 1}. $bankNote $rb. " +
+                            "На китовой дорожке: EDIT → SEL → KIT.".replace("  ", " ").trim(),
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _state.update { it.copy(kitBusy = false, kitMessage = null, kitError = kitErrText(e)) }
+            }
         }
     }
 

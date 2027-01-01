@@ -33,6 +33,16 @@ class FakeBankDevice(
     var sinfoWindow: Int = 2
     var sinfoTruncate: Boolean = false
     var tamperUploaded: ((ByteArray) -> ByteArray)? = null
+    // ---- kits (KIT_NAMES=34, KIT_GET=33, KIT_PUT=31) ----
+    val kitNames = Array(8) { "" }
+    val kitImages = arrayOfNulls<ByteArray>(8)
+    var kitPutRc: Int? = null
+    /** Number of kit requests to answer with a timeout first (to check the 3-try retry). */
+    var kitTimeoutsLeft = 0
+    /** Format byte KIT_GET reports (21 normally; set < 18 to check the old-format refusal). */
+    var kitGetFormat: Int = 21
+    val requestTimeouts = ArrayList<Long>()
+    val kitPutLog = ArrayList<Pair<Int, Int>>()   // slot, format
     var sessionDepth = 0
     var sessionBegins = 0
     var sessionEnds = 0
@@ -59,6 +69,7 @@ class FakeBankDevice(
         if (isX0x) return BankReply(false, error = "сэмпл-банк недоступен: нужна прошивка LOOM-8 (x0x)")
         if (sessionDepth > 0) sawSessionActive = true else requestWithoutSession++
         log.add(cmd to args)
+        requestTimeouts.add(timeoutMs)
         if (cmd == Bank.CMD_INFO) return reply(cmd, bankName.map { it.code } + 0)
         if (cmd == Bank.CMD_SINFO) {
             val img = image
@@ -139,6 +150,45 @@ class FakeBankDevice(
             image = tamperUploaded?.invoke(raw) ?: raw
             began = false
             return reply(cmd, listOf(0, 0))
+        }
+        if (cmd == Bank.CMD_KIT_NAMES) {
+            if (kitTimeoutsLeft > 0) { kitTimeoutsLeft--; return BankReply(false, timeout = true, error = "timeout") }
+            val out = ArrayList<Int>()
+            out.add(8)
+            for (n in kitNames) { out.addAll(n.take(11).map { it.code }); out.add(0) }
+            return reply(cmd, out)
+        }
+        if (cmd == Bank.CMD_KIT_GET) {
+            if (kitTimeoutsLeft > 0) { kitTimeoutsLeft--; return BankReply(false, timeout = true, error = "timeout") }
+            val slot = args.getOrElse(0) { 0 }
+            val img = kitImages.getOrNull(slot)
+            if (img == null) return reply(cmd, listOf(slot, 1))
+            val fmt = kitGetFormat
+            val out = ArrayList<Int>()
+            out.add(slot); out.add(0); out.add(fmt and 0x7F); out.add((fmt shr 7) and 0x7F)
+            for (v in Bank.pack7(img)) out.add(v)
+            return reply(cmd, out)
+        }
+        if (cmd == Bank.CMD_KIT_PUT) {
+            if (kitTimeoutsLeft > 0) { kitTimeoutsLeft--; return BankReply(false, timeout = true, error = "timeout") }
+            val slot = args.getOrElse(0) { 127 }
+            val fmt = if (args.size > 2) args[1] or (args[2] shl 7) else 0
+            kitPutLog.add(slot to fmt)
+            val img = if (args.size > 3) Bank.unpack7(args.drop(3)) else ByteArray(0)
+            val rc = kitPutRc ?: when {
+                slot !in 0..7 || img.size != 343 -> 1
+                fmt < 8 -> 9
+                (img[12].toInt() and 0xFF) != 8 -> 5
+                img[0].toInt() == 0 -> 5
+                else -> 0
+            }
+            if (rc == 0) {
+                kitImages[slot] = img
+                val nm = StringBuilder()
+                for (i in 0 until 12) { val c = img[i].toInt() and 0xFF; if (c == 0) break; if (c in 32..126) nm.append(c.toChar()) }
+                kitNames[slot] = nm.toString().trim()
+            }
+            return reply(cmd, listOf(slot, rc))
         }
         return BankReply(false, error = "unknown bank cmd $cmd")
     }
