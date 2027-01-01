@@ -33,8 +33,12 @@ data class AssistantTurn(val answer: String, val traces: List<ToolTrace> = empty
  * never as an exception that would lose the chat.
  */
 object AssistantAgent {
-    /** Default agent loop budget per user turn: 8 was too tight, and the loop counts tool rounds twice. */
-    const val DEFAULT_MAX_ITERATIONS = 36
+    /**
+     * Default agent loop budget per user turn: raised to 250 so a multi-minute track with loops can
+     * be built in one run. The loop counts tool rounds twice; device writes stay under
+     * [AssistantToolSet.DEFAULT_MAX_OPS] per user turn, so long plans still span several messages.
+     */
+    const val DEFAULT_MAX_ITERATIONS = 250
 
     const val DEFAULT_SYSTEM: String =
         "Ты — ассистент FM-1 Crate, встроенного чата приложения для синтезатора FM-1. " +

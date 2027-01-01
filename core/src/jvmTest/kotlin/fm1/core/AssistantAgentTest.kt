@@ -226,14 +226,25 @@ class AssistantAgentTest {
     }
 
     @Test fun defaultIterationBudgetIsRaisedAndLimitErrorDoesNotBlameEndpoint() {
-        assertEquals(36, AssistantAgent.DEFAULT_MAX_ITERATIONS)
-        val limit = AssistantAgent.failureAnswer(RuntimeException("maxAgentIterations reached"), 36)
+        assertEquals(250, AssistantAgent.DEFAULT_MAX_ITERATIONS)
+        val limit = AssistantAgent.failureAnswer(RuntimeException("maxAgentIterations reached"), 250)
         assertTrue(limit.contains("лимиту шагов"), limit)
-        assertTrue(limit.contains("maxAgentIterations=36"), limit)
+        assertTrue(limit.contains("maxAgentIterations=250"), limit)
         assertTrue(limit.contains("не ошибка Endpoint"), limit)
         assertFalse(limit.contains("Проверь Endpoint"), limit)
-        val net = AssistantAgent.failureAnswer(IllegalStateException("HTTP 500"), 36)
+        val net = AssistantAgent.failureAnswer(IllegalStateException("HTTP 500"), 250)
         assertTrue(net.contains("Не удалось получить ответ от модели"), net)
+    }
+
+    @Test fun promptsDoNotStateAStaleOrWrongLimit() {
+        val prompts = AssistantAgent.DEFAULT_SYSTEM + "\n" + AssistantManual.PROMPT
+        for (stale in listOf("36 итерац", "36 шаг", "8 итерац", "8 шаг", "лимит 36", "лимит 8", "maxAgentIterations")) {
+            assertFalse(prompts.contains(stale), "prompt states a stale iteration limit: $stale")
+        }
+        // The only budget the manual states is the real 16-operation device budget per user turn.
+        assertEquals(AssistantToolSet.DEFAULT_MAX_OPS, 16)
+        assertContains(AssistantManual.PROMPT, "лимит 16 операций")
+        assertTrue(AssistantAgent.DEFAULT_MAX_ITERATIONS >= AssistantToolSet.DEFAULT_MAX_OPS, "step budget must not undercut the tool budget")
     }
 
     @Test fun twelveStepPlanNowFitsTheDefaultLimit() = runBlocking {
@@ -260,7 +271,7 @@ class AssistantAgentTest {
 
     @Test fun minimalTechnoRecipeRunsInBudgetAndStopsAfterLcpUnavailable() = runBlocking {
         // Exact manual route for an empty T1/P1: 16 operations including the leading fm1_status and
-        // fm1_lcp_status. Well over the old 8-iteration limit and within the 36 default + 16-op budget.
+        // fm1_lcp_status. Well over the old 8-iteration limit and within the 250 default + 16-op budget.
         val recipe = mutableListOf(
             "fm1_status" to "{}",
             "fm1_lcp_status" to "{}",
