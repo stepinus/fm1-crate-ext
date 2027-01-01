@@ -19,10 +19,23 @@
 - **Tutor for x0x and LOOM-8.** Bundled step-by-step Russian lessons for x0x and official LOOM-8 v0.46 (LIVE, PRODUCTION, tour), loaded remote-first from `stepinus/fm1-crate-ext` with a disk cache and bundled fallback. On a physical FM-1 the firmware is selectable (x0x or LOOM-8): LOOM-8 uses the platform USB-MIDI `LC` remote for buttons/keys/encoders/MASTER and the `SR` screen-reader text, so menu-guard and "Выполнить за меня" really press the device's buttons.
 - **Assistant.** A chat tab backed by an OpenAI-compatible endpoint (RouterAI by default) that can control a connected FM-1 over the LOOM Control Protocol (LCP v1): buttons, keys, encoders, MASTER, PLAY/STOP, menu navigation and screen text, with chat history kept on the phone.
 - **LOOM-8 sample bank and Samples inbox.** Import WAV/audio files into a staged samples inbox and write them to a connected LOOM-8 sample bank over the bank protocol. The app feature is included in the APK; sample audio files are not bundled in the repository.
+- **Audio review.** The assistant can analyse audio and review its own rendered output (`review_audio`), with an «Аудио модель» setting in Assistant.
+- **LOOM-8 templates.** Five original `.loom8` single-project templates (`microhouse-groove`, `hypnotic-roller`, `dub-minimal`, `romanian-minimal`, `va-starter`) ship in the app; the assistant can restore one into slot 1 over USB-MIDI, leaving slots 2–3, presets and kits untouched.
+- **Raw MIDI.** Notes, chords, CC, step recording and MIDI listening through a separate non-SysEx transport channel (`fm1_midi_note`, `fm1_midi_cc`, `fm1_midi_record_steps`, `fm1_midi_listen`); 68 assistant tools in total.
+- **tinygroove sample generator and pack upload.** On-device ONNX drum/one-shot generation into the Samples inbox, a pack generator UI, and upload of a generated pack to a connected FM-1.
+- **Magenta.js patterns.** On-device MusicVAE `drums_2bar_lokl_small` pattern generation that can be applied as a template.
+- **TinyAudio-MF textures (experimental) and Stable Audio 3 cloud.** Text-to-sound textures either on the phone (TinyAudio-MF ONNX) or via an external `sa3cpp` LAN/localhost server / `fal.ai` API.
+- **Bluetooth MIDI (MVP).** Scan and connect an FM-1 over BLE MIDI with a reduced LCP profile. LCP control, notes/CC and pattern tools work over BLE; **`.loom8` restore and sample-bank operations require USB** (the firmware does not carry those frames over BLE).
 
 APKs are built by GitHub Actions on every tag and attached to
 [the Releases page](https://github.com/stepinus/fm1-crate-ext/releases). The APK is a debug-signed build with application id
 `com.toonvank.crate.debug` (it installs alongside the original app).
+
+The APK is roughly 122–127 MB because ONNX Runtime is bundled for on-device generation.
+Generative models (tinygroove ~13.6 MB, Magenta MusicVAE checkpoint ~18.5 MB, TinyAudio-MF
+~128 MB) are **not** in the APK: they are downloaded on demand from their project pages into
+app-private storage, and Stable Audio 3 is used only through an external service. Licences
+and model sources are listed in `NOTICE.md`.
 
 ## Upstream FM-1 Crate
 

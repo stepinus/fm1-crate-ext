@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.8.0-beta.1 (1 January 2027)
+
+The Assistant grows from device control into a generative music workshop, and gets a
+Bluetooth MIDI option. The APK is ~122–127 MB because ONNX Runtime is now bundled;
+model weights are not shipped and are downloaded on demand.
+
+- **68 Assistant tools** covering device control, LCP v1, the sample bank, audio review, LOOM-8 templates, raw MIDI, and sample/pattern/texture generation.
+- **Audio review.** The assistant can analyse a rendered/recorded audio file and review its own output (`review_audio`), using the new «Аудио модель» setting in Assistant.
+- **Original LOOM-8 templates.** Five `.loom8` single-project templates (`microhouse-groove`, `hypnotic-roller`, `dub-minimal`, `romanian-minimal`, `va-starter`) ship in the app; the assistant can plan and restore one to slot 1 over USB-MIDI (slots 2–3, user presets and kits are left untouched).
+- **Raw MIDI.** New transport channel for non-SysEx messages and tools for notes, chords, CC, step recording and listening (`fm1_midi_note`, `fm1_midi_cc`, `fm1_midi_record_steps`, `fm1_midi_listen`).
+- **tinygroove sample generation.** On-device drum/one-shot synthesis with an ONNX Runtime engine (`fm1_sample_generate`, 16 categories, WAV into the Samples inbox), plus a pack generator UI and upload of a generated pack to a connected FM-1. The tinygroove model (~13.6 MB) downloads on demand from GitHub with size/SHA-256 verification; it is not in the APK.
+- **Magenta.js patterns.** On-device `drums_2bar_lokl_small` MusicVAE pattern generation (`fm1_pattern_generate`) that can be applied as a template. The checkpoint (~18.5 MB) downloads on demand; only the Apache-2.0 Magenta.js bundle is bundled.
+- **TinyAudio-MF textures (experimental).** On-device text-to-sound textures via a 128 MB int8 ONNX community export (`fm1_texture_generate`, local/cloud/auto); model files download on demand from Hugging Face.
+- **Stable Audio 3 cloud textures.** Optional cloud generation through a self-hosted `sa3cpp` server (LAN/localhost) or the `fal.ai` queue API. No Stability AI weights are shipped; an API key stays in private preferences and is scrubbed from logs/tool JSON.
+- **BLE MIDI MVP.** Scan and connect an FM-1 over Bluetooth MIDI (Android `MidiManager`) with a reduced LCP profile. LCP control, notes/CC and pattern tools work over BLE; **restore `.loom8` and the sample bank remain USB-only** because the firmware does not carry those frames over BLE.
+- **Limits and reliability fixes.** Agent iteration budget raised to 250 (503 Koog iterations for up to 250 tool operations per turn); stale LCP readback rejected; Magenta WebView network loads blocked; redirect following and LAN `sa3cpp` handling fixed; real `HttpServer` SFX transport tests.
+- **Licences and models.** NOTICE updated for ONNX Runtime (MIT), tinygroove (MIT), Magenta.js (Apache-2.0), TinyAudio-MF (MIT) and Stable Audio 3 (external only). Generative models are downloaded on demand into app-private storage; the APK contains ONNX Runtime but no `.onnx` weights.
+- **Tests:** 468 jvmTest, 0 failures/errors/skipped.
+
 ## 0.7.0-beta.2 (31 December 2026)
 
 Assistant reliability and LOOM-8 guidance:
