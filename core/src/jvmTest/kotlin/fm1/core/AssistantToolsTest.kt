@@ -75,6 +75,7 @@ class AssistantToolsTest {
                 "fm1_audio_analyze", "review_audio",
                 "fm1_template_list", "fm1_template_plan", "fm1_template_apply",
                 "fm1_midi_note", "fm1_midi_cc", "fm1_midi_record_steps", "fm1_midi_listen",
+                "fm1_sample_generate",
             ),
             set.tools.map { it.name },
         )

@@ -33,8 +33,11 @@ class AssistantToolSet(
     audio: AudioAnalysisConfig? = null,
     audioPost: AudioPost? = null,
     templates: TemplateCatalog? = null,
+    sampleGenerator: SampleGenerator? = null,
 ) {
     val bank = BankSession(device, bankInbox)
+    /** On-device drum sample generator (app TinyGrooveEngine); null when not wired (honest tool error). */
+    val sampleGenerator: SampleGenerator? = sampleGenerator
     /** Bundled LOOM-8 template catalog (assets/templates); injectable for tests. */
     val templates: TemplateCatalog = templates ?: TemplateCatalog.fromResources()
     /** Model/credentials and WAV directories for the audio tools; defaults keep old call sites source-compatible. */
@@ -128,6 +131,9 @@ class AssistantToolSet(
     val midiRecordSteps = Fm1MidiRecordStepsTool(this)
     val midiListen = Fm1MidiListenTool(this)
 
+    // Phase 3a (on-device): tinygroove ONNX drum sample generation into the Samples inbox.
+    val sampleGenerate = Fm1SampleGenerateTool(this)
+
     val tools: List<SimpleTool<*>> = listOf(
         connect, disconnect, status, events, button, turn, note, play, stop, master, releaseAll, wait,
         lcpStatus, lcpGetState, lcpMenu, lcpMenuAction, lcpConfirm, lcpUiNav,
@@ -141,6 +147,7 @@ class AssistantToolSet(
         audioAnalyze, reviewAudio,
         templateList, templatePlan, templateApply,
         midiNote, midiCc, midiRecordSteps, midiListen,
+        sampleGenerate,
     )
 
     fun registry(): ToolRegistry = ToolRegistry { for (t in tools) tool(t) }

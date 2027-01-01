@@ -142,6 +142,34 @@ class AssistantUiContractTest {
         assertFalse(tools.contains("installer") || tools.contains("Installer"), "no installer access")
     }
 
+    @Test fun onDemandTinyGrooveModelUiAndWiring() {
+        val screen = source("AssistantScreen.kt")
+        assertTrue(screen.contains("Генеративные модели"), "settings has the generative models section")
+        assertTrue(screen.contains("Скачать tinygroove"), "download button exists")
+        assertTrue(screen.contains("vm.assistant.downloadModel()"), "button triggers downloadModel")
+        assertTrue(screen.contains("cancelModelDownload()"), "in-flight download can be cancelled")
+        assertTrue(screen.contains("Готово: модель tinygroove скачана"), "ready status is shown in Russian")
+        assertTrue(screen.contains("Не скачано"), "not-downloaded status is shown")
+        assertTrue(screen.contains("st.modelError") && screen.contains("st.modelMessage"), "download error/progress are surfaced")
+        val manager = source("AssistantManager.kt")
+        assertTrue(manager.contains("TinyGrooveManifest.DIR"), "model dir lives under filesDir/models/tinygroove")
+        assertTrue(manager.contains("TinyGrooveModelStore(modelDir)"), "manager owns the on-demand model store")
+        assertTrue(manager.contains("TinyGrooveEngine(modelDir)"), "manager owns the ONNX engine")
+        assertTrue(manager.contains("sampleGenerator = tinyGroove"), "engine is injected into AssistantAgent.runTurn")
+        assertTrue(manager.contains("fun downloadModel(") && manager.contains("fun cancelModelDownload("), "download entry points exist")
+        assertTrue(manager.contains("modelBusy") && manager.contains("modelError") && manager.contains("modelMessage") && manager.contains("modelReady"), "model states are in AssistantUiState")
+        val engine = source("TinyGrooveEngine.kt")
+        assertTrue(engine.contains("SampleGenerator"), "engine implements the core SampleGenerator interface")
+        assertTrue(engine.contains("ai.onnxruntime"), "engine uses ONNX Runtime Android")
+        assertTrue(engine.contains("Скачай модель в настройках"), "missing model error hints to download it in settings")
+        assertFalse(engine.contains("apiKey") || engine.contains("Http"), "engine is offline and keyless")
+        val gradle = File("../app/build.gradle.kts").readText()
+        assertTrue(gradle.contains("com.microsoft.onnxruntime:onnxruntime-android:1.32.0"), "ORT Android dependency exists")
+        assertTrue(File("../app/proguard-rules.pro").readText().contains("-keep class ai.onnxruntime.**"), "ORT keep rule exists for minified release")
+        val assets = File("../app/src/main/assets")
+        assertFalse(assets.walkTopDown().any { it.isFile && it.name.endsWith(".onnx") }, "no .onnx model is bundled in the APK assets")
+    }
+
     @Test fun assistantHasNoProactiveGuideLoop() {
         // v1 is reactive: the manager starts LLM turns only from send(); events are read on demand.
         val manager = source("AssistantManager.kt")

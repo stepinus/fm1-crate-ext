@@ -104,6 +104,7 @@ object AssistantAgent {
         reviewDir: java.io.File? = null,
         audioPost: AudioPost? = null,
         templates: TemplateCatalog? = null,
+        sampleGenerator: SampleGenerator? = null,
     ): AssistantTurn {
         val resolved = settings.resolved()
         val audio = AudioAnalysisConfig(
@@ -114,7 +115,7 @@ object AssistantAgent {
             recordings = recordingsDir,
             review = reviewDir,
         )
-        val toolSet = AssistantToolSet(device, bankInbox = bankInbox, recordingsDir = recordingsDir, reviewDir = reviewDir, audio = audio, audioPost = audioPost, templates = templates)
+        val toolSet = AssistantToolSet(device, bankInbox = bankInbox, recordingsDir = recordingsDir, reviewDir = reviewDir, audio = audio, audioPost = audioPost, templates = templates, sampleGenerator = sampleGenerator)
         val llm = TutorAgent.model(resolved.model)
         val msgs = session.messages
         val from = session.summarizedUpTo.coerceIn(0, msgs.size)

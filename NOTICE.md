@@ -28,6 +28,11 @@ It is not affiliated with M-VAVE, The Firmware Hub or any firmware maker.
 - **DOMPurify** (c) Cure53 and other contributors, Apache-2.0 / MPL-2.0, https://github.com/cure53/DOMPurify
   v3.3.1 (`third_party/Apache-2.0-DOMPurify.txt`, `app/src/main/assets/readme/purify.min.js`). Sanitizes the HTML
   the README viewer builds.
+- **ONNX Runtime** (c) Microsoft Corporation, MIT, https://github.com/microsoft/onnxruntime
+  (`com.microsoft.onnxruntime:onnxruntime-android`). Runs tinygroove on the phone (`TinyGrooveEngine.kt`).
+- **tinygroove** (c) 2026 totomanov, MIT, https://github.com/totomanov/tinygroove.
+  Model files (`flow.onnx`, `decoder.onnx`, `meta.json`) are NOT in the APK: the user downloads them on demand
+  from the project's GitHub demo/models into `filesDir/models/tinygroove`.
 - **Libraries:** AndroidX, Material 3, Kotlin, kotlinx, Compose (JetBrains), Coil and OkHttp, Apache-2.0. The jni crate, MIT / Apache-2.0.
   The desktop version contains Electron (MIT) and Chromium (BSD and others, see `LICENSES.chromium.html` next to the program).
 

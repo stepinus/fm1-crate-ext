@@ -44,8 +44,8 @@ class AssistantManualTest {
         assertTrue(mentioned.isNotEmpty(), "the manual must name concrete tools")
         val unknown = mentioned - registry
         assertTrue(unknown.isEmpty(), "manual names tools that do not exist: $unknown")
-        // And the tool surface is still the expected 65 tools (12 base + 36 LCP + 8 bank + 2 audio + 3 templates + 4 raw MIDI).
-        assertEquals(65, registry.size, "tool registry changed: ${registry.sorted()}")
+        // And the tool surface is still the expected 66 tools (12 base + 36 LCP + 8 bank + 2 audio + 3 templates + 4 raw MIDI + 1 sample gen).
+        assertEquals(66, registry.size, "tool registry changed: ${registry.sorted()}")
     }
 
     @Test fun manualJsonExamplesDecodeAgainstRealArgsWithValidRanges() {
@@ -137,6 +137,7 @@ class AssistantManualTest {
         str("button")?.let { req(it in setOf("OCT-", "OCT+", "FX", "SCL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ", "PLAY", "REC"), "unknown button $it") }
         str("knob")?.let { req(it in setOf("SELECT", "PRESET", "ALGO", "K1", "K2", "K3", "K4"), "unknown knob $it") }
         str("note")?.let { req(Regex("""[A-G]#?[3-5]""").matches(it), "fm1_note note must be F3..G5: $it") }
+        str("prompt")?.let { req(it.isNotBlank(), "prompt must be non-empty") }
         str("file")?.let { req(it.isNotBlank(), "file must be non-empty") }
         str("planId")?.let { req(it.isNotBlank(), "planId must be non-empty") }
         o["confirm"]?.let { req(it.jsonPrimitive.booleanOrNull != null, "confirm must be boolean") }
@@ -159,6 +160,8 @@ class AssistantManualTest {
             "fm1_template_list", "fm1_template_plan", "fm1_template_apply", "заменит слот 1; другие слоты/пресеты не трогаются",
             "awaiting_sel", "SEL", "RESTORE FROM USB?", "single-project", "полный проект с нотами/pitch/velocity",
             "fm1_midi_note", "fm1_midi_cc", "fm1_midi_record_steps", "fm1_midi_listen",
+            "fm1_sample_generate", "tinygroove", "Генеративные модели", "Скачать tinygroove",
+            "909 techno kick, tight decay", "microhouse rimshot, dry", "warehouse clap",
             "RECORD_SET(2)", "канал 13", "выбранный трек", "step record", "TRS", "BLE",
             "confirm", "planId", "allowFactoryReplace", "factory",
             "не поддерживается", "SONG_STATE", "x0x", "fm1_button", "fm1_note",

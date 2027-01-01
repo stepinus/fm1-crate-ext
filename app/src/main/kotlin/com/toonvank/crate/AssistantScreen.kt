@@ -34,6 +34,7 @@ import fm1.core.ChatSession
 import fm1.core.DeviceSnapshot
 import fm1.core.Fm1Firmware
 import fm1.core.SessionMeta
+import fm1.core.TinyGrooveManifest
 
 /**
  * The Assistant tab: a chat with the FM-1 agent over RouterAI (OpenAI-compatible endpoint).
@@ -354,6 +355,32 @@ fun AssistantSettingsPanel(vm: CrateViewModel, onSaved: (() -> Unit)? = null) {
         }
         st.reviewError?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
         st.reviewMessage?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
+        HorizontalDivider()
+        Text("Генеративные модели", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "tinygroove — локальная генерация драм-сэмплов на телефоне (ONNX Runtime, ${TinyGrooveManifest.SIZE_LABEL}, офлайн, без ключей и сети). " +
+                "Модель скачивается по требованию в filesDir/models/tinygroove и НЕ входит в APK; в Sample inbox попадает готовый WAV для fm1_sample_generate. " +
+                "Категории: kick, snare, clap, hat_closed, hat_open, rim, shaker, tom, conga, cowbell, clave, crash, ride, snap, tambourine, bongo; теги: 909, techno, microhouse, warehouse, tight, dry...",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = { vm.assistant.downloadModel() }, enabled = !st.modelBusy) {
+                Text(
+                    if (st.modelBusy) "Загрузка…"
+                    else if (st.modelReady) "Скачать tinygroove заново (${TinyGrooveManifest.SIZE_LABEL})"
+                    else "Скачать tinygroove (${TinyGrooveManifest.SIZE_LABEL})"
+                )
+            }
+            if (st.modelBusy) OutlinedButton(onClick = { vm.assistant.cancelModelDownload() }) { Text("Отмена") }
+        }
+        Text(
+            if (st.modelReady) "Готово: модель tinygroove скачана и проверена (размер и SHA-256)"
+            else "Не скачано: fm1_sample_generate честно скажет, что модель не скачана",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (st.modelReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        st.modelError?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
+        st.modelMessage?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
     }
 }
 @Composable

@@ -17,6 +17,9 @@ import fm1.core.DeviceSnapshot
 import fm1.core.Fm1Firmware
 import fm1.core.SessionMeta
 import fm1.core.TemplateCatalog
+import fm1.core.TinyGrooveManifest
+import fm1.core.TinyGrooveModelStore
+import kotlinx.coroutines.isActive
 import fm1.core.Tutor
 import fm1.core.mergeSummaryInto
 import kotlinx.coroutines.CancellationException
@@ -61,6 +64,11 @@ data class AssistantUiState(
     /** Staged WAV inbox metadata, loaded off the main thread and refreshed after import/delete. */
     val staged: List<StagedSample> = emptyList(),
     val stagedLoading: Boolean = false,
+    /** On-demand tinygroove model download (Settings → Assistant → Генеративные модели). */
+    val modelBusy: Boolean = false,
+    val modelReady: Boolean = false,
+    val modelMessage: String? = null,
+    val modelError: String? = null,
 )
 
 data class BankUploadState(
@@ -101,6 +109,11 @@ class AssistantManager(
     val recordingsDir: File = File(app.filesDir, "recordings")
     /** User-imported takes for review_audio (self-review); created on import via SampleImport.importToInbox. */
     val reviewDir: File = File(app.filesDir, "assistant/review-audio")
+    /** On-demand tinygroove model (ONNX Runtime): filesDir/models/tinygroove, never shipped in the APK. */
+    val modelDir: File = File(app.filesDir, TinyGrooveManifest.DIR).also { it.mkdirs() }
+    val modelStore = TinyGrooveModelStore(modelDir)
+    val tinyGroove = TinyGrooveEngine(modelDir)
+    private var modelJob: kotlinx.coroutines.Job? = null
     private val controller = AssistantDeviceController(
         transport = transport,
         scope = scope,
@@ -142,6 +155,7 @@ class AssistantManager(
             }
         }
         refreshStaged()
+        work.launch { refreshModelState() }
         deviceJob = work.launch { controller.state.collect { d -> _state.update { it.copy(device = d) } } }
         work.launch { loadInitial() }
     }
@@ -219,7 +233,7 @@ class AssistantManager(
                 }
                 publish(started)
                 val turn = try {
-                    AssistantAgent.runTurn(started, text, settings, controller, bankInbox = samplesInbox, recordingsDir = recordingsDir, reviewDir = reviewDir, templates = templates)
+                    AssistantAgent.runTurn(started, text, settings, controller, bankInbox = samplesInbox, recordingsDir = recordingsDir, reviewDir = reviewDir, templates = templates, sampleGenerator = tinyGroove)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
@@ -394,6 +408,68 @@ class AssistantManager(
         }
     }
 
+    /** Re-checks the downloaded tinygroove model (size + SHA-256) off the main thread. */
+    private suspend fun refreshModelState() {
+        val ready = withContext(Dispatchers.IO) { runCatching { modelStore.ready() }.getOrDefault(false) }
+        _state.update { it.copy(modelReady = ready) }
+    }
+
+    /**
+     * Downloads the tinygroove model on demand into filesDir/models/tinygroove (size + SHA-256
+     * verified, `.part` staging, old valid files untouched on failure/cancel). Never runs at startup.
+     */
+    fun downloadModel() {
+        if (_state.value.modelBusy) return
+        _state.update { it.copy(modelBusy = true, modelError = null, modelMessage = "Загрузка tinygroove…") }
+        modelJob = work.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    modelStore.ensure(
+                        progress = { done, total, name ->
+                            val pct = if (total > 0) (done * 100 / total).toInt() else 0
+                            _state.update { it.copy(modelMessage = "Загрузка tinygroove: $pct% ($name)") }
+                        },
+                        cancelled = { !isActive },
+                    )
+                }
+                val ready = withContext(Dispatchers.IO) { modelStore.ready() }
+                _state.update {
+                    it.copy(
+                        modelBusy = false,
+                        modelReady = ready,
+                        modelMessage = if (ready) "Готово: tinygroove скачана (${TinyGrooveManifest.SIZE_LABEL}) и готова к генерации" else null,
+                        modelError = if (ready) null else "Файлы модели tinygroove не прошли проверку размера/SHA-256 — повтори загрузку.",
+                    )
+                }
+            } catch (e: CancellationException) {
+                _state.update {
+                    it.copy(
+                        modelBusy = false,
+                        modelReady = runCatching { modelStore.present() }.getOrDefault(false),
+                        modelMessage = "Загрузка tinygroove отменена",
+                        modelError = null,
+                    )
+                }
+                throw e
+            } catch (e: Throwable) {
+                val ready = withContext(Dispatchers.IO) { runCatching { modelStore.ready() }.getOrDefault(false) }
+                _state.update {
+                    it.copy(
+                        modelBusy = false,
+                        modelReady = ready,
+                        modelMessage = null,
+                        modelError = "Не удалось скачать tinygroove: ${(e.message ?: e::class.simpleName ?: "ошибка").take(240)}. Повтори загрузку; уже скачанные файлы не повреждены.",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Cancels an in-flight tinygroove download; the `.part` file is deleted by the store. */
+    fun cancelModelDownload() {
+        modelJob?.cancel()
+    }
+
     fun setFirmware(fw: Fm1Firmware) {
         work.launch { runCatching { controller.setFirmware(fw) } }
     }
@@ -401,6 +477,7 @@ class AssistantManager(
     /** Cancels the manager work, closes the device link and stops its read loop. */
     fun close() {
         deviceJob?.cancel()
+        modelJob?.cancel()
         // Cleanup on a fresh scope so the disconnect is not cancelled with `work`.
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { runCatching { controller.disconnect() } }
         work.cancel()
