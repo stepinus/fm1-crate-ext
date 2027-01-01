@@ -296,6 +296,7 @@ fun AssistantSettingsPanel(vm: CrateViewModel, onSaved: (() -> Unit)? = null) {
     var key by remember(vm.assistantKey) { mutableStateOf(vm.assistantKey) }
     var model by remember(vm.assistantModel) { mutableStateOf(vm.assistantModel) }
     var prompt by remember(vm.assistantSystemPrompt) { mutableStateOf(vm.assistantSystemPrompt) }
+    var audioModel by remember(vm.assistantAudioModel) { mutableStateOf(vm.assistantAudioModel) }
     var saved by remember { mutableStateOf(false) }
     val defaults = AssistantSettings()
     Panel {
@@ -313,13 +314,20 @@ fun AssistantSettingsPanel(vm: CrateViewModel, onSaved: (() -> Unit)? = null) {
         )
         OutlinedTextField(model, { model = it; saved = false }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(18.dp), label = { Text("Assistant model") }, placeholder = { Text(defaults.model) })
         OutlinedTextField(
+            audioModel, { audioModel = it; saved = false }, Modifier.fillMaxWidth(), singleLine = true,
+            shape = RoundedCornerShape(18.dp),
+            label = { Text("Assistant audio model") },
+            placeholder = { Text("google/gemini-2.5-flash") },
+            supportingText = { Text("Модель анализа звука для fm1_audio_analyze (должна уметь слушать аудио). Пусто — тул скажет, что модель не задана.") },
+        )
+        OutlinedTextField(
             prompt, { prompt = it; saved = false }, Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp), minLines = 3, maxLines = 8,
             label = { Text("Assistant system prompt") },
             supportingText = { Text("Необязательно. Пусто — встроенный промпт ассистента (FM-1 только через tools, без прошивки/установки).") },
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button({ vm.saveAssistantSettings(url, key, model, prompt); saved = true; onSaved?.invoke() }) { Text(if (saved) "Saved" else "Save assistant settings") }
+            Button({ vm.saveAssistantSettings(url, key, model, prompt, audioModel); saved = true; onSaved?.invoke() }) { Text(if (saved) "Saved" else "Save assistant settings") }
             if (saved) Text("Ready", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
         }
     }

@@ -44,8 +44,8 @@ class AssistantManualTest {
         assertTrue(mentioned.isNotEmpty(), "the manual must name concrete tools")
         val unknown = mentioned - registry
         assertTrue(unknown.isEmpty(), "manual names tools that do not exist: $unknown")
-        // And the tool surface is still the expected 56 tools (12 base + 36 LCP + 8 bank).
-        assertEquals(56, registry.size, "tool registry changed: ${registry.sorted()}")
+        // And the tool surface is still the expected 57 tools (12 base + 36 LCP + 8 bank + 1 audio).
+        assertEquals(57, registry.size, "tool registry changed: ${registry.sorted()}")
     }
 
     @Test fun manualJsonExamplesDecodeAgainstRealArgsWithValidRanges() {
@@ -150,6 +150,7 @@ class AssistantManualTest {
             "fm1_lcp_status", "fm1_lcp_tempo", "fm1_lcp_drum_step_toggle", "fm1_lcp_transport",
             "fm1_lcp_track_steps", "fm1_lcp_menu_action", "fm1_lcp_confirm", "fm1_lcp_project_save",
             "fm1_bank_list_staged", "fm1_bank_plan_add_sample", "fm1_bank_commit", "fm1_bank_read",
+            "fm1_audio_analyze", "Assistant audio model",
             "confirm", "planId", "allowFactoryReplace", "factory",
             "не поддерживается", "SONG_STATE", "x0x", "fm1_button", "fm1_note",
         )) {

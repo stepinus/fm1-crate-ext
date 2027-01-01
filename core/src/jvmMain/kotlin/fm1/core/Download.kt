@@ -44,10 +44,10 @@ object Http {
     }
 
     /** POSTs a JSON body and returns the response text. Non-2xx answers throw with the status and a short body. */
-    fun postJson(url: String, body: String, headers: Map<String, String> = emptyMap(), maxBytes: Long = 4_000_000): String {
-        val c = openChecked(url, headers + mapOf("Content-Type" to "application/json", "Accept" to "application/json"))
+    fun postJson(url: String, body: String, headers: Map<String, String> = emptyMap(), maxBytes: Long = 4_000_000, connectTimeoutMs: Int = 30000, readTimeoutMs: Int = 120000): String {
+        val c = openChecked(url, headers + mapOf("Content-Type" to "application/json", "Accept" to "application/json"), connectTimeoutMs, readTimeoutMs)
         try {
-            c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 30000; c.readTimeout = 120000
+            c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = connectTimeoutMs; c.readTimeout = readTimeoutMs
             c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val code = c.responseCode
             val stream = if (code in 200..299) c.inputStream else (c.errorStream ?: c.inputStream)

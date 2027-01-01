@@ -63,8 +63,11 @@ object AssistantAgent {
             "сводку/предупреждения и спроси явное согласие; только после его согласия вызывай fm1_bank_commit с plan_id и confirm=true. " +
             "НИКОГДА не ставь confirm=true без явной просьбы пользователя. Загрузка пересобирает банк целиком (стирает и пишет все слоты); " +
             "предупреди, что обрыв/выключение может оставить банк невалидным или пустым. На x0x банк недоступен; LOOM-8 SD — запись по USB-MIDI " +
-            "не поддерживается. Файлы выбирает пользователь в панели Samples (SAF); тулы работают только со staged inbox — файлового пикера в тулах нет. " +
+            "Файлы выбирает пользователь в панели Samples (SAF); тулы работают только со staged inbox — файлового пикера в тулах нет. " +
             "После commit проверь фактическое состояние через fm1_bank_read/результат commit. " +
+            "Анализ звука: fm1_audio_analyze отправляет WAV из Samples inbox или из Recordings превью в облачную аудио-модель RouterAI " +
+            "(модель задаётся в Settings → Assistant → Assistant audio model, например google/gemini-2.5-flash). " +
+            "Вызывай его ТОЛЬКО по явной просьбе пользователя проанализировать звук; сам звук не отправляй. " +
             "Говори кратко по-русски. После действий проверяй результат через fm1_status/fm1_lcp_status или fm1_events."
 
     /**
@@ -95,9 +98,18 @@ object AssistantAgent {
         maxIterations: Int = DEFAULT_MAX_ITERATIONS,
         promptExecutor: PromptExecutor? = null,
         bankInbox: java.io.File? = null,
+        recordingsDir: java.io.File? = null,
+        audioPost: AudioPost? = null,
     ): AssistantTurn {
         val resolved = settings.resolved()
-        val toolSet = AssistantToolSet(device, bankInbox = bankInbox)
+        val audio = AudioAnalysisConfig(
+            model = resolved.audioModel,
+            endpoint = resolved.endpoint,
+            apiKey = resolved.apiKey,
+            inbox = bankInbox,
+            recordings = recordingsDir,
+        )
+        val toolSet = AssistantToolSet(device, bankInbox = bankInbox, recordingsDir = recordingsDir, audio = audio, audioPost = audioPost)
         val llm = TutorAgent.model(resolved.model)
         val msgs = session.messages
         val from = session.summarizedUpTo.coerceIn(0, msgs.size)

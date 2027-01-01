@@ -1007,21 +1007,26 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     var assistantKey by mutableStateOf(prefs.getString("assistant_key", null)?.trim().orEmpty().ifBlank { prefs.getString("tutor_key", null)?.trim().orEmpty() }); private set
     var assistantModel by mutableStateOf(assistantSetting("assistant_model", "tutor_model", Tutor.DEFAULT_MODEL)); private set
     var assistantSystemPrompt by mutableStateOf(prefs.getString("assistant_system_prompt", null)?.trim().orEmpty()); private set
-    /** Saves the Assistant endpoint/key/model/prompt (blank clears the override and falls back to Tutor). */
-    fun saveAssistantSettings(url: String, key: String, model: String, systemPrompt: String) {
+    /** Audio-analysis model (e.g. google/gemini-2.5-flash); empty = not configured (no Tutor fallback). */
+    var assistantAudioModel by mutableStateOf(prefs.getString("assistant_audio_model", null)?.trim().orEmpty()); private set
+    /** Saves the Assistant endpoint/key/model/prompt/audio model (blank clears the override and falls back to Tutor). */
+    fun saveAssistantSettings(url: String, key: String, model: String, systemPrompt: String, audioModel: String = assistantAudioModel) {
         val k = key.trim()
         // Empty override fields are stored empty so loadSettings() falls back to Tutor / RouterAI defaults.
         val u = url.trim().takeIf { it.isNotBlank() && it != Tutor.DEFAULT_ENDPOINT }?.takeIf { it != prefs.getString("tutor_url", null)?.trim() }.orEmpty()
         val m = model.trim().takeIf { it.isNotBlank() && it != Tutor.DEFAULT_MODEL }?.takeIf { it != prefs.getString("tutor_model", null)?.trim() }.orEmpty()
+        val am = audioModel.trim()
         assistantUrl = url.trim().ifBlank { Tutor.DEFAULT_ENDPOINT }
         assistantKey = k
         assistantModel = model.trim().ifBlank { Tutor.DEFAULT_MODEL }
         assistantSystemPrompt = systemPrompt.trim()
+        assistantAudioModel = am
         prefs.edit()
             .putString("assistant_url", u)
             .putString("assistant_key", k)
             .putString("assistant_model", m)
             .putString("assistant_system_prompt", assistantSystemPrompt)
+            .putString("assistant_audio_model", am)
             .apply()
         assistant.reloadSettings()
     }

@@ -24,8 +24,21 @@ import kotlinx.serialization.json.Json
  * in AssistantLcpTools.kt / AssistantLcpMenuTools.kt; phase 2B (sample bank) follows the same pattern
  * (suspend methods on AssistantDevice + tool classes here). The chat, sessions and UI stay unchanged.
  */
-class AssistantToolSet(val device: AssistantDevice, val maxOps: Int = DEFAULT_MAX_OPS, bankInbox: java.io.File? = null) {
+class AssistantToolSet(
+    val device: AssistantDevice,
+    val maxOps: Int = DEFAULT_MAX_OPS,
+    bankInbox: java.io.File? = null,
+    recordingsDir: java.io.File? = null,
+    audio: AudioAnalysisConfig? = null,
+    audioPost: AudioPost? = null,
+) {
     val bank = BankSession(device, bankInbox)
+    /** Model/credentials and WAV directories for [Fm1AudioAnalyzeTool]; defaults keep old call sites source-compatible. */
+    val audioConfig: AudioAnalysisConfig = audio ?: AudioAnalysisConfig(inbox = bankInbox, recordings = recordingsDir)
+    /** HTTP POST used by the audio tool; injectable so tests never touch the network. */
+    val audioPost: AudioPost = audioPost ?: { url, body, headers, maxBytes, readTimeoutMs ->
+        Http.postJson(url, body, headers, maxBytes, connectTimeoutMs = 30000, readTimeoutMs = readTimeoutMs)
+    }
     private val lock = Any()
     private var ops = 0
     private val _traces = ArrayList<ToolTrace>()
@@ -96,6 +109,9 @@ class AssistantToolSet(val device: AssistantDevice, val maxOps: Int = DEFAULT_MA
     val bankCommit = Fm1BankCommitTool(this)
     val bankAbort = Fm1BankAbortTool(this)
 
+    // Phase 3: cloud audio analysis of a WAV from the Samples inbox / preview recordings.
+    val audioAnalyze = Fm1AudioAnalyzeTool(this)
+
     val tools: List<SimpleTool<*>> = listOf(
         connect, disconnect, status, events, button, turn, note, play, stop, master, releaseAll, wait,
         lcpStatus, lcpGetState, lcpMenu, lcpMenuAction, lcpConfirm, lcpUiNav,
@@ -106,6 +122,7 @@ class AssistantToolSet(val device: AssistantDevice, val maxOps: Int = DEFAULT_MA
         lcpProjectList, lcpProjectSave, lcpProjectLoad,
         lcpSongPlay, lcpSongEditSlot, lcpSongAction, lcpSongStop,
         bankInfo, bankRead, bankListStaged, bankPlanAdd, bankPlanRemove, bankPlanReplace, bankCommit, bankAbort,
+        audioAnalyze,
     )
 
     fun registry(): ToolRegistry = ToolRegistry { for (t in tools) tool(t) }

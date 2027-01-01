@@ -95,6 +95,10 @@ class AssistantStoreTest {
         assertEquals(Tutor.DEFAULT_MODEL, custom.model)
         assertEquals("k", custom.apiKey)
         assertEquals("p", custom.systemPrompt)
+        // Audio model: trimmed, never falls back to the chat/Tutor default; blank stays blank.
+        assertEquals("", s.audioModel)
+        assertEquals("google/gemini-2.5-flash", AssistantSettings(audioModel = "  google/gemini-2.5-flash  ").resolved().audioModel)
+        assertEquals("", AssistantSettings(audioModel = "   ").resolved().audioModel)
         assertNotNull(AssistantSession.titleOf(listOf(ChatMessage("user", "x", 0))))
     }
 

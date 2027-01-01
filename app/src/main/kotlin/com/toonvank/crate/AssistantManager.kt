@@ -88,6 +88,8 @@ class AssistantManager(
     private val store = AssistantSessionStore(File(app.filesDir, "assistant/sessions"))
     /** Staged sample inbox for the bank tools (UI picks files here via SAF; tools never open pickers). */
     val samplesInbox: File = File(app.filesDir, "assistant/samples-inbox").also { it.mkdirs() }
+    /** Preview recordings (`filesDir/recordings`, WAV); read-only source for fm1_audio_analyze. */
+    val recordingsDir: File = File(app.filesDir, "recordings")
     private val controller = AssistantDeviceController(
         transport = transport,
         scope = scope,
@@ -140,7 +142,9 @@ class AssistantManager(
         val key = first(prefs.getString(KEY, null), prefs.getString("tutor_key", null))
         val model = first(prefs.getString(MODEL, null), prefs.getString("tutor_model", null), Tutor.DEFAULT_MODEL).ifBlank { Tutor.DEFAULT_MODEL }
         val prompt = prefs.getString(ASSISTANT_SYSTEM_PROMPT, null).orEmpty().trim()
-        return AssistantSettings(endpoint = url, apiKey = key, model = model, systemPrompt = prompt)
+        // Dedicated audio analysis model: no Tutor/chat fallback — blank means "not configured".
+        val audioModel = prefs.getString(ASSISTANT_AUDIO_MODEL, null).orEmpty().trim()
+        return AssistantSettings(endpoint = url, apiKey = key, model = model, systemPrompt = prompt, audioModel = audioModel)
     }
 
     private fun configured(s: AssistantSettings): Boolean =
@@ -204,7 +208,7 @@ class AssistantManager(
                 }
                 publish(started)
                 val turn = try {
-                    AssistantAgent.runTurn(started, text, settings, controller, bankInbox = samplesInbox)
+                    AssistantAgent.runTurn(started, text, settings, controller, bankInbox = samplesInbox, recordingsDir = recordingsDir)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
@@ -383,6 +387,7 @@ class AssistantManager(
         const val ASSISTANT_URL = "assistant_url"
         const val KEY = "assistant_key"
         const val MODEL = "assistant_model"
+        const val ASSISTANT_AUDIO_MODEL = "assistant_audio_model"
         const val ASSISTANT_SYSTEM_PROMPT = "assistant_system_prompt"
     }
 }

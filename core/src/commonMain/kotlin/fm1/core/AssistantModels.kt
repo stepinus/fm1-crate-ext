@@ -54,6 +54,8 @@ data class AssistantSettings(
     val apiKey: String = "",
     val model: String = Tutor.DEFAULT_MODEL,
     val systemPrompt: String = "",
+    /** Audio-analysis model (e.g. google/gemini-2.5-flash); blank means "not configured" — no Tutor fallback. */
+    val audioModel: String = "",
 ) {
     /** Fills blanks with the app defaults so a half-configured panel still talks to RouterAI. */
     fun resolved(): AssistantSettings = copy(
@@ -61,6 +63,7 @@ data class AssistantSettings(
         apiKey = apiKey.trim(),
         model = model.trim().ifBlank { Tutor.DEFAULT_MODEL },
         systemPrompt = systemPrompt.trim(),
+        audioModel = audioModel.trim(),
     )
 }
 
