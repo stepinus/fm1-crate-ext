@@ -26,6 +26,7 @@ import kotlin.test.assertTrue
 class AssistantAgentTest {
     private open class FakeDevice : AssistantDevice {
         var connects = 0
+        var snapshotReads = 0
         var presses = ArrayList<Pair<Int, Boolean>>()
         var snapshot = DeviceSnapshot(
             connected = true, name = "FM-1", firmware = "loom8", version = "v0.46", source = "sr",
@@ -35,7 +36,7 @@ class AssistantAgentTest {
 
         override suspend fun connect(): DeviceSnapshot { connects++; return snapshot }
         override suspend fun disconnect() {}
-        override suspend fun snapshot(): DeviceSnapshot = snapshot
+        override suspend fun snapshot(): DeviceSnapshot { snapshotReads++; return snapshot }
         override suspend fun drainEvents(): List<AssistantEvent> = emptyList()
         override suspend fun press(id: Int, down: Boolean): Boolean { presses += id to down; return true }
         override suspend fun turn(encoder: Int, clicks: Int): Boolean = true
@@ -225,30 +226,37 @@ class AssistantAgentTest {
         Unit
     }
 
-    @Test fun defaultIterationBudgetIsRaisedAndLimitErrorDoesNotBlameEndpoint() {
-        assertEquals(250, AssistantAgent.DEFAULT_MAX_ITERATIONS)
-        val limit = AssistantAgent.failureAnswer(RuntimeException("maxAgentIterations reached"), 250)
+    @Test fun defaultIterationBudgetMatchesToolBudgetAndLimitErrorDoesNotBlameEndpoint() {
+        assertEquals(503, AssistantAgent.DEFAULT_MAX_ITERATIONS)
+        assertEquals(2 * AssistantToolSet.DEFAULT_MAX_OPS + 3, AssistantAgent.DEFAULT_MAX_ITERATIONS,
+            "Koog SINGLE_RUN_SEQUENTIAL: iterations = 3 + 2*R, so 503 iterations are needed for 250 sequential tool calls")
+        val limit = AssistantAgent.failureAnswer(RuntimeException("maxAgentIterations reached"), 503)
         assertTrue(limit.contains("лимиту шагов"), limit)
-        assertTrue(limit.contains("maxAgentIterations=250"), limit)
+        assertTrue(limit.contains("maxAgentIterations=503"), limit)
         assertTrue(limit.contains("не ошибка Endpoint"), limit)
         assertFalse(limit.contains("Проверь Endpoint"), limit)
-        val net = AssistantAgent.failureAnswer(IllegalStateException("HTTP 500"), 250)
+        val net = AssistantAgent.failureAnswer(IllegalStateException("HTTP 500"), 503)
         assertTrue(net.contains("Не удалось получить ответ от модели"), net)
     }
 
     @Test fun promptsDoNotStateAStaleOrWrongLimit() {
         val prompts = AssistantAgent.DEFAULT_SYSTEM + "\n" + AssistantManual.PROMPT
         for (stale in listOf("36 итерац", "36 шаг", "8 итерац", "8 шаг", "лимит 36", "лимит 8", "maxAgentIterations",
-            "лимит 16 операций", "16 операций на ход", "до 16 операций", "17-й вызов")) {
+            "лимит 16 операций", "16 операций на ход", "до 16 операций", "17-й вызов",
+            "бюджет 500", "500 операций", "из 500", "до 500", "501-й", "лимит 500")) {
             assertFalse(prompts.contains(stale), "prompt states a stale limit: $stale")
         }
         // The manual states the real per-turn device budget, matching AssistantToolSet.
-        assertEquals(AssistantToolSet.DEFAULT_MAX_OPS, 500)
-        assertContains(AssistantManual.PROMPT, "бюджет 500")
-        assertContains(AssistantManual.PROMPT, "500 операций")
-        // Iterations count agent rounds, not individual tool calls: one round may carry several ops.
-        assertTrue(AssistantAgent.DEFAULT_MAX_ITERATIONS >= 250, "agent loop budget must stay raised")
+        assertEquals(AssistantToolSet.DEFAULT_MAX_OPS, 250)
+        assertContains(AssistantManual.PROMPT, "бюджет 250")
+        assertContains(AssistantManual.PROMPT, "250 операций")
+        // Iterations are counted by Koog graph nodes: iterations = 3 + 2*R. One tool call per round
+        // is the slowest case, so the iteration budget must be at least 3 + 2*250 = 503 to make all
+        // 250 operations actually reachable.
+        assertTrue(AssistantAgent.DEFAULT_MAX_ITERATIONS >= 2 * AssistantToolSet.DEFAULT_MAX_OPS + 3,
+            "iteration budget must not cut the user turn off before 250 sequential tool calls")
         assertTrue(AssistantToolSet.DEFAULT_MAX_OPS > 16, "per-turn tool budget must be raised above the old 16")
+        assertFalse(prompts.contains("500"), "stale 500 budget wording in prompt/manual")
     }
 
     @Test fun twelveStepPlanNowFitsTheDefaultLimit() = runBlocking {
@@ -258,6 +266,21 @@ class AssistantAgentTest {
         assertEquals("План из 12 шагов выполнен.", turn.answer)
         assertEquals(12, turn.traces.size)
         assertTrue(turn.traces.all { it.tool == "fm1_wait" && it.result.startsWith("waited") }, turn.traces.joinToString { it.result })
+    }
+
+    @Test fun twoHundredFiftySequentialToolCallsFitThe503IterationBudget() = runBlocking {
+        // Worst case: the model emits exactly one tool call per agent round. With Koog's
+        // SINGLE_RUN_SEQUENTIAL counting iterations = 3 + 2*R, 503 iterations must still allow the
+        // full 250-operation budget to be spent; a 251st call would be refused.
+        val calls = (1..250).map { "fm1_status" to "{}" }
+        val fake = Seq(calls, finalAnswer = "Все 250 операций выполнены.")
+        val device = FakeDevice()
+        val turn = AssistantAgent.runTurn(sessionWithHistory(), "сделай 250 шагов", settings, device, promptExecutor = fake)
+        assertEquals("Все 250 операций выполнены.", turn.answer)
+        assertEquals(250, turn.traces.size, "all 250 sequential tool calls must run within 503 iterations")
+        assertTrue(turn.traces.all { it.tool == "fm1_status" }, turn.traces.joinToString { it.tool })
+        assertTrue(turn.traces.none { it.result.contains("limit reached") }, turn.traces.joinToString { it.result })
+        assertEquals(250, device.snapshotReads, "each of the 250 calls reached the device")
     }
 
     private fun assertRecipeFits(recipe: List<Pair<String, String>>, device: LcpDevice, turn: AssistantTurn, expectedOps: Int) {
@@ -275,7 +298,7 @@ class AssistantAgentTest {
 
     @Test fun minimalTechnoRecipeRunsInBudgetAndStopsAfterLcpUnavailable() = runBlocking {
         // Exact manual route for an empty T1/P1: 16 operations including the leading fm1_status and
-        // fm1_lcp_status. Well over the old 8-iteration limit and within the 250 default + 500-op budget.
+        // fm1_lcp_status. Well over the old 8-iteration limit and within the 503-iteration + 250-op budget.
         val recipe = mutableListOf(
             "fm1_status" to "{}",
             "fm1_lcp_status" to "{}",

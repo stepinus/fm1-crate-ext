@@ -34,11 +34,13 @@ data class AssistantTurn(val answer: String, val traces: List<ToolTrace> = empty
  */
 object AssistantAgent {
     /**
-     * Default agent loop budget per user turn: raised to 250 so a multi-minute track with loops can
-     * be built in one run. The loop counts tool rounds twice; device writes stay under
-     * [AssistantToolSet.DEFAULT_MAX_OPS] (500) per user turn.
+     * Default agent loop budget per user turn, sized to the tool budget: Koog 0.5.4's
+     * singleRunStrategy() = SINGLE_RUN_SEQUENTIAL counts graph nodes, `iterations = 3 + 2*R`, where R
+     * is the number of tool rounds. To make [AssistantToolSet.DEFAULT_MAX_OPS] = 250 sequential
+     * tool calls the real ceiling, 3 + 2*250 = 503 iterations are needed; a smaller iteration
+     * budget would cut the turn off before 250 ops.
      */
-    const val DEFAULT_MAX_ITERATIONS = 250
+    const val DEFAULT_MAX_ITERATIONS = 503
 
     const val DEFAULT_SYSTEM: String =
         "Ты — ассистент FM-1 Crate, встроенного чата приложения для синтезатора FM-1. " +
@@ -82,7 +84,7 @@ object AssistantAgent {
 
     /**
      * Runs one user turn: history from the session, [userText] as the new user message, the FM-1
-     * tools in a fresh [AssistantToolSet] (which also enforces the 500-operation budget). Blocking;
+     * tools in a fresh [AssistantToolSet] (which also enforces the 250-operation budget). Blocking;
      * call off the UI thread. [promptExecutor] is injectable for tests.
      */
     suspend fun runTurn(

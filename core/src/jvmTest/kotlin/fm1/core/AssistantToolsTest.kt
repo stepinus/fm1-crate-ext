@@ -9,7 +9,7 @@ import kotlin.test.assertTrue
 
 /**
  * The FM-1 tool surface against a fake device: name mapping, argument validation, the x0x honesty
- * rules, release semantics, status/events and the 500-operation per-turn budget.
+ * rules, release semantics, status/events and the 250-operation per-turn budget.
  */
 class AssistantToolsTest {
     private class FakeDevice(var fw: Fm1Firmware = Fm1Firmware.LOOM8, var connected: Boolean = true) : AssistantDevice {
@@ -225,20 +225,20 @@ class AssistantToolsTest {
         assertTrue(missing.contains("not found"), missing)
     }
 
-    @Test fun fiveHundredthOperationIsAllowedAndTheFiveHundredFirstIsRefused() = runBlocking {
+    @Test fun twoHundredFiftiethOperationIsAllowedAndTheTwoHundredFiftyFirstIsRefused() = runBlocking {
         val d = FakeDevice()
-        assertEquals(500, AssistantToolSet.DEFAULT_MAX_OPS)
+        assertEquals(250, AssistantToolSet.DEFAULT_MAX_OPS)
         val set = AssistantToolSet(d)
         var last = ""
-        for (i in 1..500) {
+        for (i in 1..250) {
             last = set.status.execute(empty)
             assertFalse(last.contains("limit reached"), "op $i: $last")
             assertEquals(i, d.snapshotReads)
         }
         val refused = set.status.execute(empty)
-        assertEquals("Device operation limit reached (500). Ask the user before continuing.", refused)
-        assertEquals(500, d.snapshotReads, "the refused call must not touch the device")
-        assertEquals(501, set.traces.size, "refusals are still recorded as traces")
+        assertEquals("Device operation limit reached (250). Ask the user before continuing.", refused)
+        assertEquals(250, d.snapshotReads, "the refused call must not touch the device")
+        assertEquals(251, set.traces.size, "refusals are still recorded as traces")
         assertEquals(refused, set.traces.last().result)
 
         // Even connect/status/wait count toward the limit.
