@@ -11,6 +11,22 @@ import fm1.core.AssistantSessionStore
 import fm1.core.AssistantSummarizer
 import fm1.core.AssistantTurn
 import fm1.core.Bank
+import fm1.core.BankDraft
+import fm1.core.BankDraftEditor
+import fm1.core.BankDraftPlan
+import fm1.core.BankDraftSlot
+import fm1.core.BankDraftSummary
+import fm1.core.BankDraftUi
+import fm1.core.toSummary
+import fm1.core.AssistantModelLab
+import fm1.core.BankPackPolicy
+import fm1.core.PackPolicy
+import fm1.core.GeneratedPattern
+import fm1.core.MagentaPattern
+import fm1.core.PatternGenerateRequest
+import fm1.core.AssistantToolSet
+import fm1.core.Fm1TextureGenerateArgs
+import fm1.core.TransportKind
 import fm1.core.BankPackPlan
 import fm1.core.BankSession
 import fm1.core.StagedSample
@@ -94,7 +110,7 @@ data class AssistantUiState(
     val tinyAudioModelReady: Boolean = false,
     val tinyAudioModelMessage: String? = null,
     val tinyAudioModelError: String? = null,
-    /** Drum pack generator (TinyGroovePack): 16 pads generated in the background into the Samples inbox. */
+    /** Drum pack generator (TinyGroovePack): pads generated in the background into the Samples inbox (accumulating). */
     val packBusy: Boolean = false,
     val packDone: Int = 0,
     val packTotal: Int = 0,
@@ -102,8 +118,12 @@ data class AssistantUiState(
     val packSeed: Long = 0,
     val packMessage: String? = null,
     val packError: String? = null,
+    /** Accumulated pack list: several 16-pad generations stay here (16 + 16 = 32), each entry is one staged WAV. */
     val packPads: List<PackPadUi> = emptyList(),
     val packPlaying: String? = null,
+    val packPlayingFile: String? = null,
+    /** Pack policy chosen for applying the pack to the bank draft. */
+    val packPolicy: PackPolicy = PackPolicy.APPEND,
     /** Bluetooth MIDI scan state (FM-1 over BLE). */
     val bleScanning: Boolean = false,
     val bleDevices: List<BleMidiDevice> = emptyList(),
@@ -111,11 +131,41 @@ data class AssistantUiState(
     val bleMessage: String? = null,
     /** Last FM-1 connected over BLE (MAC+name from prefs); enables a "connect again" button. */
     val bleSaved: BleMidiDevice? = null,
-    /** Bank upload plan for the generated pack (nothing is written until confirmPackUpload). */
-    val packPlan: BankPackPlan? = null,
-    val packUploadBusy: Boolean = false,
-    val packUploadMessage: String? = null,
-    val packUploadError: String? = null,
+    // ---- Samples tab: bank draft (32-slot LOOM-8 sample bank) ----
+    /** Reading the bank from FM-1 / building a plan / committing in flight. */
+    val bankLoading: Boolean = false,
+    val bankError: String? = null,
+    val bankMessage: String? = null,
+    /** Current bank draft read from the FM-1 (null before «Прочитать банк»). */
+    val draft: BankDraft? = null,
+    /** Summary of the draft (limits, sizes, diff, warnings); recomputed after every edit. */
+    val draftSummary: BankDraftSummary? = null,
+    val draftError: String? = null,
+    /** Slot index selected for the expandable field editor. */
+    val draftSelected: Int? = null,
+    /** Marked cells (draft slot indices) for the «Заменить выбранные ячейки» pack policy. */
+    val draftMarked: Set<Int> = emptySet(),
+    /** Draft slot index currently previewed through AudioTrack. */
+    val draftPlaying: Int? = null,
+    /** Prepared bank plan from the draft awaiting explicit confirmation (nothing is written yet). */
+    val bankPlanPending: BankDraftPlan? = null,
+    // ---- temporary Models lab tab: Magenta patterns + TinyAudio-MF / Stable Audio 3 textures ----
+    val magentaPattern: GeneratedPattern? = null,
+    val patternBusy: Boolean = false,
+    val patternError: String? = null,
+    val patternMessage: String? = null,
+    val patternApplyBusy: Boolean = false,
+    /** Plan JSON of confirm=false (what will change on the chosen drum track). */
+    val patternApplyPlan: String? = null,
+    val patternApplyResult: String? = null,
+    val patternApplyError: String? = null,
+    val patternTrack: Int = 0,
+    val textureBusy: Boolean = false,
+    val textureError: String? = null,
+    val textureMessage: String? = null,
+    val textureFile: String? = null,
+    val texturePath: String? = null,
+    val modelsPlaying: String? = null,
 )
 
 /** One pad of the generated pack as shown in the UI (file name inside the Samples inbox). */
@@ -823,11 +873,12 @@ class AssistantManager(
         }
     }
 
-    /**
-     * Generates a tinygroove drum pack in the background into the Samples inbox (all 16 categories
-     * by default, or one category to regenerate a single pad). Never blocks the UI: progress goes
-     * through [AssistantUiState.packDone]/[packTotal]/[packCurrent]. Previous files of the same
-     * categories that this generator produced are removed first; other inbox files are untouched.
+/**
+     * Generates tinygroove pads into the Samples inbox in the background. A full 16-pad pack is
+     * APPENDED to the accumulated pack list (16 + 16 = 32, several generations stay); previous
+     * `pack_*.wav` files are never deleted or overwritten (a name collision gets `_2`, `_3`, ...).
+     * Regenerating a single pad ([categories] = one category) replaces its entry in the list (or
+     * appends it when the category is not there yet). Progress: [AssistantUiState.packDone]/[packTotal]/[packCurrent].
      */
     fun generatePack(
         seed: Long,
@@ -841,11 +892,6 @@ class AssistantManager(
         val cats = if (categories.isEmpty()) TinyGrooveCatalog.CATEGORIES else categories.filter { it in TinyGrooveCatalog.CATEGORIES }
         if (cats.isEmpty()) return
         val full = cats.size == TinyGrooveCatalog.CATEGORIES.size
-        val prevFiles = _state.value.packPads
-            .filter { it.category in cats }
-            .mapNotNull { it.file }
-            .filter { it.startsWith("pack_") }
-            .toSet()
         _state.update {
             it.copy(
                 packBusy = true,
@@ -855,11 +901,6 @@ class AssistantManager(
                 packSeed = seed,
                 packError = null,
                 packMessage = "Генерация пака: 0/${cats.size}…",
-                packPads = if (full) emptyList() else it.packPads,
-                packPlan = null,
-                packUploadError = null,
-                packUploadMessage = null,
-                packPlaying = if (full) null else it.packPlaying,
             )
         }
         packJob = work.launch {
@@ -876,7 +917,6 @@ class AssistantManager(
                     return@launch
                 }
                 val result = withContext(Dispatchers.IO) {
-                    if (prevFiles.isNotEmpty()) for (n in prevFiles) runCatching { File(samplesInbox, n).delete() }
                     TinyGroovePack.generatePack(
                         generator = tinyGroove,
                         outDir = samplesInbox,
@@ -895,16 +935,26 @@ class AssistantManager(
                 }
                 val mapped = result.pads.map { PackPadUi(it.category, it.ok, it.file?.name, it.sizeBytes, it.error) }
                 val failed = result.pads.count { !it.ok }
+                var totalInPack = 0
                 _state.update { cur ->
-                    val merged = if (full) mapped else {
-                        val byCat = (cur.packPads.filterNot { it.category in cats } + mapped).associateBy { it.category }
-                        TinyGrooveCatalog.CATEGORIES.mapNotNull { byCat[it] }
+                    val merged = if (full) {
+                        // Several generations accumulate: previous pack files and entries stay.
+                        cur.packPads + mapped
+                    } else {
+                        // Regenerating one pad replaces its entry in the list (the newest one for that category).
+                        val list = cur.packPads.toMutableList()
+                        for (p in mapped) {
+                            val idx = list.indexOfLast { it.category == p.category }
+                            if (idx >= 0 && p.ok) list[idx] = p else list.add(p)
+                        }
+                        list
                     }
+                    totalInPack = merged.size
                     cur.copy(
                         packBusy = false,
                         packCurrent = null,
                         packPads = merged,
-                        packMessage = "Готово: ${result.okCount}/${result.pads.size} пэдов, ${result.totalBytes / 1024} КБ" +
+                        packMessage = "Готово: ${result.okCount}/${result.pads.size} пэдов, ${result.totalBytes / 1024} КБ; в паке $totalInPack сэмплов" +
                             if (failed > 0) ", ошибок: $failed" else "",
                         packError = if (result.okCount == 0) result.pads.firstOrNull()?.error ?: "Не удалось сгенерировать ни одного пэда" else null,
                     )
@@ -924,122 +974,459 @@ class AssistantManager(
         }
     }
 
-    /** Plays or stops one generated pad (1 s, 22.05 kHz mono) through AudioTrack. */
-    fun playPackPad(category: String) {
-        val file = _state.value.packPads.firstOrNull { it.category == category && it.ok && it.file != null }?.file ?: return
-        if (_state.value.packPlaying == category) {
-            stopPackPad()
-            return
-        }
-        stopPackPad()
-        val pcm = PackAudio.readWav(File(samplesInbox, file))
-        if (pcm == null) {
-            _state.update { it.copy(packError = "Не удалось прочитать WAV $file") }
-            return
-        }
-        val track = runCatching { PackAudio.newTrack(pcm) }.getOrNull()
-        if (track == null) {
-            _state.update { it.copy(packError = "AudioTrack недоступен на этом устройстве") }
-            return
-        }
-        packTrack = track
-        _state.update { it.copy(packPlaying = category) }
-        packPlayJob = work.launch {
-            try {
-                runCatching { track.play() }
-                delay((pcm.samples.size * 1000L / pcm.rate) + 150)
-            } finally {
-                if (packTrack === track) packTrack = null
-                runCatching { track.stop() }
-                runCatching { track.release() }
-                _state.update { cur -> if (cur.packPlaying == category) cur.copy(packPlaying = null) else cur }
+    /** Moves a pack entry up ([delta] = -1) or down (+1); the order here is the order applied to the bank. */
+    fun movePackPad(index: Int, delta: Int) {
+        _state.update { cur ->
+            val to = index + delta
+            if (index !in cur.packPads.indices || to !in cur.packPads.indices) cur
+            else {
+                val l = cur.packPads.toMutableList()
+                val p = l.removeAt(index)
+                l.add(to, p)
+                cur.copy(packPads = l, packMessage = "Порядок пака изменён: ${cur.packPads.size} сэмплов")
             }
         }
     }
 
-    /** Stops any pad preview that is playing. */
-    fun stopPackPad() {
-        packPlayJob?.cancel()
-        packPlayJob = null
-        val t = packTrack
-        packTrack = null
+    /** Removes one entry from the pack list (its generated `pack_*.wav` file is deleted from the inbox). */
+    fun removePackPad(index: Int) {
+        val cur = _state.value
+        val pad = cur.packPads.getOrNull(index) ?: return
+        val next = cur.packPads.filterIndexed { i, _ -> i != index }
+        _state.update { it.copy(packPads = next, packError = null, packMessage = "Удалён из пака: ${pad.file ?: pad.category} (в паке ${next.size})") }
+        val f = pad.file
+        if (f != null && f.startsWith("pack_")) {
+            work.launch {
+                withContext(Dispatchers.IO) { runCatching { File(samplesInbox, f).delete() } }
+                refreshStaged()
+            }
+        }
+    }
+
+    /** Empties the pack list and deletes its generated `pack_*.wav` files from the inbox. */
+    fun clearPack() {
+        val cur = _state.value
+        val files = cur.packPads.mapNotNull { it.file }.filter { it.startsWith("pack_") }
+        stopPreview()
+        _state.update {
+            it.copy(
+                packPads = emptyList(), packError = null,
+                packMessage = if (files.isEmpty()) "Пак пуст" else "Пак очищен: удалено ${files.size} файлов, в паке 0 сэмплов",
+            )
+        }
+        if (files.isNotEmpty()) {
+            work.launch {
+                withContext(Dispatchers.IO) { for (f in files) runCatching { File(samplesInbox, f).delete() } }
+                refreshStaged()
+            }
+        }
+    }
+
+    /** Plays/stops the newest generated pad of a category (4×4 grid preview). */
+    fun playPackPad(category: String) {
+        val pad = _state.value.packPads.lastOrNull { it.category == category && it.ok && it.file != null } ?: return
+        playPackFile(pad.file!!, category)
+    }
+
+    /** Plays/stops one staged WAV of the pack (pack list rows); [category] is optional for the playing flag. */
+    fun playPackFile(file: String, category: String? = null) {
+        val st = _state.value
+        val cat = category ?: st.packPads.firstOrNull { it.file == file }?.category ?: "sample"
+        val key = "pad:$cat|$file"
+        if (previewKey == key) {
+            stopPreview()
+            return
+        }
+        work.launch {
+            val pcm = withContext(Dispatchers.IO) { PackAudio.readWav(File(samplesInbox, file)) }
+            if (pcm == null) {
+                _state.update { it.copy(packError = "Не удалось прочитать WAV $file (нужен 16-bit mono)") }
+                return@launch
+            }
+            playPcm(key, pcm) { msg -> _state.update { it.copy(packError = msg) } }
+        }
+    }
+
+    /** Stops any preview that is playing (pack pad, draft slot or generated texture). */
+    fun stopPackPad() = stopPreview()
+
+    // ---- single preview channel: one AudioTrack at a time for pack pads, draft slots and textures ----
+
+    @Volatile private var previewKey: String? = null
+    private var previewTrack: AudioTrack? = null
+    private var previewJob: kotlinx.coroutines.Job? = null
+
+    private fun stopPreview() {
+        previewJob?.cancel()
+        previewJob = null
+        val t = previewTrack
+        previewTrack = null
+        previewKey = null
         if (t != null) {
             runCatching { t.stop() }
             runCatching { t.release() }
         }
-        _state.update { if (it.packPlaying != null) it.copy(packPlaying = null) else it }
+        _state.update { cur ->
+            if (cur.packPlaying != null || cur.packPlayingFile != null || cur.draftPlaying != null || cur.modelsPlaying != null)
+                cur.copy(packPlaying = null, packPlayingFile = null, draftPlaying = null, modelsPlaying = null)
+            else cur
+        }
     }
 
-    /**
-     * Builds a bank plan that adds the generated pack on top of the current FM-1 bank using the
-     * existing staged-inbox → plan → commit pipeline. Nothing is written here; the plan summary is
-     * shown for confirmation. Not connected / does not fit → honest error.
-     */
-    fun preparePackUpload() {
-        if (_state.value.packUploadBusy) return
-        val files = _state.value.packPads.filter { it.ok && it.file != null }.map { it.file!! }
-        if (files.isEmpty()) {
-            _state.update { it.copy(packUploadError = "Сначала сгенерируй пак: в Samples inbox нет готовых WAV", packPlan = null) }
+    private fun playPcm(key: String, pcm: PackAudio.Pcm, fail: (String) -> Unit) {
+        stopPreview()
+        val track = runCatching { PackAudio.newTrack(pcm) }.getOrNull()
+        if (track == null) {
+            fail("AudioTrack недоступен на этом устройстве")
             return
         }
-        if (!_state.value.device.connected) {
-            _state.update {
-                it.copy(
-                    packPlan = null, packUploadMessage = null,
-                    packUploadError = "FM-1 не подключён: подключи его по USB (кнопка Connect в Assistant / колонке FM-1) и повтори",
+        previewTrack = track
+        previewKey = key
+        _state.update { cur ->
+            when {
+                key.startsWith("slot:") -> cur.copy(
+                    draftPlaying = key.removePrefix("slot:").toIntOrNull(),
+                    packPlaying = null, packPlayingFile = null, modelsPlaying = null,
                 )
+                key.startsWith("models:") -> cur.copy(
+                    modelsPlaying = key.removePrefix("models:"),
+                    packPlaying = null, packPlayingFile = null, draftPlaying = null,
+                )
+                key.startsWith("pad:") -> {
+                    val body = key.removePrefix("pad:")
+                    cur.copy(
+                        packPlaying = body.substringBefore("|"),
+                        packPlayingFile = body.substringAfter("|", ""),
+                        draftPlaying = null, modelsPlaying = null,
+                    )
+                }
+                else -> cur
             }
+        }
+        previewJob = work.launch {
+            try {
+                runCatching { track.play() }
+                delay((pcm.samples.size * 1000L / pcm.rate.coerceAtLeast(1)).coerceAtLeast(40L) + 150L)
+            } finally {
+                if (previewTrack === track) {
+                    previewTrack = null
+                    runCatching { track.stop() }
+                    runCatching { track.release() }
+                    if (previewKey == key) {
+                        previewKey = null
+                        _state.update { cur -> cur.copy(packPlaying = null, packPlayingFile = null, draftPlaying = null, modelsPlaying = null) }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Decodes one draft slot for preview: KEPT via IMA ADCPM (wavetable is not playable), NEW from its staged WAV. */
+    private fun decodeSlotPcm(slot: BankDraftSlot): PackAudio.Pcm? {
+        if (slot.kind == BankDraftSlot.Kind.KEPT) {
+            val o = slot.original ?: return null
+            if (Bank.isWt(o)) return null
+            val rate = slot.rate ?: o.rate ?: 22050
+            val ints = Bank.imaDecode(o.adpcm, o.n)
+            return PackAudio.Pcm(rate, ShortArray(ints.size) { ints[it].coerceIn(-32768, 32767).toShort() })
+        }
+        val name = slot.file ?: return null
+        val f = File(samplesInbox, name)
+        if (!f.isFile) return null
+        val w = Bank.readWav(f.readBytes())
+        val target = slot.rate ?: w.rate.let { if (it in Bank.RATES.toList()) it else 22050 }
+        val ar = Bank.atRate(w.x, w.rate, w.loop, target)
+        return PackAudio.Pcm(target, ShortArray(ar.s.size) { ar.s[it].coerceIn(-32768, 32767).toShort() })
+    }
+
+    // ---- Samples tab: bank draft (read → edit → plan → confirm → commit through the shared BankPlanStore) ----
+
+    private val draftGen = java.util.concurrent.atomic.AtomicLong(0)
+    private var draftBuildJob: kotlinx.coroutines.Job? = null
+
+    private fun draftSession() = BankSession(controller, samplesInbox)
+
+    private fun draftErrText(e: Throwable): String = when (e) {
+        is Bank.BankError -> e.message ?: "ошибка драфта"
+        else -> (e.message ?: e::class.simpleName ?: "ошибка").take(300)
+    }
+
+    /** Honest bank error hint: not connected / USB-only / slot limit / too long / bank changed since load. */
+    private fun bankHint(e: Throwable): String {
+        val raw = e.message ?: e::class.simpleName ?: "ошибка"
+        return when {
+            raw.contains("Bluetooth MIDI") || raw.contains("BLE_BANK", true) ->
+                "Банк сэмплов недоступен по Bluetooth MIDI — подключи FM-1 по USB и повтори. ($raw)"
+            raw.contains("not connected", true) || raw.contains("не подключ") ->
+                "FM-1 не подключён: подключи его по USB и повтори. ($raw)"
+            raw.contains("too long", true) ->
+                "Не помещается в банк FM-1: $raw. Удали ненужные слоты или уменьши качество (rate)."
+            raw.contains("изменился с момента") || raw.contains("нечего записывать") || raw.contains("лимит") -> raw
+            raw.contains("LOOM-8") -> raw
+            else -> raw.take(300)
+        }
+    }
+
+    private fun usbBankGuard(): String? {
+        val st = _state.value
+        return when {
+            !st.device.connected -> "FM-1 не подключён: подключи его по USB (кнопка Connect в Assistant или на вкладке FM-1). Чтение и запись банка — только по USB-MIDI."
+            controller.kind == TransportKind.BLE_MIDI -> "Банк сэмплов недоступен по Bluetooth MIDI — подключи FM-1 по USB и повтори."
+            else -> null
+        }
+    }
+
+    /** Replaces the draft and asynchronously recomputes its summary/diff (decoding WAVs happens off the main thread). */
+    private fun setDraft(newDraft: BankDraft?, message: String? = null) {
+        val gen = draftGen.incrementAndGet()
+        draftBuildJob?.cancel()
+        _state.update { cur ->
+            cur.copy(
+                draft = newDraft,
+                draftSummary = null,
+                draftError = null,
+                draftSelected = newDraft?.let { d ->
+                    cur.draftSelected?.takeIf { it in d.slots.indices }
+                        ?: d.slots.indexOfFirst { it.isOwn }.takeIf { it >= 0 }
+                        ?: d.slots.indices.firstOrNull()
+                },
+                draftMarked = cur.draftMarked.filter { i -> newDraft != null && i in newDraft.slots.indices }.toSet(),
+                bankPlanPending = null,
+                draftPlaying = null,
+                bankMessage = message ?: cur.bankMessage,
+            )
+        }
+        if (newDraft == null) return
+        draftBuildJob = work.launch {
+            val r = runCatching { withContext(Dispatchers.IO) { BankDraftEditor(BankSession(controller, samplesInbox)).buildCandidate(newDraft) } }
+            if (draftGen.get() != gen) return@launch
+            r.onSuccess { b ->
+                _state.update { cur -> if (cur.draft === newDraft) cur.copy(draftSummary = b.toSummary(newDraft), draftError = null) else cur }
+            }.onFailure { e ->
+                _state.update { cur -> if (cur.draft === newDraft) cur.copy(draftSummary = null, draftError = draftErrText(e)) else cur }
+            }
+        }
+    }
+
+    /** «Прочитать банк»: reads the current FM-1 sample bank and loads it into a draft (USB only). */
+    fun readBank() {
+        if (_state.value.bankLoading) return
+        val guard = usbBankGuard()
+        if (guard != null) {
+            _state.update { it.copy(bankError = guard, bankMessage = null, bankPlanPending = null) }
             return
         }
-        _state.update { it.copy(packUploadBusy = true, packUploadError = null, packUploadMessage = null, packPlan = null) }
+        _state.update { it.copy(bankLoading = true, bankError = null, bankMessage = "Чтение банка с FM-1…", bankPlanPending = null) }
         work.launch {
             try {
-                val session = BankSession(controller, samplesInbox)
-                val plan = session.withBankSession { session.planAddPack(files) }
+                val session = draftSession()
+                val draft = session.withBankSession { BankDraftEditor(session).load() }
+                _state.update { it.copy(bankLoading = false) }
+                setDraft(draft, message = "Банк прочитан: ${draft.slots.size} слотов (своих ${draft.userCount}/${Bank.BANK_N}, factory ${draft.factoryCount})")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _state.update { it.copy(bankLoading = false, bankMessage = null, bankError = bankHint(e)) }
+            }
+        }
+    }
+
+    /** Selects a slot cell for the expandable field editor. */
+    fun draftSelect(index: Int?) {
+        _state.update { it.copy(draftSelected = index, draftError = null) }
+    }
+
+    /** Toggles the checkbox of a cell (target of the «Заменить выбранные ячейки» policy). */
+    fun draftToggleMark(index: Int) {
+        _state.update { cur -> cur.copy(draftMarked = if (index in cur.draftMarked) cur.draftMarked - index else cur.draftMarked + index) }
+    }
+
+    fun draftClearMarks() {
+        _state.update { it.copy(draftMarked = emptySet()) }
+    }
+
+    private fun editDraft(block: (BankDraftEditor, BankDraft) -> BankDraft) {
+        val draft = _state.value.draft
+        if (draft == null) {
+            _state.update { it.copy(draftError = "Сначала прочитай банк с FM-1 (кнопка «Прочитать банк»)") }
+            return
+        }
+        try {
+            val ed = BankDraftEditor(BankSession(controller, samplesInbox))
+            setDraft(block(ed, draft))
+        } catch (e: Throwable) {
+            _state.update { it.copy(draftError = draftErrText(e)) }
+        }
+    }
+
+    /** Patches header metadata of the draft slot (name ≤ 11 chars, root 0..127, bars 0..16, rate 0=auto, loop, slices). */
+    fun draftPatch(
+        index: Int,
+        name: String? = null,
+        root: Int? = null,
+        bars: Int? = null,
+        rate: Int? = null,
+        loop: IntArray? = null,
+        cuts: IntArray? = null,
+    ) = editDraft { ed, d -> ed.patchSlot(d, index, name = name?.take(Bank.NAME_MAX), root = root, bars = bars, loop = loop, rate = rate, cuts = cuts) }
+
+    /** Removes the slot at [index]; following slots shift down (renumbered on build). */
+    fun draftRemove(index: Int) = editDraft { ed, d -> ed.removeSlot(d, index) }
+
+    /** Moves the draft slot at [index] by [delta] (+1 down / -1 up). */
+    fun draftMove(index: Int, delta: Int) = editDraft { ed, d ->
+        val to = (index + delta).coerceIn(0, d.slots.size - 1)
+        if (to == index) d else ed.moveSlot(d, index, to)
+    }
+
+    /** Replaces the slot's audio with a staged WAV name from the Samples inbox. */
+    fun draftReplaceFile(index: Int, file: String, allowFactory: Boolean = false) =
+        editDraft { ed, d -> ed.replaceSlot(d, index, file, allowFactoryReplace = allowFactory) }
+
+    /** Imports a WAV (SAF OpenDocument) into the Samples inbox and replaces the selected slot with it. */
+    fun draftReplaceFromUri(index: Int, uri: Uri, allowFactory: Boolean = false) {
+        work.launch {
+            try {
+                val f = withContext(Dispatchers.IO) { SampleImport.importToInbox(app, uri, samplesInbox) }
+                refreshStaged()
+                editDraft { ed, d -> ed.replaceSlot(d, index, f.name, allowFactoryReplace = allowFactory) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _state.update { it.copy(draftError = "Не удалось импортировать WAV: ${(e.message ?: e::class.simpleName ?: "ошибка").take(200)}") }
+            }
+        }
+    }
+
+    /** Play/Stop a draft slot through AudioTrack (KEPT: ADPCM decode; NEW: staged WAV via decoder). */
+    fun playDraftSlot(index: Int) {
+        val st = _state.value
+        val slot = st.draft?.slots?.getOrNull(index) ?: return
+        val key = "slot:$index"
+        if (previewKey == key) {
+            stopPreview()
+            return
+        }
+        work.launch {
+            val pcm = withContext(Dispatchers.IO) { runCatching { decodeSlotPcm(slot) }.getOrNull() }
+            if (pcm == null) {
+                _state.update {
+                    it.copy(draftError = if (slot.isWavetable) "Wavetable-слот «${slot.name}» не воспроизводится как обычный сэмпл" else "Не удалось прочитать сэмпл «${slot.name}» для превью")
+                }
+                return@launch
+            }
+            playPcm(key, pcm) { msg -> _state.update { it.copy(draftError = msg) } }
+        }
+    }
+
+    fun setPackPolicy(p: PackPolicy) {
+        _state.update { it.copy(packPolicy = p) }
+    }
+
+    /** Applies the accumulated pack to the draft with [AssistantUiState.packPolicy] (pure draft edit, no device I/O). */
+    fun applyPackToDraft() {
+        val st = _state.value
+        val draft = st.draft
+        if (draft == null) {
+            _state.update { it.copy(bankError = "Сначала прочитай банк с FM-1 («Прочитать банк») — политика применяется к текущему банку.", bankMessage = null) }
+            return
+        }
+        val files = st.packPads.filter { it.ok && it.file != null }.map { it.file!! }
+        if (files.isEmpty()) {
+            _state.update { it.copy(draftError = "Пак пуст: сгенерируй сэмплы tinygroove («Сгенерировать пак»)") }
+            return
+        }
+        try {
+            val ed = BankDraftEditor(BankSession(controller, samplesInbox))
+            val next = BankPackPolicy.apply(ed, draft, files, st.packPolicy, st.draftMarked)
+            val label = when (st.packPolicy) {
+                PackPolicy.APPEND -> "Дописать в конец"
+                PackPolicy.REPLACE_SELECTED -> "Заменить выбранные ячейки"
+                PackPolicy.REPLACE_ALL -> "Заменить весь банк этим паком"
+            }
+            setDraft(next, message = "Пак (${files.size} сэмплов) применён к драфту: $label. Проверь diff и нажми «Записать на FM-1».")
+        } catch (e: Throwable) {
+            _state.update { it.copy(draftError = draftErrText(e)) }
+        }
+    }
+
+    /** «Записать на FM-1»: builds a one-time plan from the draft for confirmation (nothing is written yet). */
+    fun prepareDraftPlan() {
+        val st = _state.value
+        if (st.bankLoading) return
+        val draft = st.draft
+        if (draft == null) {
+            _state.update { it.copy(bankError = "Сначала прочитай банк с FM-1 (кнопка «Прочитать банк»)") }
+            return
+        }
+        val guard = usbBankGuard()
+        if (guard != null) {
+            _state.update { it.copy(bankError = guard, bankMessage = null) }
+            return
+        }
+        val sum = st.draftSummary
+        if (sum == null) {
+            _state.update { it.copy(bankError = "Подожди, идёт пересчёт драфта…") }
+            return
+        }
+        if (sum.tooLong != null) {
+            _state.update { it.copy(bankError = "Драфт не помещается в банк FM-1: ${sum.tooLong}") }
+            return
+        }
+        if (!sum.changed) {
+            _state.update { it.copy(bankError = null, bankMessage = "Драфт не отличается от банка на FM-1 — записывать нечего") }
+            return
+        }
+        _state.update { it.copy(bankLoading = true, bankError = null, bankPlanPending = null, bankMessage = "Построение плана банка…") }
+        work.launch {
+            try {
+                val session = draftSession()
+                val plan = session.withBankSession { BankDraftEditor(session).planFromDraft(draft) }
                 _state.update {
                     it.copy(
-                        packUploadBusy = false,
-                        packPlan = plan,
-                        packUploadMessage = "План готов: ${plan.samples} слотов (своих ${plan.userSamples}/${Bank.BANK_N}, factory ${plan.factorySamples}), " +
-                            "данные ${plan.dataBytes / 1024} КБ, свободно ${plan.freeBytes / 1024} КБ, rate ${plan.chosenRate} Гц. Ничего не записано — подтверди загрузку.",
+                        bankLoading = false,
+                        bankPlanPending = plan,
+                        bankMessage = "План готов: ${plan.samples} слотов (своих ${plan.userSamples}/${Bank.BANK_N}, factory ${plan.factorySamples}), " +
+                            "данные ${plan.dataBytes / 1024} КБ, свободно ${plan.freeBytes / 1024} КБ, rate ${plan.chosenRate} Гц. Ничего не записано — подтверди запись.",
                     )
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                val raw = e.message ?: e::class.simpleName ?: "ошибка"
-                val hint = when {
-                    raw.contains("too long", true) || raw.contains("не помещ") ->
-                        "Пак не помещается в банк FM-1: $raw. Освободи слоты в банке (fm1_bank_read / fm1_bank_plan_remove_sample) или сгенерируй меньше пэдов."
-                    raw.contains("samples in the bank") ->
-                        "В банке FM-1 занято 32 своих слота (максимум 32 + 13 factory): пак не помещается. Удали ненужные слоты и повтори. ($raw)"
-                    raw.contains("not connected", true) || raw.contains("fm1_connect") || raw.contains("not connected") ->
-                        "FM-1 не подключён: $raw. Подключи FM-1 по USB и повтори."
-                    else -> "Не удалось построить план загрузки пака: $raw"
-                }
-                _state.update { it.copy(packUploadBusy = false, packUploadError = hint) }
+                _state.update { it.copy(bankLoading = false, bankMessage = null, bankError = bankHint(e)) }
             }
         }
     }
 
-    /** Commits the prepared pack plan: rewrites the whole FM-1 bank and reads it back to verify. */
-    fun confirmPackUpload() {
-        val plan = _state.value.packPlan ?: return
-        if (_state.value.packUploadBusy) return
-        _state.update { it.copy(packUploadBusy = true, packUploadError = null, packUploadMessage = "Запись банка на FM-1…") }
+    /**
+     * Confirms the pending draft plan: commits the whole bank image through the shared
+     * [fm1.core.BankPlanStore] (a fresh BankSession can commit a plan built by another session),
+     * reads the bank back and reloads the draft. Keeps the plan for retry on failure.
+     */
+    fun confirmDraftPlan() {
+        val st = _state.value
+        val plan = st.bankPlanPending ?: return
+        if (st.bankLoading) return
+        _state.update { it.copy(bankLoading = true, bankError = null, bankMessage = "Запись банка на FM-1…") }
         work.launch {
             try {
-                val session = BankSession(controller, samplesInbox)
+                val session = draftSession()
                 val out = session.withBankSession { session.commit(plan.planId, confirm = true) }
                 val ok = out.contains("\"ok\":true")
                 val msg = Regex("\"message\":\"([^\"]*)\"").find(out)?.groupValues?.get(1).orEmpty()
-                _state.update {
-                    it.copy(
-                        packUploadBusy = false,
-                        packPlan = if (ok) null else it.packPlan,
-                        packUploadMessage = if (ok) "Банк записан и перечитан: ${plan.samples} слотов. ${msg.take(200)}" else null,
-                        packUploadError = if (ok) null else "Запись банка не удалась: ${msg.ifBlank { out.take(240) }}",
-                    )
+                if (ok) {
+                    val fresh = runCatching { session.withBankSession { BankDraftEditor(session).load() } }.getOrNull()
+                    _state.update { it.copy(bankLoading = false, bankPlanPending = null, bankError = null) }
+                    val note = "Банк записан и перечитан: ${plan.samples} слотов. ${msg.take(200)}".trim()
+                    if (fresh != null) setDraft(fresh, message = note) else _state.update { it.copy(bankMessage = note) }
+                } else {
+                    _state.update {
+                        it.copy(
+                            bankLoading = false, bankMessage = null,
+                            bankError = "Запись банка не удалась: ${msg.ifBlank { out.take(240) }}. План сохранён — можно повторить; " +
+                                "банк на FM-1 мог остаться невалидным/пустым — не выключай питание.",
+                        )
+                    }
                 }
                 refreshStaged()
             } catch (e: CancellationException) {
@@ -1047,8 +1434,8 @@ class AssistantManager(
             } catch (e: Throwable) {
                 _state.update {
                     it.copy(
-                        packUploadBusy = false,
-                        packUploadError = "Запись банка оборвалась: ${(e.message ?: e::class.simpleName ?: "ошибка").take(240)}. " +
+                        bankLoading = false, bankMessage = null,
+                        bankError = "Запись банка оборвалась: ${(e.message ?: e::class.simpleName ?: "ошибка").take(240)}. " +
                             "Банк на FM-1 мог остаться невалидным/пустым — не выключай питание и повтори загрузку целиком.",
                     )
                 }
@@ -1056,13 +1443,236 @@ class AssistantManager(
         }
     }
 
-    /** Drops the prepared pack plan without writing anything to the device. */
-    fun cancelPackPlan() {
-        val plan = _state.value.packPlan ?: return
-        _state.update {
-            it.copy(packPlan = null, packUploadError = null, packUploadMessage = "План отменён: на устройство ничего не записано")
+    /** Drops the pending draft plan without writing anything to the device. */
+    fun cancelDraftPlan() {
+        val plan = _state.value.bankPlanPending ?: return
+        _state.update { it.copy(bankPlanPending = null, bankError = null, bankMessage = "План отменён: на устройство ничего не записано") }
+        work.launch {
+            withContext(Dispatchers.IO) { runCatching { BankSession(controller, samplesInbox).abort(plan.planId) } }
         }
-        work.launch { runCatching { BankSession(controller, samplesInbox).abort(plan.planId) } }
+    }
+
+    // ---- temporary Models lab tab: Magenta patterns (WebView/TF.js) + TinyAudio-MF / Stable Audio 3 textures ----
+
+    /** Generates a 16-step drum pattern with the on-device Magenta engine and stores it in [GeneratedPatternStore]. */
+    fun generateMagentaPattern(style: String, bars: Int, seed: Long) {
+        if (_state.value.patternBusy) return
+        val styleKey = MagentaPattern.styleOf(style)
+        if (styleKey == null) {
+            _state.update { it.copy(patternError = "неизвестный style '$style'. Допустимые: ${MagentaPattern.STYLES.keys.joinToString(", ")}") }
+            return
+        }
+        if (bars !in 1..MagentaPattern.GENERATED_BARS) {
+            _state.update { it.copy(patternError = "bars должен быть 1 или 2, получено $bars") }
+            return
+        }
+        _state.update {
+            it.copy(
+                patternBusy = true, patternError = null, patternMessage = "Генерация паттерна Magenta ($styleKey, bars $bars, seed $seed)…",
+                patternApplyPlan = null, patternApplyResult = null, patternApplyError = null,
+            )
+        }
+        work.launch {
+            try {
+                val ready = withContext(Dispatchers.IO) { runCatching { magentaModelStore.ready() }.getOrDefault(false) }
+                if (!ready) {
+                    _state.update {
+                        it.copy(
+                            patternBusy = false, patternMessage = null,
+                            patternError = "Модель Magenta drums не скачана (${MagentaManifest.SIZE_LABEL}). Скачай её в Settings → Assistant → Генеративные модели → «Скачать Magenta drums» и повтори.",
+                        )
+                    }
+                    return@launch
+                }
+                val temperature = MagentaPattern.STYLES.getValue(styleKey)
+                val res = magentaEngine.generate(PatternGenerateRequest(style = styleKey, temperature = temperature, bars = bars, seed = seed))
+                if (!res.ok) {
+                    _state.update { it.copy(patternBusy = false, patternMessage = null, patternError = "Генерация паттерна не удалась: ${res.error?.take(400)?.ifBlank { null } ?: "генератор вернул ошибку"}") }
+                    return@launch
+                }
+                val missing = MagentaPattern.CLASSES.filter { it !in res.masks }
+                if (missing.isNotEmpty()) {
+                    _state.update { it.copy(patternBusy = false, patternMessage = null, patternError = "Генерация паттерна не удалась: генератор не вернул классы ${missing.joinToString(", ")}") }
+                    return@launch
+                }
+                val masks = MagentaPattern.CLASSES.associateWith { (res.masks[it] ?: 0) and 0xFFFF }
+                val id = patternStore.newId()
+                val pattern = GeneratedPattern(
+                    id = id, style = styleKey, temperature = temperature, bars = bars, seed = seed,
+                    masks = masks, seedNote = res.seedNote, createdAt = System.currentTimeMillis(),
+                )
+                if (!patternStore.save(pattern)) {
+                    _state.update { it.copy(patternBusy = false, patternMessage = null, patternError = "Генерация паттерна не удалась: не удалось сохранить шаблон $id. Проверь свободное место и повтори.") }
+                    return@launch
+                }
+                _state.update {
+                    it.copy(
+                        patternBusy = false, magentaPattern = pattern, patternError = null,
+                        patternMessage = "Паттерн $id готов: ${MagentaPattern.totalOn(masks)} шагов ON из 16 · стиль $styleKey, bars $bars, seed $seed",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _state.update { it.copy(patternBusy = false, patternMessage = null, patternError = "Генерация паттерна не удалась: ${(e.message ?: e::class.simpleName ?: "ошибка").take(300)}") }
+            }
+        }
+    }
+
+    private fun jsonString(json: String, key: String): String? =
+        Regex("\"" + Regex.escape(key) + "\":\"((?:[^\"\\\\]|\\\\.)*)\"").find(json)?.groupValues?.get(1)
+
+    private fun jsonInt(json: String, key: String): Int? =
+        Regex("\"" + Regex.escape(key) + "\":(\\d+)").find(json)?.groupValues?.get(1)?.toIntOrNull()
+
+    /** Human summary of the confirm=false plan JSON (9 class masks as x/. rows + target track). */
+    private fun summarizePatternPlan(json: String): String {
+        val trk = jsonInt(json, "trk") ?: _state.value.patternTrack
+        val on = jsonInt(json, "stepsOn") ?: 0
+        val rows = MagentaPattern.CLASSES.joinToString("\n") { c ->
+            val m = Regex("\"" + Regex.escape(c) + "\":\\[([01,]+)\\]").find(json)?.groupValues?.get(1) ?: return@joinToString ""
+            c.padEnd(11) + m.split(',').joinToString("") { if (it.trim() == "1") "x" else "." }
+        }.trim()
+        return "План (confirm=false, ничего не отправлено): трек T${trk + 1}, шагов ON: $on/16\n$rows\n" +
+            "При подтверждении переключатся только отличающиеся drum-шаги звуков кита на этом треке (страница 0, шаги 0..15)."
+    }
+
+    private fun summarizePatternResult(json: String): String {
+        val status = jsonString(json, "status") ?: if (json.contains("\"ok\":true")) "applied" else "error"
+        val trk = jsonInt(json, "trk") ?: _state.value.patternTrack
+        val toggles = jsonInt(json, "togglesSent")
+        val msg = jsonString(json, "message") ?: jsonString(json, "error") ?: ""
+        return "Статус: $status · трек T${trk + 1}" + (toggles?.let { " · переключено шагов: $it" } ?: "") +
+            if (msg.isNotBlank()) "\n$msg" else ""
+    }
+
+    /** Selects the target drum track 0..7 (T1..T8) for the generated Magenta pattern (state lives in the manager). */
+    fun setPatternTrack(t: Int) {
+        if (t !in 0..7) return
+        _state.update { it.copy(patternTrack = t, patternApplyPlan = null, patternApplyResult = null, patternApplyError = null) }
+    }
+
+    /**
+     * Applies the generated Magenta pattern to drum track [track] (0..7) through the existing
+     * `fm1_template_apply` path: confirm=false returns only the plan; confirm=true toggles the
+     * differing drum steps over LCP and reads them back.
+     */
+    fun applyMagentaPattern(track: Int, confirm: Boolean) {
+        val st = _state.value
+        val p = st.magentaPattern ?: run {
+            _state.update { it.copy(patternApplyError = "Сначала сгенерируй паттерн Magenta") }
+            return
+        }
+        if (st.patternApplyBusy) return
+        if (track !in 0..7) {
+            _state.update { it.copy(patternApplyError = "Трек должен быть 0..7 (T1..T8), получено $track") }
+            return
+        }
+        if (confirm && !st.device.connected) {
+            _state.update { it.copy(patternApplyError = "FM-1 не подключён: подключи его (USB или Bluetooth — LCP работает и по BLE) и повтори") }
+            return
+        }
+        _state.update {
+            it.copy(
+                patternApplyBusy = true, patternApplyError = null, patternTrack = track,
+                patternApplyResult = null, patternApplyPlan = if (!confirm) null else it.patternApplyPlan,
+            )
+        }
+        work.launch {
+            try {
+                val set = AssistantToolSet(deviceFacade, templates = templates, patternStore = patternStore)
+                val out = AssistantModelLab.applyPattern(set, template = p.id, confirm = confirm, trk = track)
+                if (!confirm) {
+                    _state.update {
+                        it.copy(
+                            patternApplyBusy = false, patternApplyPlan = summarizePatternPlan(out),
+                            patternMessage = "План для T${track + 1} готов (confirm=false): на FM-1 ничего не отправлено. Нажми «Применить», чтобы записать шаги.",
+                        )
+                    }
+                } else {
+                    val ok = out.contains("\"ok\":true")
+                    _state.update {
+                        it.copy(
+                            patternApplyBusy = false, patternApplyResult = summarizePatternResult(out),
+                            patternApplyError = if (ok) null else "Применение к T${track + 1} не удалось: ${jsonString(out, "error") ?: jsonString(out, "message") ?: out.take(240)}",
+                            patternMessage = if (ok) "Паттерн ${p.id} применён к T${track + 1} и перечитан." else it.patternMessage,
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _state.update { it.copy(patternApplyBusy = false, patternApplyError = "Применение паттерна не удалось: ${(e.message ?: e::class.simpleName ?: "ошибка").take(260)}") }
+            }
+        }
+    }
+
+    /**
+     * Generates a one-shot texture via the existing `fm1_texture_generate` tool (TinyAudio-MF local
+     * engine or the Stable Audio 3 cloud provider configured in Settings) into the Samples inbox.
+     */
+    fun generateTexture(prompt: String, durationMs: Int, seed: Long, engine: String) {
+        if (_state.value.textureBusy) return
+        val p = prompt.trim().replace(Regex("\\s+"), " ")
+        if (p.isEmpty()) {
+            _state.update { it.copy(textureError = "Опиши звук (prompt), например «low sub boom»") }
+            return
+        }
+        val eng = engine.trim().lowercase().ifBlank { "auto" }
+        _state.update {
+            it.copy(
+                textureBusy = true, textureError = null, textureMessage = "Генерация текстуры ($eng)…",
+                textureFile = null, texturePath = null,
+            )
+        }
+        work.launch {
+            try {
+                val settings = loadSettings()
+                val localReady = withContext(Dispatchers.IO) { runCatching { tinyAudioModelStore.ready() }.getOrDefault(false) }
+                val set = AssistantToolSet(
+                    deviceFacade, bankInbox = samplesInbox, templates = templates,
+                    textureGenerator = tinyAudioEngine, textureLocalReady = localReady, sfxBackend = buildSfxBackend(settings),
+                )
+                val out = AssistantModelLab.generateTexture(
+                    set, prompt = p, durationMs = durationMs.coerceIn(200, 2000), seed = seed, engine = eng
+                )
+                val ok = out.contains("\"ok\":true")
+                val file = jsonString(out, "file")
+                if (ok && file != null) {
+                    _state.update {
+                        it.copy(
+                            textureBusy = false, textureFile = file, texturePath = jsonString(out, "path"), textureError = null,
+                            textureMessage = "Готово: $file · ${jsonString(out, "durationMs") ?: "?"} мс, engine ${jsonString(out, "engine") ?: eng}, " +
+                                "${jsonString(out, "bytes") ?: "?"} байт · в Samples inbox (файл можно применить в таб Samples)",
+                        )
+                    }
+                    refreshStaged()
+                } else {
+                    _state.update { it.copy(textureBusy = false, textureMessage = null, textureError = out.take(600)) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _state.update { it.copy(textureBusy = false, textureMessage = null, textureError = "Генерация текстуры не удалась: ${(e.message ?: e::class.simpleName ?: "ошибка").take(260)}") }
+            }
+        }
+    }
+
+    /** Plays/stops a staged WAV (e.g. the generated texture) through AudioTrack. */
+    fun playModelsFile(file: String) {
+        val key = "models:$file"
+        if (previewKey == key) {
+            stopPreview()
+            return
+        }
+        work.launch {
+            val pcm = withContext(Dispatchers.IO) { PackAudio.readWav(File(samplesInbox, file)) }
+            if (pcm == null) {
+                _state.update { it.copy(textureError = "Не удалось прочитать WAV $file (нужен 16-bit mono)") }
+                return@launch
+            }
+            playPcm(key, pcm) { msg -> _state.update { it.copy(textureError = msg) } }
+        }
     }
 
     fun setFirmware(fw: Fm1Firmware) {

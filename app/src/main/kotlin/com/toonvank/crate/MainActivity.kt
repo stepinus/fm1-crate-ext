@@ -43,6 +43,8 @@ private val Tab.icon: ImageVector
         Tab.DISCOVER -> Icons.Rounded.Explore
         Tab.QUEUE -> Icons.AutoMirrored.Rounded.PlaylistPlay
         Tab.SCREEN -> Icons.Rounded.Cast
+        Tab.SAMPLES -> Icons.Rounded.GraphicEq
+        Tab.MODELS -> Icons.Rounded.Science
         Tab.ASSISTANT -> Icons.Rounded.ChatBubble
         Tab.UNIT -> Icons.Rounded.Piano
     }
@@ -81,6 +83,8 @@ fun Root(vm: CrateViewModel) {
                             Tab.DISCOVER -> DiscoverScreen(vm, grid)
                             Tab.QUEUE -> LibraryScreen(vm)
                             Tab.SCREEN -> ScreenScreen(vm)
+                            Tab.SAMPLES -> SamplesScreen(vm)
+                            Tab.MODELS -> ModelsScreen(vm)
                             Tab.ASSISTANT -> AssistantScreen(vm)
                             Tab.UNIT -> UnitScreen(vm)
                         }
@@ -91,7 +95,6 @@ fun Root(vm: CrateViewModel) {
                 is Screen.Tutor -> TutorScreen(vm, s.id)
                 Screen.Dig -> DigScreen(vm)
                 Screen.Settings -> SettingsScreen(vm)
-                Screen.Pack -> DrumPackScreen(vm)
             }
         }
         Box(Modifier.fillMaxSize().navigationBarsPadding(), Alignment.BottomCenter) { SnackbarHost(snack) }

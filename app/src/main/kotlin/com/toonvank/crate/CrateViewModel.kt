@@ -34,7 +34,9 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.time.LocalDate
 
-enum class Tab(val label: String) { DISCOVER("Discover"), QUEUE("Library"), SCREEN("Screen"), ASSISTANT("Assistant"), UNIT("My FM-1") }
+enum class Tab(val label: String) {
+    DISCOVER("Discover"), QUEUE("Library"), SCREEN("Screen"), SAMPLES("Samples"), MODELS("Models"), ASSISTANT("Assistant"), UNIT("My FM-1")
+}
 
 /** How the library shows its firmwares: even List rows or Covers in a horizontal row. */
 enum class LibraryView { LIST, COVERS }
@@ -45,7 +47,6 @@ sealed interface Screen {
     data class Tutor(val id: String) : Screen
     data object Dig : Screen
     data object Settings : Screen
-    data object Pack : Screen
 }
 
 const val SOURCES_OFF = "sources_off"

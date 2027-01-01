@@ -437,20 +437,8 @@ class BankDraftEditor(private val session: BankSession) {
                     "(драфт построен на ${draft.base.count} слотах, crc 0x${draft.base.crc.toString(16)}, ${draft.base.dataLen} B; " +
                     "сейчас на FM-1: ${cur.first} слотов, crc 0x${cur.second.toString(16)}, ${cur.third} B)"
             )
-        val warns = ArrayList<String>()
         val d = build.diff
-        if (d.moved.isNotEmpty() || d.removed.isNotEmpty())
-            warns.add("слоты перенумеровываются: номера user 0..N изменятся для сдвинутых слотов (перестановка/удаление меняет нумерацию)")
-        for (r in d.replaced) {
-            if (r.wasFactory) warns.add("factory-слот '${r.oldName}' заменён на '${r.newName}': factory-сэмпл потерян безвозвратно, слот становится своим")
-            if (r.wasWavetable) warns.add("wavetable-слот '${r.oldName}' заменён обычным сэмплом '${r.newName}'")
-        }
-        for (rm in d.removed) if (rm.factory)
-            warns.add("удаляется factory-слот '${rm.name}': его нельзя восстановить из банка (только перепрошивка/пересборка с эталона)")
-        for (s in draft.slots) {
-            if (s.kind == BankDraftSlot.Kind.NEW && s.rate == null && s.srcRate != null && s.srcRate != 22050)
-                warns.add("источник ${s.srcRate} Hz (${s.name}): нужный rate выберет build (AUTO 22050→16000→11025)")
-        }
+        val warns = BankDraftUi.warnings(draft, d).toMutableList()
         if (d.added.isNotEmpty() && draft.userCount > Bank.BANK_N) throw BankError("лимит слотов: ${draft.userCount} > ${Bank.BANK_N}")
         val p = session.mkPlan(
             op = "draft",

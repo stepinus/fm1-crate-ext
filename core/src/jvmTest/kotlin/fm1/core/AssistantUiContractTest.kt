@@ -219,27 +219,92 @@ class AssistantUiContractTest {
         assertTrue(notice.contains("drums_2bar_lokl_small") && notice.contains("NOT in the APK"), "NOTICE says the checkpoint is not in the APK")
     }
 
-    @Test fun drumPackGeneratorScreenAndUploadAreWired() {
-        val screen = source("DrumPackScreen.kt")
+    @Test fun samplesTabBankEditorAndPlanCommitAreWired() {
         val main = source("MainActivity.kt")
         val vm = source("CrateViewModel.kt")
-        val assistant = source("AssistantScreen.kt")
+        val screen = source("SamplesScreen.kt")
         val manager = source("AssistantManager.kt")
+        val assistant = source("AssistantScreen.kt")
+
+        // Separate tab: Tab.SAMPLES exists, has an icon and renders SamplesScreen; the old Screen.Pack entry is gone.
+        assertTrue(Regex("""enum class Tab\([^)]*\)\s*\{[^}]*SAMPLES\("Samples"\)""").containsMatchIn(vm), "Tab.SAMPLES(\"Samples\") exists")
+        assertTrue(main.contains("Tab.SAMPLES"), "Tab.SAMPLES is used in MainActivity")
+        assertTrue(main.contains("Tab.SAMPLES -> Icons.Rounded."), "Tab.SAMPLES has an icon")
+        assertTrue(main.contains("Tab.SAMPLES -> SamplesScreen(vm)"), "SamplesScreen(vm) is rendered for the tab")
+        assertFalse(vm.contains("data object Pack : Screen"), "Screen.Pack is gone")
+        assertFalse(main.contains("DrumPackScreen(vm)"), "DrumPackScreen is no longer rendered")
+        assertFalse(assistant.contains("vm.open(Screen.Pack)"), "Assistant no longer opens the pack generator")
+        assertFalse(assistant.contains("Открыть генератор драм-пака"), "Assistant settings has no pack-generator button")
+        assertFalse(File(appDir, "DrumPackScreen.kt").isFile, "DrumPackScreen.kt is removed (components moved into SamplesScreen)")
+
+        // «Прочитать банк»: read through BankDraftEditor.load in a bank session; honest status for not connected / USB only.
+        assertTrue(screen.contains("\"Прочитать банк\""), "read-bank button exists")
+        assertTrue(screen.contains("vm.assistant.readBank()"), "button calls readBank")
+        assertTrue(manager.contains("fun readBank("), "manager readBank exists")
+        assertTrue(manager.contains("BankDraftEditor(session).load()"), "readBank loads the draft via BankDraftEditor.load")
+        assertTrue(manager.contains("withBankSession { BankDraftEditor(session).load() }"), "load runs inside a bank session")
+        assertTrue(manager.contains("FM-1 не подключён: подключи его по USB"), "not-connected error is honest")
+        assertTrue(manager.contains("недоступен по Bluetooth MIDI — подключи FM-1 по USB"), "USB-only error is honest")
+        assertTrue(manager.contains("TransportKind.BLE_MIDI"), "USB-only guard checks the link kind")
+        assertTrue(manager.contains("controller.kind == TransportKind.BLE_MIDI"), "ble guard compares the link kind")
+
+        // 32 user slots + factory/wavetable: labels user N / factory / table U N, name max 11, facts s/kHz/KB/BPM.
+        assertTrue(screen.contains("BankDraftUi.slotLabel("), "slot labels come from the shared helper (user N / factory / table U N)")
+        assertTrue(manager.contains("BankDraftUi") || screen.contains("BankDraftUi.summaryLine("), "summary line helper is used")
+        assertTrue(screen.contains("slotFactsLine("), "slot facts row exists")
+        assertTrue(screen.contains("кГц") && screen.contains("КБ") && screen.contains("BPM"), "facts show kHz / KB / BPM")
+        assertTrue(screen.contains("Bank.NAME_MAX"), "name field respects the 11-char limit")
+        assertTrue(screen.contains("if (it.length <= Bank.NAME_MAX) eName = it"), "name input is limited to 11 chars")
+        for (act in listOf("vm.assistant.playDraftSlot(", "vm.assistant.draftMove(", "vm.assistant.draftRemove(", "vm.assistant.draftPatch(")) {
+            assertTrue(screen.contains(act), "slot action $act exists")
+        }
+        assertTrue(screen.contains("Icons.Rounded.PlayArrow") && screen.contains("Icons.Rounded.Stop"), "Play/Stop buttons exist")
+        assertTrue(screen.contains("Icons.Rounded.ArrowUpward") && screen.contains("Icons.Rounded.ArrowDownward"), "move up/down buttons exist")
+        assertTrue(screen.contains("Icons.Rounded.Delete"), "Remove button exists")
+        assertTrue(screen.contains("\"Replace\""), "Replace dialog exists")
+        assertTrue(screen.contains("ActivityResultContracts.OpenDocument()"), "Replace can pick a WAV via SAF OpenDocument")
+        assertTrue(screen.contains("draftReplaceFromUri("), "SAF picker feeds draftReplaceFromUri")
+        assertTrue(manager.contains("SampleImport.importToInbox(app, uri, samplesInbox)"), "SAF import goes through SampleImport into the samples inbox")
+        assertTrue(screen.contains("draftReplaceFile("), "Replace from the generated pack exists")
+        assertTrue(screen.contains("draftToggleMark("), "checkbox marking for REPLACE_SELECTED exists")
+        // Expandable fields: Root / Quality(rate auto/32/22/16/11k) / Loop / bars / slices cuts.
+        for (lbl in listOf("\"Root (0..127)\"", "\"Quality (rate)\"", "\"Loop / bars\"", "Slices / cuts")) {
+            assertTrue(screen.contains(lbl), "editor field $lbl exists")
+        }
+        for (r in listOf("\"auto\"", "\"32k\"", "\"22k\"", "\"16k\"", "\"11k\"")) assertTrue(screen.contains(r), "rate option $r exists")
+        assertTrue(screen.contains("draftPatch("), "field apply calls draftPatch")
+        assertTrue(manager.contains("fun draftPatch("), "manager draftPatch exists")
+        assertTrue(manager.contains("ed.patchSlot("), "draftPatch delegates to BankDraftEditor.patchSlot")
+
+        // Summary line + tooLong warning + activity button enabled only when changed and not tooLong.
+        assertTrue(screen.contains("BankDraftUi.summaryLine(sum)"), "summary line is rendered")
+        assertTrue(screen.contains("sum.tooLong != null"), "tooLong warning is surfaced")
+        assertTrue(screen.contains("val canWrite = draft != null && sum != null && sum.changed && sum.tooLong == null"), "write button requires changed and not tooLong")
+        assertTrue(screen.contains("\"Записать на FM-1\""), "write button exists")
+        assertTrue(screen.contains("vm.assistant.prepareDraftPlan()"), "write builds a one-time plan first")
+        assertTrue(screen.contains("vm.assistant.confirmDraftPlan()"), "confirmation commits the plan")
+        assertTrue(screen.contains("vm.assistant.cancelDraftPlan()"), "plan can be cancelled")
+        assertTrue(screen.contains("Подтвердить запись"), "plan card has explicit confirm")
+        assertTrue(screen.contains("ничего не записано"), "plan card says nothing was written")
+        assertTrue(manager.contains("fun prepareDraftPlan(") && manager.contains("fun confirmDraftPlan(") && manager.contains("fun cancelDraftPlan("), "plan/commit/cancel entry points exist")
+        assertTrue(manager.contains("BankDraftEditor(session).planFromDraft(draft)"), "prepareDraftPlan builds the plan via planFromDraft")
+        assertTrue(manager.contains("session.commit(plan.planId, confirm = true)"), "confirmDraftPlan commits through BankSession.commit")
+        assertTrue(manager.contains("fun draftMove(") && manager.contains("ed.moveSlot("), "draftMove delegates to moveSlot")
+        assertTrue(manager.contains("fun draftRemove(") && manager.contains("ed.removeSlot("), "draftRemove delegates to removeSlot")
+        assertTrue(manager.contains("fun draftReplaceFile(") && manager.contains("ed.replaceSlot("), "draftReplaceFile delegates to replaceSlot")
+    }
+
+    @Test fun samplesPackGeneratorAccumulatesAndPackPoliciesAreWired() {
+        val screen = source("SamplesScreen.kt")
+        val manager = source("AssistantManager.kt")
+        val vm = source("CrateViewModel.kt")
         val engine = source("TinyGrooveEngine.kt")
         val packCore = File("../core/src/jvmMain/kotlin/fm1/core/TinyGroovePack.kt").readText()
 
-        // Navigation: Screen.Pack renders DrumPackScreen and is reachable from Assistant and Settings.
-        assertTrue(vm.contains("data object Pack : Screen"), "Screen.Pack exists")
-        assertTrue(main.contains("Screen.Pack -> DrumPackScreen(vm)"), "DrumPackScreen is rendered for Screen.Pack")
-        assertTrue(assistant.contains("vm.open(Screen.Pack)"), "Assistant top bar opens the pack generator")
-        assertTrue(assistant.contains("Открыть генератор драм-пака"), "Settings has an open-pack-generator button")
-        assertTrue(screen.contains("fun DrumPackScreen("), "screen composable exists")
-        // 4x4 grid with all 16 categories and per-pad Play/Stop + status.
+        // 4x4 grid of the 16 tinygroove pads, controls and generate buttons moved from DrumPackScreen.
         for (c in TinyGrooveCatalog.CATEGORIES) assertTrue(screen.contains("\"$c\""), "pad category $c present")
         assertTrue(screen.contains("PACK_LAYOUT") && screen.contains("chunked(4)"), "4x4 grid layout")
         assertTrue(screen.contains("playPackPad("), "per-pad Play/Stop calls playPackPad")
-        assertTrue(screen.contains("Icons.Rounded.PlayArrow") && screen.contains("Icons.Rounded.Stop"), "Play/Stop buttons exist")
-        // Controls: genre/source pickers, prompt/tags field, seed + randomize, 3 sliders + reset, generate.
         assertTrue(screen.contains("Жанр (genre)") && screen.contains("Источник (source / machine)"), "genre/source pickers")
         assertTrue(screen.contains("genre:") && screen.contains("source:"), "tags are built from meta prefixes")
         assertTrue(screen.contains("Теги / описание"), "prompt/tags field")
@@ -250,33 +315,133 @@ class AssistantUiContractTest {
         assertTrue(screen.contains("Сгенерировать пак"), "generate pack button")
         assertTrue(screen.contains("Перегенерировать пэд"), "single-pad regeneration")
         assertTrue(screen.contains("generatePack("), "generate calls the manager")
-        // Model state: status + download when missing.
         assertTrue(screen.contains("Модель tinygroove не скачана"), "missing-model status")
         assertTrue(screen.contains("vm.assistant.downloadModel()"), "download button when model missing")
-        assertTrue(assistant.contains("Проверить модель") && assistant.contains("vm.assistant.checkModel()"), "re-download label replaced by check model")
-        assertFalse(assistant.contains("Скачать tinygroove заново"), "misleading re-download label is gone")
-        // Upload to FM-1 through the existing bank pipeline, with plan preview + honest errors.
-        assertTrue(screen.contains("Загрузить пак на FM-1"), "upload button")
-        assertTrue(screen.contains("vm.assistant.preparePackUpload()"), "builds a bank plan first")
-        assertTrue(screen.contains("vm.assistant.confirmPackUpload()"), "confirms and commits the plan")
-        assertTrue(screen.contains("Будет перезаписан весь банк"), "plan preview explains what is replaced")
-        assertTrue(screen.contains("план банка", ignoreCase = true) || screen.contains("План банка"), "plan preview block")
-        assertTrue(manager.contains("fun generatePack("), "manager generatePack exists")
-        assertTrue(manager.contains("fun playPackPad(") && manager.contains("fun stopPackPad("), "manager preview playback exists")
-        assertTrue(manager.contains("fun preparePackUpload(") && manager.contains("fun confirmPackUpload("), "manager upload plan/commit exists")
+
+        // Accumulating pack: a new generation appends to packPads and never clears previous files/pads.
+        assertTrue(screen.contains("ДОПИСЫВАЕТ 16 пэдов"), "UI explains that a new generation accumulates")
+        assertTrue(manager.contains("cur.packPads + mapped"), "new 16-pad generation appends to the pack list")
+        assertFalse(manager.contains("packPads = mapped"), "generation must not replace the pack list with just the new pack")
+        val genBlock = manager.substringAfter("fun generatePack(").substringBefore("fun movePackPad(")
+        assertTrue(genBlock.contains("cur.packPads + mapped"), "append happens on a full 16-pad generation")
+        assertFalse(genBlock.contains("packPads = emptyList"), "generation never clears previous pack pads")
+        assertFalse(genBlock.contains("delete()"), "generation never deletes previous pack_*.wav files")
+        assertTrue(manager.contains("list.indexOfLast { it.category == p.category }"), "regenerating one pad replaces its entry in the list")
+        assertTrue(screen.contains("vm.assistant.movePackPad("), "pack entries can be reordered")
+        assertTrue(screen.contains("vm.assistant.removePackPad("), "pack entries can be removed")
+        assertTrue(screen.contains("vm.assistant.clearPack()"), "the pack can be cleared")
+        assertTrue(screen.contains("vm.assistant.playPackFile("), "pack entries can be previewed")
+        assertTrue(manager.contains("fun movePackPad(") && manager.contains("fun removePackPad(") && manager.contains("fun clearPack(") && manager.contains("fun playPackFile("), "manager pack list mutations exist")
         assertTrue(manager.contains("TinyGroovePack.generatePack("), "manager uses the core pack helper")
-        assertTrue(manager.contains("planAddPack(files)"), "manager uses BankSession.planAddPack")
-        assertTrue(manager.contains("session.commit(plan.planId, confirm = true)"), "manager commits through the existing bank pipeline")
-        assertTrue(manager.contains("FM-1 не подключён"), "honest not-connected error")
-        assertTrue(manager.contains("Пак не помещается в банк FM-1"), "honest too-big error")
+        assertTrue(manager.contains("runCatching { File(samplesInbox, f).delete() }"), "only explicitly removed pack files are deleted")
         assertTrue(manager.contains("tinyGroove.close()"), "engine sessions are closed")
-        // Core helper + engine high-pass.
+        assertTrue(screen.contains("okPads.size > Bank.BANK_N"), "32-own-limit overrun in the pack is flagged")
+        assertTrue(manager.contains("BankPackPolicy.apply(ed, draft, files, st.packPolicy, st.draftMarked)"), "pack is applied through the pure policy helper")
+
+        // Three policies with literal labels and a confirm/preview for the destructive one.
+        for (lbl in listOf("\"Дописать в конец\"", "\"Заменить выбранные ячейки\"", "\"Заменить весь банк этим паком\"")) {
+            assertTrue(screen.contains(lbl), "policy label $lbl exists")
+        }
+        assertTrue(screen.contains("PackPolicy.entries"), "all policies are listed")
+        assertTrue(screen.contains("vm.assistant.setPackPolicy("), "policy choice is stored in the manager")
+        assertTrue(screen.contains("vm.assistant.applyPackToDraft()"), "apply button calls applyPackToDraft")
+        assertTrue(screen.contains("Заменить весь банк этим паком?"), "REPLACE_ALL asks for confirmation")
+        assertTrue(screen.contains("Банк перезаписывается целиком"), "REPLACE_ALL warns that the whole bank is overwritten")
+        assertTrue(screen.contains("user-слоты получат новые номера"), "REPLACE_ALL warns that reordering renumbers slots")
+        assertTrue(screen.contains("factory-слот: замена безвозвратно теряет factory-сэмпл"), "factory replacement warns")
+        assertTrue(screen.contains("перестановка/удаление перенумерует"), "plan card warns that renumbering changes slot numbers")
+        
+        assertTrue(manager.contains("fun applyPackToDraft(") && manager.contains("fun setPackPolicy("), "manager policy API exists")
+
+        // Core helper + engine high-pass still in place.
         assertTrue(packCore.contains("object TinyGroovePack"), "TinyGroovePack core helper exists")
         assertTrue(packCore.contains("pack_") && packCore.contains("noSuffixOnFirst = true"), "pack_<seed>_<cat>.wav naming")
         assertTrue(packCore.contains("SampleWav.postProcess"), "reuses shared WAV post-processing")
         assertTrue(engine.contains("cleanSub("), "4th-order 25 Hz high-pass before normalization")
         assertTrue(engine.contains("Butterworth"), "high-pass is a Butterworth filter")
         assertTrue(engine.contains("fun close()"), "engine close() exists")
+    }
+
+    @Test fun temporaryModelsLabTabIsWired() {
+        val main = source("MainActivity.kt")
+        val vm = source("CrateViewModel.kt")
+        val screen = source("ModelsScreen.kt")
+        val manager = source("AssistantManager.kt")
+
+        // Temporary tab: Tab.MODELS("Models"), icon, screen, clearly marked as temporary in the title.
+        assertTrue(Regex("""enum class Tab\([^)]*\)\s*\{[^}]*MODELS\("Models"\)""").containsMatchIn(vm), "Tab.MODELS(\"Models\") exists")
+        assertTrue(main.contains("Tab.MODELS"), "Tab.MODELS is used in MainActivity")
+        assertTrue(main.contains("Tab.MODELS -> Icons.Rounded.Science"), "Tab.MODELS has the Science icon")
+        assertTrue(main.contains("Tab.MODELS -> ModelsScreen(vm)"), "ModelsScreen(vm) is rendered for the tab")
+        assertTrue(screen.contains("Лаборатория моделей (временно)"), "title marks the tab as temporary")
+        assertTrue(screen.contains("Временная вкладка"), "subtitle says the tab is temporary")
+
+        // Magenta 1 is legacy (2021): the panel says so and explains that RealTime 3 is an audio model, not a MIDI generator.
+        assertTrue(screen.contains("Magenta 1 — legacy (2021), временно только для проверки"), "Magenta panel is labelled legacy")
+        assertTrue(screen.contains("drums_2bar_lokl_small (2018)") && screen.contains("старше 2 лет"), "legacy reason is explained")
+        assertTrue(screen.contains("google/magenta-realtime-3") && screen.contains("48 кГц стерео, 2.3B"), "RealTime 3 facts are stated")
+        assertTrue(screen.contains("не MIDI-генератор") && screen.contains("на S22") && screen.contains("не запускается"), "RealTime 3 is noted as not runnable on the phone")
+        // Magenta controls: 5 styles, bars 1/2, seed + random, generate button, 9x16 masks grid, apply to track 0..7.
+        for (st in MagentaPattern.STYLES.keys) assertTrue(screen.contains("MagentaPattern.STYLES.keys") || screen.contains("$st"), "style $st is reachable")
+        assertTrue(screen.contains("MagentaPattern.STYLES.keys"), "styles come from the core map")
+        assertTrue(screen.contains("1..MagentaPattern.GENERATED_BARS"), "bars chips 1..2")
+        assertTrue(screen.contains("Случайный"), "random seed button")
+        assertTrue(screen.contains("Сгенерировать паттерн"), "generate pattern button")
+        assertTrue(screen.contains("vm.assistant.generateMagentaPattern("), "generate calls the manager")
+        assertTrue(screen.contains("для (c in MagentaPattern.CLASSES)" ) || screen.contains("for (c in MagentaPattern.CLASSES)"), "masks grid iterates the 9 classes")
+        assertTrue(screen.contains("0 until MagentaPattern.STEPS_PER_BAR"), "grid has 16 step columns")
+        assertTrue(screen.contains("9 классов × 16 шагов"), "grid is described as 9x16")
+        assertTrue(screen.contains("for (t in 0..7)"), "track selector covers 0..7")
+        assertTrue(screen.contains("vm.assistant.setPatternTrack("), "track choice is stored in the manager")
+        assertTrue(screen.contains("vm.assistant.applyMagentaPattern("), "apply calls the manager")
+        assertTrue(screen.contains("Применить к треку T"), "apply button names the track")
+        assertTrue(screen.contains("\"План\""), "plan-only (confirm=false) button exists")
+        assertTrue(screen.contains("Применить паттерн к треку T"), "apply confirm dialog exists")
+        assertTrue(screen.contains("Перечитает") || screen.contains("перечитает шаги"), "confirm dialog mentions the readback")
+
+        // Manager: uses the existing MagentaPatternEngine + GeneratedPatternStore + fm1_template_apply path.
+        assertTrue(manager.contains("fun generateMagentaPattern("), "manager generateMagentaPattern exists")
+        assertTrue(manager.contains("magentaEngine.generate(PatternGenerateRequest("), "engine is called directly")
+        assertTrue(manager.contains("patternStore.newId()") && manager.contains("patternStore.save(pattern)"), "pattern is saved in the generated pattern store")
+        assertTrue(manager.contains("fun applyMagentaPattern("), "manager applyMagentaPattern exists")
+        assertTrue(manager.contains("AssistantModelLab.applyPattern(set, template = p.id, confirm = confirm, trk = track)"), "apply reuses the existing fm1_template_apply tool via the core lab helper")
+        val lab = File("../core/src/jvmMain/kotlin/fm1/core/AssistantModelLab.kt").readText()
+        assertTrue(lab.contains("Fm1TemplateApplyTool(set).execute(Fm1TemplateApplyArgs(template = template, confirm = confirm, trk = trk))"), "lab calls the real fm1_template_apply tool")
+        assertTrue(lab.contains("Fm1TextureGenerateTool(set).execute("), "lab calls the real fm1_texture_generate tool")
+        assertTrue(manager.contains("AssistantToolSet(deviceFacade, templates = templates, patternStore = patternStore)"), "tool set shares the pattern store")
+        assertTrue(manager.contains("Модель Magenta drums не скачана"), "missing model error points to the download")
+        assertTrue(manager.contains("Settings → Assistant → Генеративные модели"), "missing model error points to settings")
+        assertTrue(manager.contains("patternStore = patternStore"), "pattern store is shared with the assistant tools")
+        assertTrue(manager.contains("patternBusy") && manager.contains("magentaPattern") && manager.contains("patternApplyPlan") && manager.contains("patternApplyError"), "pattern state is in the manager state (survives tab switches)")
+
+        // TinyAudio-MF / Stable Audio 3: prompt / durationMs / seed / engine auto|local|cloud → WAV + Play.
+        assertTrue(screen.contains("TinyAudio-MF / Stable Audio 3"), "texture section exists")
+        assertTrue(screen.contains("Prompt (звук/текстура)"), "prompt field exists")
+        assertTrue(screen.contains("durationMs (200..2000)"), "durationMs field exists")
+        assertTrue(screen.contains("Seed (0 = по умолч.)"), "seed field exists")
+        for (e in listOf("\"auto\"", "\"local (TinyAudio-MF)\"", "\"cloud (SA3)\"")) assertTrue(screen.contains(e), "engine option $e exists")
+        assertTrue(screen.contains("Сгенерировать WAV"), "generate WAV button exists")
+        assertTrue(screen.contains("vm.assistant.generateTexture("), "generate calls the manager")
+        assertTrue(screen.contains("vm.assistant.playModelsFile("), "generated WAV can be played")
+        assertTrue(screen.contains("st.texturePath"), "result path is shown")
+        assertTrue(screen.contains("st.modelsPlaying"), "Play/Stop state is shown")
+        assertTrue(screen.contains("vm.open(Screen.Settings)"), "settings link exists for missing model / cloud provider")
+        assertTrue(manager.contains("fun generateTexture("), "manager generateTexture exists")
+        assertTrue(manager.contains("AssistantModelLab.generateTexture("), "generateTexture reuses the existing fm1_texture_generate tool")
+        assertTrue(manager.contains("prompt = p, durationMs = durationMs.coerceIn(200, 2000), seed = seed, engine = eng"), "args mirror the tool contract")
+        assertTrue(manager.contains("textureLocalReady = localReady"), "local model readiness is passed to the tool")
+        assertTrue(manager.contains("sfxBackend = buildSfxBackend(settings)"), "cloud backend is built from settings")
+        assertTrue(manager.contains("textureBusy") && manager.contains("textureFile") && manager.contains("textureError") && manager.contains("textureMessage"), "texture state is in the manager state")
+        assertTrue(screen.contains("vm.assistant.downloadMagentaModel()") && screen.contains("vm.assistant.downloadTinyAudioModel()"), "missing models can be downloaded from the lab")
+    }
+
+    @Test fun bankPlanFixUsesTheSharedPlanStoreAcrossManagerSessions() {
+        val manager = source("AssistantManager.kt")
+        // The manager is a singleton per app: each UI action builds a fresh BankSession(controller, samplesInbox)
+        // which falls back to BankPlanStore.shared, so prepare (plan) and confirm (commit) find the same plan.
+        assertTrue(manager.contains("private fun draftSession() = BankSession(controller, samplesInbox)"), "draftSession builds a fresh session on the shared default store")
+        assertTrue(Regex("""BankSession\([^)]*samplesInbox\)""").containsMatchIn(manager), "sessions are created with the samples inbox")
+        assertFalse(Regex("""BankSession\([^)]*,\s*BankPlanStore\(\)""").containsMatchIn(manager), "no UI path creates a private plan store")
     }
 
     @Test fun assistantHasNoProactiveGuideLoop() {
