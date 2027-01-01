@@ -15,6 +15,7 @@ import kotlin.coroutines.resume
 
 /** [Transport] over android.media.midi (USB-MIDI host). The unit re-enumerates during an update; we re-scan. */
 class MidiTransport(context: Context, private val aliases: () -> Set<String> = { emptySet() }) : Transport {
+    override val kind: TransportKind = TransportKind.USB_MIDI
     private val mm = context.getSystemService(Context.MIDI_SERVICE) as MidiManager
     private val main = Handler(Looper.getMainLooper())
     val devices = MutableStateFlow<List<Pair<MidiDeviceInfo, DeviceDesc>>>(emptyList())
@@ -72,7 +73,23 @@ class MidiTransport(context: Context, private val aliases: () -> Set<String> = {
     fun describeAll(): List<DeviceDesc> = devices.value.map { it.second }
 }
 
-class MidiLink(private val device: MidiDevice, private val inPort: MidiInputPort, private val outPort: MidiOutputPort, override val desc: DeviceDesc? = null) : SysexLink {
+/**
+ * Routes [Transport] calls to the USB-MIDI or Bluetooth LE MIDI transport depending on the user's
+ * choice, and reports the active [TransportKind] so the assistant controller picks the right LCP
+ * profile and gates USB-only operations (restore `.loom8`, sample bank).
+ */
+class MidiTransportHub(private val usb: Transport, private val ble: Transport) : Transport {
+    @Volatile var activeKind: TransportKind = TransportKind.USB_MIDI
+    override val kind: TransportKind get() = activeKind
+    private fun current(): Transport = if (activeKind == TransportKind.BLE_MIDI) ble else usb
+    fun selectUsb() { activeKind = TransportKind.USB_MIDI }
+    fun selectBle() { activeKind = TransportKind.BLE_MIDI }
+    override suspend fun list(): List<DeviceDesc> = current().list()
+    override suspend fun present(match: (DeviceDesc) -> Boolean): DeviceDesc? = current().present(match)
+    override suspend fun open(timeoutMs: Long, match: (DeviceDesc) -> Boolean): SysexLink? = current().open(timeoutMs, match)
+}
+
+class MidiLink(private val device: MidiDevice, private val inPort: MidiInputPort, private val outPort: MidiOutputPort, override val desc: DeviceDesc? = null, override val kind: TransportKind = TransportKind.USB_MIDI) : SysexLink {
     private val rx = Channel<ByteArray>(Channel.UNLIMITED)
     /** Non-SysEx messages (channel/system common/real-time), bounded so clock/CC floods cannot grow memory. */
     private val rawRx = Channel<MidiMessage>(RAW_QUEUE)

@@ -29,6 +29,7 @@ import fm1.core.TinyGrooveModelStore
 import fm1.core.TinyGroovePack
 import fm1.core.TinyAudioManifest
 import fm1.core.TinyAudioModelStore
+import fm1.core.UsbOnlyGuard
 import fm1.core.Sa3Defaults
 import fm1.core.Sa3CppBackend
 import fm1.core.FalBackend
@@ -103,6 +104,13 @@ data class AssistantUiState(
     val packError: String? = null,
     val packPads: List<PackPadUi> = emptyList(),
     val packPlaying: String? = null,
+    /** Bluetooth MIDI scan state (FM-1 over BLE). */
+    val bleScanning: Boolean = false,
+    val bleDevices: List<BleMidiDevice> = emptyList(),
+    val bleError: String? = null,
+    val bleMessage: String? = null,
+    /** Last FM-1 connected over BLE (MAC+name from prefs); enables a "connect again" button. */
+    val bleSaved: BleMidiDevice? = null,
     /** Bank upload plan for the generated pack (nothing is written until confirmPackUpload). */
     val packPlan: BankPackPlan? = null,
     val packUploadBusy: Boolean = false,
@@ -140,7 +148,8 @@ data class BankUploadState(
 class AssistantManager(
     private val app: Application,
     private val prefs: SharedPreferences,
-    transport: fm1.core.Transport,
+    private val hub: MidiTransportHub,
+    private val ble: BleMidiTransport,
     scope: CoroutineScope,
     onReleaseOtherLinks: suspend () -> Unit,
     onFirmwareChanged: (Fm1Firmware) -> Unit,
@@ -178,7 +187,7 @@ class AssistantManager(
     private var packTrack: AudioTrack? = null
     private var packPlayJob: kotlinx.coroutines.Job? = null
     private val controller = AssistantDeviceController(
-        transport = transport,
+        transport = hub,
         scope = scope,
         savedFirmware = { Tutor.firmwareOfFirmware(prefs.getString("tutor_physical_firmware", "x0x")) },
         persistFirmware = { fw ->
@@ -188,7 +197,10 @@ class AssistantManager(
         releaseOtherLinks = onReleaseOtherLinks,
     )
 
-    private val _state = MutableStateFlow(AssistantUiState(configured = configured(loadSettings())))
+    /** Tool-facing device facet: blocks USB-only restore/bank with an honest error on BLE. */
+    private val deviceFacade: UsbOnlyGuard = UsbOnlyGuard(controller)
+
+    private val _state = MutableStateFlow(AssistantUiState(configured = configured(loadSettings()), bleSaved = ble.savedTarget()))
     val state: StateFlow<AssistantUiState> = _state.asStateFlow()
     /** Live device snapshot for the UI chip (collected from the controller). */
     val device: StateFlow<DeviceSnapshot> = controller.state
@@ -222,6 +234,11 @@ class AssistantManager(
         work.launch { refreshMagentaModelState() }
         work.launch { refreshTinyAudioModelState() }
         deviceJob = work.launch { controller.state.collect { d -> _state.update { it.copy(device = d) } } }
+        work.launch {
+            ble.scanState.collect { s ->
+                _state.update { it.copy(bleScanning = s.scanning, bleDevices = s.results, bleError = s.error) }
+            }
+        }
         work.launch { loadInitial() }
     }
 
@@ -327,7 +344,7 @@ class AssistantManager(
                 val localReady = withContext(Dispatchers.IO) { runCatching { tinyAudioModelStore.ready() }.getOrDefault(false) }
                 val turn = try {
                     AssistantAgent.runTurn(
-                        started, text, settings, controller, bankInbox = samplesInbox, recordingsDir = recordingsDir,
+                        started, text, settings, deviceFacade, bankInbox = samplesInbox, recordingsDir = recordingsDir,
                         reviewDir = reviewDir, templates = templates, sampleGenerator = tinyGroove,
                         patternGenerator = magentaEngine, patternStore = patternStore,
                         textureGenerator = tinyAudioEngine, textureLocalReady = localReady,
@@ -440,12 +457,51 @@ class AssistantManager(
         }
     }
 
-    /** Connect to the FM-1 (releases Screen/Tutor links first). Runs in the manager's IO scope. */
+    /** Connect to the FM-1 over USB-MIDI (releases Screen/Tutor links first). Runs in the manager's IO scope. */
     fun connectDevice() {
-        _state.update { it.copy(error = null) }
+        hub.selectUsb()
+        _state.update { it.copy(error = null, bleMessage = null) }
         work.launch {
             val s = runCatching { controller.connect() }.getOrElse { DeviceSnapshot(connected = false) }
             if (!s.connected) _state.update { it.copy(error = "FM-1 не найден на USB-MIDI: подключи его по USB и включи") }
+        }
+    }
+
+    /** Runtime permissions required for BLE scan/connect on this API level. */
+    fun bleRequiredPermissions(): Array<String> = BleMidiPermissions.required()
+
+    /** Starts a 12 s BLE scan for the FM-1 (caller must have runtime permissions). */
+    fun startBleScan() {
+        val missing = BleMidiPermissions.missing(app)
+        if (missing.isNotEmpty()) {
+            _state.update { it.copy(bleError = "Нужны разрешения Bluetooth (поиск и подключение) — выдай их и повтори", bleMessage = null) }
+            return
+        }
+        _state.update { it.copy(bleError = null, bleMessage = null) }
+        ble.startScan()
+        val err = ble.scanState.value.error
+        if (err != null) _state.update { it.copy(bleError = err) }
+    }
+
+    fun stopBleScan() { ble.stopScan() }
+
+    /** Connects to the chosen FM-1 over Bluetooth LE MIDI (stock Android Bluetooth MIDI path). */
+    fun connectBle(address: String, name: String) {
+        if (BleMidiPermissions.missing(app).isNotEmpty()) {
+            _state.update { it.copy(bleError = "Нужны разрешения Bluetooth (поиск и подключение) — выдай их и повтори") }
+            return
+        }
+        ble.stopScan()
+        ble.setTarget(name, address)
+        hub.selectBle()
+        _state.update { it.copy(error = null, bleError = null, bleMessage = "Подключение по Bluetooth MIDI: ${name.ifBlank { address }}…") }
+        work.launch {
+            val s = runCatching { controller.connect() }.getOrElse { DeviceSnapshot(connected = false) }
+            if (!s.connected) {
+                _state.update { it.copy(bleMessage = null, bleError = "FM-1 не найден по Bluetooth MIDI: проверь, что Bluetooth включён, FM-1 рядом и не подключён к другому телефону") }
+            } else {
+                _state.update { it.copy(bleSaved = BleMidiDevice(s.name.ifBlank { name }, address), bleMessage = "Подключено по Bluetooth MIDI: ${s.name.ifBlank { name }}. По BLE работают LCP, ноты, паттерны; restore/.loom8, сэмплы и прошивка — только USB") }
+            }
         }
     }
 
@@ -1000,6 +1056,7 @@ class AssistantManager(
 
     /** Cancels the manager work, closes the device link and stops its read loop. */
     fun close() {
+        stopBleScan()
         stopPackPad()
         packJob?.cancel()
         deviceJob?.cancel()

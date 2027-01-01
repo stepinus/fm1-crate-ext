@@ -903,6 +903,8 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     var newChip by mutableStateOf(when (prefs.getString("chip", null)) { "new" -> true; "old" -> false; else -> null }); private set
     fun chip(v: Boolean?) { newChip = v; prefs.edit().putString("chip", when (v) { true -> "new"; false -> "old"; null -> null }).apply() }
     private val midi = MidiTransport(app)
+    private val ble = BleMidiTransport(app, prefs)
+    private val midiHub = MidiTransportHub(midi, ble)
     private val sim = Simulated.transport(AppScope.scope)
     /** User's choice in Settings: write custom firmware directly instead of via official V15. */
     var skipViaStock by mutableStateOf(prefs.getBoolean("skip_via_stock", false)); private set
@@ -992,7 +994,8 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         AssistantManager(
             app = app,
             prefs = prefs,
-            transport = midi,
+            hub = midiHub,
+            ble = ble,
             scope = AppScope.scope,
             onReleaseOtherLinks = { disconnectScreen(); disconnectPhysicalTutor() },
             onFirmwareChanged = { fw ->

@@ -163,6 +163,10 @@ data class RestoreResult(
 )
 
 const val RESTORE_UNAVAILABLE = "restore .loom8 недоступен: нужен физический FM-1 с LOOM-8 (Control 0.47) по USB-MIDI"
+/** Honest answer for `.loom8` restore over Bluetooth MIDI (firmware does not carry it over BLE). */
+const val BLE_RESTORE_UNAVAILABLE = "restore .loom8 недоступен по Bluetooth MIDI — подключите FM-1 по USB"
+/** Honest answer for sample-bank traffic over Bluetooth MIDI (firmware drops 7D 46 4C on BLE). */
+const val BLE_BANK_UNAVAILABLE = "сэмпл-банк недоступен по Bluetooth MIDI — подключите FM-1 по USB"
 
 /** Result of one sample-bank SysEx request (F0 7D 46 4C cmd ... F7), see [AssistantDevice.bankRequest]. */
 data class BankReply(
@@ -184,6 +188,8 @@ data class BankReply(
  * implementations stay honest.
  */
 interface AssistantDevice {
+    /** Link kind of the device right now; BLE gates USB-only operations (restore, sample bank). */
+    val kind: TransportKind get() = TransportKind.USB_MIDI
     /** Opens the USB-MIDI link (releasing other owners first), probes the firmware and starts reading. */
     suspend fun connect(): DeviceSnapshot
     /** Releases held controls and closes the link. */
@@ -279,4 +285,22 @@ interface AssistantDevice {
      * are not included). Empty when the transport does not deliver raw input.
      */
     suspend fun drainMidiIn(): List<MidiInMessage> = emptyList()
+}
+
+/**
+ * Wraps any [AssistantDevice] and answers USB-only operations honestly when it is connected over
+ * Bluetooth MIDI, BEFORE any frame is sent: `.loom8` restore and the sample bank (7D 46 4C) are
+ * not delivered by the firmware over BLE. Everything that does work over BLE (LCP, notes, CC,
+ * patterns, buttons, status) is delegated untouched.
+ */
+class UsbOnlyGuard(private val delegate: AssistantDevice) : AssistantDevice by delegate {
+    override val kind: TransportKind get() = delegate.kind
+
+    override suspend fun restoreLoom8(data: ByteArray, timeoutMs: Long): RestoreResult =
+        if (TransportLcpProfile.usbOnlyTransport(kind)) RestoreResult(ok = false, stage = "unsupported", error = BLE_RESTORE_UNAVAILABLE)
+        else delegate.restoreLoom8(data, timeoutMs)
+
+    override suspend fun bankRequest(cmd: Int, args: IntArray, timeoutMs: Long): BankReply =
+        if (TransportLcpProfile.usbOnlyTransport(kind)) BankReply(false, error = BLE_BANK_UNAVAILABLE)
+        else delegate.bankRequest(cmd, args, timeoutMs)
 }

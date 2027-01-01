@@ -3,6 +3,8 @@ package com.toonvank.crate
 import fm1.core.AssistantDevice
 import fm1.core.AssistantEvent
 import fm1.core.BANK_UNAVAILABLE
+import fm1.core.BLE_BANK_UNAVAILABLE
+import fm1.core.BLE_RESTORE_UNAVAILABLE
 import fm1.core.Bank
 import fm1.core.BankSessionGate
 import fm1.core.BankReply
@@ -36,6 +38,8 @@ import fm1.core.ScreenMirrorDecoder
 import fm1.core.ScreenMirrorEvent
 import fm1.core.SysexLink
 import fm1.core.Transport
+import fm1.core.TransportKind
+import fm1.core.TransportLcpProfile
 import fm1.core.looksLikeFm1
 import fm1.core.parseDeviceFrame
 import kotlinx.coroutines.CancellationException
@@ -93,6 +97,9 @@ class AssistantDeviceController(
     private var link: SysexLink? = null
     private var phys: PhysicalMidiTransport? = null
     private var fw: Fm1Firmware = Fm1Firmware.X0X
+    /** Kind of the currently open link; drives LCP profile and USB-only gating. */
+    private var currentKind: TransportKind = TransportKind.USB_MIDI
+    override val kind: TransportKind get() = currentKind
     private var readJob: Job? = null
     private var decoder = ScreenMirrorDecoder()
     private var lastRaw: String? = null
@@ -146,11 +153,13 @@ class AssistantDeviceController(
 
     /** Opens the link and probes the firmware. [force] overrides detection/saved choice (explicit owner pick). */
     private suspend fun openLocked(force: Fm1Firmware?): DeviceSnapshot {
+        val requestedKind = transport.kind
         val match: (DeviceDesc) -> Boolean = { d -> d.looksLikeFm1() && !d.isLoader && !d.name.contains("Update", true) }
-        val opened = runCatching { transport.open(3_000, match) }.getOrNull()
+        val opened = runCatching { transport.open(if (requestedKind == TransportKind.BLE_MIDI) 10_000 else 3_000, match) }.getOrNull()
         if (opened == null) {
+            currentKind = requestedKind
             _state.value = DeviceSnapshot(connected = false, lastEventAt = now())
-            event("connection", "FM-1 not found on USB-MIDI")
+            event("connection", if (requestedKind == TransportKind.BLE_MIDI) "FM-1 not found on Bluetooth MIDI" else "FM-1 not found on USB-MIDI")
             return _state.value
         }
         val usbName = opened.desc?.name ?: "FM-1"
@@ -170,6 +179,8 @@ class AssistantDeviceController(
         val chosen = force ?: detection?.firmware ?: savedFirmware()
         persistFirmware(chosen)
         fw = chosen
+        val openedKind = if (opened.kind != TransportKind.USB_MIDI) opened.kind else requestedKind
+        currentKind = openedKind
         val p = PhysicalMidiTransport(opened, firmware = chosen)
         link = opened
         phys = p
@@ -180,11 +191,12 @@ class AssistantDeviceController(
         synchronized(midiInSync) { midiIn.clear() }
         val version = detection?.version.orEmpty()
         val name = detection?.deviceName?.takeIf { it.isNotBlank() } ?: usbName
-        // LOOM-8 Control: HELLO with caps 0x9F (meter_ms=67); stock LOOM-8 ignores it and stays without LCP.
+        // LOOM-8 Control: HELLO with USB caps 0x9F (meter_ms=67) or the reduced BLE caps (no METERS/MIRROR,
+        // wider poll interval) so the 96-byte BLE TX queue is not flooded; stock LOOM-8 ignores HELLO.
         var lcpOk = false
         var lcpReason: String? = if (chosen == Fm1Firmware.LOOM8) null else "not_loom8"
         if (chosen == Fm1Firmware.LOOM8) {
-            val r = tryLcpHandshake(opened)
+            val r = tryLcpHandshake(opened, openedKind)
             lcpOk = r.first
             lcpReason = r.second
         }
@@ -199,8 +211,8 @@ class AssistantDeviceController(
             lcpReason = lcpReason,
             lastEventAt = now(),
         )
-        event("connection", "connected: $name (${chosen.title}${if (version.isNotBlank()) " · $version" else ""})${if (lcpOk) " · LCP active" else ""}")
-        startReadLoop(opened, chosen)
+        event("connection", "connected: $name (${chosen.title}${if (version.isNotBlank()) " · $version" else ""})${if (lcpOk) " · LCP active" else ""}${if (openedKind == TransportKind.BLE_MIDI) " · BLE MIDI" else ""}")
+        startReadLoop(opened, chosen, openedKind)
         return _state.value
     }
 
@@ -219,9 +231,11 @@ class AssistantDeviceController(
      * mode and reports LCP unavailable with the reason kept in [DeviceSnapshot.lcpReason]. Non-hello
      * frames seen meanwhile are dropped (the read loop will poll SR/mirror again).
      */
-    private suspend fun tryLcpHandshake(opened: SysexLink): Pair<Boolean, String> {
+    private suspend fun tryLcpHandshake(opened: SysexLink, kind: TransportKind): Pair<Boolean, String> {
         val req = 1
-        val sent = runCatching { opened.send(Lcp.encode(Lcp.CMD_HELLO, req, LcpCmd.hello())) }
+        val caps = TransportLcpProfile.lcpCaps(kind)
+        val meterMs = TransportLcpProfile.lcpMeterMs(kind)
+        val sent = runCatching { opened.send(Lcp.encode(Lcp.CMD_HELLO, req, LcpCmd.hello(caps = caps, meterMs = meterMs))) }
         if (sent.isFailure) return false to "send_failed"
         val deadline = now() + LCP_HELLO_TIMEOUT_MS
         var hello: LcpReply.HelloReply? = null
@@ -582,6 +596,7 @@ class AssistantDeviceController(
 
     override suspend fun bankRequest(cmd: Int, args: IntArray, timeoutMs: Long): BankReply {
         val l = link ?: return BankReply(false, error = "not connected; call fm1_connect first")
+        if (currentKind == TransportKind.BLE_MIDI) return BankReply(false, error = BLE_BANK_UNAVAILABLE)
         if (fw != Fm1Firmware.LOOM8) return BankReply(false, error = "$BANK_UNAVAILABLE (x0x не поддерживает банк сэмплов)")
         return bankMutex.withLock {
             bankGate.begin()
@@ -606,6 +621,9 @@ class AssistantDeviceController(
 
     override suspend fun restoreLoom8(data: ByteArray, timeoutMs: Long): RestoreResult {
         val l = link ?: return RestoreResult(ok = false, stage = "error", error = "FM-1 не подключён: вызови fm1_connect и повтори")
+        if (currentKind == TransportKind.BLE_MIDI) {
+            return RestoreResult(ok = false, stage = "unsupported", error = BLE_RESTORE_UNAVAILABLE)
+        }
         if (fw != Fm1Firmware.LOOM8) {
             return RestoreResult(ok = false, stage = "unsupported", error = "$RESTORE_UNAVAILABLE (прошивка ${fw.id})")
         }
@@ -772,8 +790,10 @@ class AssistantDeviceController(
         else -> "FM-1 не восстановил бэкап (код $code)"
     }
 
-    private fun startReadLoop(l: SysexLink, firmware: Fm1Firmware) {
+    private fun startReadLoop(l: SysexLink, firmware: Fm1Firmware, kind: TransportKind) {
         readJob?.cancel()
+        val pollMs = TransportLcpProfile.pollIntervalMs(kind)
+        val mirrorAllowed = TransportLcpProfile.mirrorAllowed(kind)
         readJob = scope.launch(Dispatchers.IO) {
             val started = now()
             var lastSr = 0L
@@ -787,8 +807,9 @@ class AssistantDeviceController(
                     // Poll traffic (mirror, SR, keep-alives) is paused during a bank transaction so it cannot
                     // collide with sample-bank frames on the shared MIDI link.
                     if (!quiet) {
-                        // Mirror: ask once whether this firmware streams the fm1-base picture.
-                        if (firmware == Fm1Firmware.LOOM8 && !mirrorAsked && t - started >= 200) {
+                        // Mirror: ask once whether this firmware streams the fm1-base picture. Never over BLE:
+                        // ~60-byte mirror frames overflow the 96-byte BLE TX queue.
+                        if (mirrorAllowed && firmware == Fm1Firmware.LOOM8 && !mirrorAsked && t - started >= 200) {
                             if (runCatching { sendPoll(l, ScreenMirror.fm1Refresh()) }.getOrDefault(false)) mirrorAsked = true
                         }
                         if (firmware == Fm1Firmware.LOOM8 && t - lastSr >= SR_POLL_MS && !bankQuiet()) {
@@ -799,7 +820,7 @@ class AssistantDeviceController(
                                 sendPoll(l, Loom8SysEx.srWhere())
                             }
                         }
-                        if (t - lastKeep >= KEEP_MS) {
+                        if (mirrorAllowed && t - lastKeep >= KEEP_MS) {
                             lastKeep = t
                             when (decoder.protocol) {
                                 MirrorProtocol.FM1_BASE -> runCatching { sendPoll(l, ScreenMirror.fm1KeepAlive()) }
@@ -808,7 +829,7 @@ class AssistantDeviceController(
                             }
                         }
                     }
-                    val msg = l.receiveMessage(250) ?: continue
+                    val msg = l.receiveMessage(pollMs) ?: continue
                     if (msg !is MidiMessage.SysEx) {
                         // Raw channel/real-time input: keep for fm1_midi_listen; SysEx stays on the frame path.
                         MidiRaw.describe(msg.bytes)?.let { m ->
