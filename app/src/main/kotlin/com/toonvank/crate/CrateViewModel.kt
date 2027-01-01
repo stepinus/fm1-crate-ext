@@ -1010,6 +1010,34 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     var assistantSystemPrompt by mutableStateOf(prefs.getString("assistant_system_prompt", null)?.trim().orEmpty()); private set
     /** Audio-analysis model (e.g. google/gemini-2.5-flash); empty = not configured (no Tutor fallback). */
     var assistantAudioModel by mutableStateOf(prefs.getString("assistant_audio_model", null)?.trim().orEmpty()); private set
+    /** Cloud Stable Audio 3 provider for fm1_texture_generate: none | sa3cpp | fal. */
+    var assistantSfxProvider by mutableStateOf(fm1.core.Sa3Defaults.normalizeProvider(prefs.getString("assistant_sfx_provider", null).orEmpty())); private set
+    var assistantSfxBaseUrl by mutableStateOf(prefs.getString("assistant_sfx_base_url", null)?.trim().orEmpty()); private set
+    var assistantSfxModel by mutableStateOf(prefs.getString("assistant_sfx_model", null)?.trim().orEmpty()); private set
+    /** fal API key (password field in UI; stored only in prefs, never logged or echoed). */
+    var assistantSfxApiKey by mutableStateOf(prefs.getString("assistant_sfx_api_key", null)?.trim().orEmpty()); private set
+    var assistantSfxTimeoutSec by mutableStateOf((prefs.getInt("assistant_sfx_timeout_ms", fm1.core.Sa3Defaults.TIMEOUT_MS) / 1000).coerceIn(5, 600)); private set
+    /** Saves the cloud Stable Audio 3 panel; blank base/model use provider defaults, sa3cpp needs no key. */
+    fun saveAssistantSfxSettings(provider: String, baseUrl: String, model: String, apiKey: String, timeoutSec: Int) {
+        val p = fm1.core.Sa3Defaults.normalizeProvider(provider)
+        val b = baseUrl.trim()
+        val m = model.trim()
+        val k = apiKey.trim()
+        val t = timeoutSec.coerceIn(5, 600)
+        assistantSfxProvider = p
+        assistantSfxBaseUrl = b
+        assistantSfxModel = m
+        assistantSfxApiKey = k
+        assistantSfxTimeoutSec = t
+        prefs.edit()
+            .putString("assistant_sfx_provider", p)
+            .putString("assistant_sfx_base_url", b)
+            .putString("assistant_sfx_model", m)
+            .putString("assistant_sfx_api_key", k)
+            .putInt("assistant_sfx_timeout_ms", t * 1000)
+            .apply()
+        assistant.reloadSettings()
+    }
     /** Saves the Assistant endpoint/key/model/prompt/audio model (blank clears the override and falls back to Tutor). */
     fun saveAssistantSettings(url: String, key: String, model: String, systemPrompt: String, audioModel: String = assistantAudioModel) {
         val k = key.trim()

@@ -44,8 +44,8 @@ class AssistantManualTest {
         assertTrue(mentioned.isNotEmpty(), "the manual must name concrete tools")
         val unknown = mentioned - registry
         assertTrue(unknown.isEmpty(), "manual names tools that do not exist: $unknown")
-        // And the tool surface is still the expected 67 tools (12 base + 36 LCP + 8 bank + 2 audio + 3 templates + 4 raw MIDI + 1 sample gen + 1 pattern gen).
-        assertEquals(67, registry.size, "tool registry changed: ${registry.sorted()}")
+        // And the tool surface is still the expected 68 tools (12 base + 36 LCP + 8 bank + 2 audio + 3 templates + 4 raw MIDI + 1 sample gen + 1 pattern gen + 1 texture gen).
+        assertEquals(68, registry.size, "tool registry changed: ${registry.sorted()}")
     }
 
     @Test fun manualJsonExamplesDecodeAgainstRealArgsWithValidRanges() {
@@ -162,6 +162,7 @@ class AssistantManualTest {
             "fm1_midi_note", "fm1_midi_cc", "fm1_midi_record_steps", "fm1_midi_listen",
             "fm1_sample_generate", "tinygroove", "Генеративные модели", "Скачать tinygroove",
             "fm1_pattern_generate", "Magenta", "drums_2bar_lokl_small", "Скачать Magenta drums", "magenta-<uuid>", "9 классов", "16 шагов", "seedNote",
+            "fm1_texture_generate", "TinyAudio-MF", "Stable Audio 3", "sa3cpp", "durationMs", "engine", "txt_<slug>_<seed>_<n>.wav", "a heavy door slams shut in a stone hallway",
             "909 techno kick, tight decay", "microhouse rimshot, dry", "warehouse clap",
             "RECORD_SET(2)", "канал 13", "выбранный трек", "step record", "TRS", "BLE",
             "confirm", "planId", "allowFactoryReplace", "factory",

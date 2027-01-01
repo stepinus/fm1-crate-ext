@@ -48,6 +48,10 @@ class AssistantPatternGenToolsTest {
         var available = true
         var rejectToggle = false
         var kit0 = 0
+        var lastUpdate = 0L
+        var bumpOnRead = true
+        /** When false, lcpAwait never produces a fresh state -> readPage must reject the stale cache. */
+        var eventuallyFresh = true
 
         override suspend fun connect(): DeviceSnapshot = DeviceSnapshot(connected = true, firmware = "loom8")
         override suspend fun disconnect() {}
@@ -65,6 +69,7 @@ class AssistantPatternGenToolsTest {
             available = available,
             tracks = mapOf(0 to LcpReply.TrackInfo(1, 0, 13, 0, 0, 0, 0, 0, 0, 0, "Drums", kit0)),
             drumSteps = if (available) mapOf("0:0" to LcpDrumPage(0, 0, 16, masks.toMap())) else emptyMap(),
+            lastUpdate = lastUpdate,
         )
 
         override suspend fun lcpState(): LcpState = state()
@@ -75,6 +80,7 @@ class AssistantPatternGenToolsTest {
             return when (cmd) {
                 Lcp.CMD_DRUM_STEPS_GET -> {
                     drumReads++
+                    if (bumpOnRead) lastUpdate++
                     LcpCommandResult(ok = true, ack = LcpReply.Ack(1, cmd, Lcp.ERR_OK, 1))
                 }
                 Lcp.CMD_DRUM_STEP_TOGGLE -> {
@@ -90,8 +96,13 @@ class AssistantPatternGenToolsTest {
             }
         }
 
-        override suspend fun lcpAwait(timeoutMs: Long, predicate: (LcpState) -> Boolean): LcpState? =
-            state().takeIf(predicate)
+        override suspend fun lcpAwait(timeoutMs: Long, predicate: (LcpState) -> Boolean): LcpState? {
+            state().takeIf(predicate)?.let { return it }
+            if (!eventuallyFresh) return null
+            // Simulated async reply arriving while awaiting: lastUpdate bumps, then the predicate holds.
+            lastUpdate++
+            return state().takeIf(predicate)
+        }
     }
 
     private class FakeGen(var reply: (PatternGenerateRequest) -> PatternGenerateResult) : PatternGenerator {
@@ -513,5 +524,30 @@ class AssistantPatternGenToolsTest {
         assertTrue(runCatching { bad.ensure() }.isFailure)
         assertEquals("BROKEN", File(d, "config.json").readText(), "invalid old file left as is on failed download")
         assertTrue(File(d, "config.json.part").let { !it.exists() }, "rejected .part cleaned")
+    }
+
+    @Test fun readPageRequiresASFreshLastUpdateNotACachedDrumPage() = runBlocking {
+        // Cached page exists in LcpState before the request; the device never produces a newer
+        // lastUpdate -> readPage must NOT trust the cache and must report a fresh-reply error.
+        val cachedMasks = mapOf(0 to 0, 1 to 0, 2 to 0)
+        val stale = FakeDrumDevice(cachedMasks).apply { bumpOnRead = false; eventuallyFresh = false }
+        val store = GeneratedPatternStore(null)
+        val id = Json.parseToJsonElement(set(okGen(), store, NoopDevice()).patternGenerate.execute(Fm1PatternGenerateArgs(style = "groove"))).jsonObject["id"]!!.jsonPrimitive.content
+        val staleSet = set(null, store, stale)
+        val out = Json.parseToJsonElement(staleSet.templateApply.execute(Fm1TemplateApplyArgs(template = id, confirm = true))).jsonObject
+        assertEquals("error", out["status"]!!.jsonPrimitive.content, out.toString())
+        assertTrue(out["error"]!!.jsonPrimitive.content.contains("свежего ответа DRUM_STEPS"), out.toString())
+        assertTrue(stale.commands.none { it.first == Lcp.CMD_DRUM_STEP_TOGGLE }, "no toggles sent on stale readback")
+        assertTrue(stale.masks.values.all { it == 0 }, "device untouched")
+
+        // Async reply: lastUpdate/drum arrive only while lcpAwait is waiting -> apply succeeds.
+        val asyncDev = FakeDrumDevice(cachedMasks).apply { bumpOnRead = false; eventuallyFresh = true }
+        val asyncSet = set(null, store, asyncDev)
+        val ok = Json.parseToJsonElement(asyncSet.templateApply.execute(Fm1TemplateApplyArgs(template = id, confirm = true))).jsonObject
+        assertTrue(ok["ok"]!!.jsonPrimitive.boolean, ok.toString())
+        assertEquals("applied", ok["status"]!!.jsonPrimitive.content)
+        assertTrue(ok["verified"]!!.jsonPrimitive.boolean)
+        assertTrue(asyncDev.commands.any { it.first == Lcp.CMD_DRUM_STEP_TOGGLE })
+        assertTrue(asyncDev.lastUpdate >= 2, "fresh lastUpdate was observed for both reads")
     }
 }

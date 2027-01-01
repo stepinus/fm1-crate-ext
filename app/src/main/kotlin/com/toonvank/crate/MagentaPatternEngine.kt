@@ -14,6 +14,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import fm1.core.MagentaManifest
+import fm1.core.MagentaModelStore
 import fm1.core.MagentaPattern
 import fm1.core.PatternGenerateRequest
 import fm1.core.PatternGenerateResult
@@ -70,10 +71,7 @@ class MagentaPatternEngine(
         "Модель Magenta drums не скачана. Скачай модель в настройках: Settings → Assistant → Генеративные модели → «Скачать Magenta drums (${MagentaManifest.SIZE_LABEL})»."
 
     private fun filesPresent(): Boolean =
-        MagentaManifest.FILES.all { spec ->
-            val f = File(modelDir, spec.name)
-            f.isFile && f.length() == spec.sizeBytes
-        }
+        runCatching { MagentaModelStore(modelDir).ready() }.getOrDefault(false)
 
     override suspend fun generate(request: PatternGenerateRequest): PatternGenerateResult = mutex.withLock {
         if (!filesPresent()) return@withLock PatternGenerateResult(false, error = missingMessage())
@@ -142,6 +140,7 @@ class MagentaPatternEngine(
         wv.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
+            blockNetworkLoads = true
             allowFileAccess = false
             allowContentAccess = false
             cacheMode = WebSettings.LOAD_NO_CACHE
@@ -170,7 +169,10 @@ class MagentaPatternEngine(
 
     /** Serves only the local Magenta page/JS and the checkpoint files; all other requests are 404. */
     private fun intercept(uri: Uri): WebResourceResponse {
-        val none = WebResourceResponse("text/plain", "utf-8", "not found".byteInputStream())
+        val none = WebResourceResponse(
+            "text/plain", "utf-8", 404, "Not Found",
+            emptyMap(), "not found".byteInputStream(),
+        )
         if (uri.host != HOST) return none
         val path = uri.path ?: return none
         return try {

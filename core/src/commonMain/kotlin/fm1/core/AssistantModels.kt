@@ -56,6 +56,15 @@ data class AssistantSettings(
     val systemPrompt: String = "",
     /** Audio-analysis model (e.g. google/gemini-2.5-flash); blank means "not configured" — no Tutor fallback. */
     val audioModel: String = "",
+    /** Cloud texture provider for fm1_texture_generate: none | sa3cpp | fal. */
+    val sfxProvider: String = Sa3Defaults.PROVIDER_NONE,
+    /** Base URL (sa3cpp default http://127.0.0.1:8006, fal default https://queue.fal.run). Empty = provider default. */
+    val sfxBaseUrl: String = "",
+    /** fal model path (default fal-ai/stable-audio-3/small/sfx/text-to-audio). */
+    val sfxModel: String = "",
+    /** fal API key (kept only on this phone, never logged or echoed; sa3cpp needs no key). */
+    val sfxApiKey: String = "",
+    val sfxTimeoutMs: Int = Sa3Defaults.TIMEOUT_MS,
 ) {
     /** Fills blanks with the app defaults so a half-configured panel still talks to RouterAI. */
     fun resolved(): AssistantSettings = copy(
@@ -64,6 +73,11 @@ data class AssistantSettings(
         model = model.trim().ifBlank { Tutor.DEFAULT_MODEL },
         systemPrompt = systemPrompt.trim(),
         audioModel = audioModel.trim(),
+        sfxProvider = Sa3Defaults.normalizeProvider(sfxProvider),
+        sfxBaseUrl = sfxBaseUrl.trim(),
+        sfxModel = sfxModel.trim(),
+        sfxApiKey = sfxApiKey.trim(),
+        sfxTimeoutMs = sfxTimeoutMs.coerceIn(5_000, 600_000),
     )
 }
 

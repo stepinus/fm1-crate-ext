@@ -92,7 +92,10 @@ class Fm1PatternGenerateTool(set: AssistantToolSet) : AssistantArgsTool<Fm1Patte
             seedNote = res.seedNote,
             createdAt = System.currentTimeMillis(),
         )
-        set.patternStore.save(pattern)
+        val saved = set.patternStore.save(pattern)
+        if (!saved) {
+            return@withContext "Генерация паттерна не удалась: не удалось сохранить шаблон $id в хранилище. Проверь свободное место и повтори."
+        }
         val seedNote = res.seedNote ?: "seed детерминированно задаёт латент z; сэмплирование декодера TF.js при temperature>0 может быть нестабильным (см. мануал §12)."
         buildJsonObject {
             put("ok", true)

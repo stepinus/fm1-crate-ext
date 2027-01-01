@@ -36,12 +36,21 @@ class AssistantToolSet(
     sampleGenerator: SampleGenerator? = null,
     patternGenerator: PatternGenerator? = null,
     patternStore: GeneratedPatternStore? = null,
+    textureGenerator: TextureGenerator? = null,
+    textureLocalReady: Boolean = textureGenerator != null,
+    sfxBackend: SfxBackend? = null,
 ) {
     val bank = BankSession(device, bankInbox)
     /** On-device drum sample generator (app TinyGrooveEngine); null when not wired (honest tool error). */
     val sampleGenerator: SampleGenerator? = sampleGenerator
     /** On-device Magenta drum pattern generator (app MagentaPatternEngine); null when not wired. */
     val patternGenerator: PatternGenerator? = patternGenerator
+    /** On-device TinyAudio-MF texture generator (app TinyAudioEngine); null when not wired. */
+    val textureGenerator: TextureGenerator? = textureGenerator
+    /** True only when the TinyAudio-MF model files are present and verified (engine auto mode). */
+    val textureLocalReady: Boolean = textureLocalReady
+    /** Cloud Stable Audio 3 backend (sa3cpp or fal), built from Settings; null when not configured. */
+    val sfxBackend: SfxBackend? = sfxBackend
     /** Session store of generated patterns (magenta-<uuid>) readable by fm1_template_apply. */
     val patternStore: GeneratedPatternStore = patternStore ?: GeneratedPatternStore(null)
     /** Bundled LOOM-8 template catalog (assets/templates); injectable for tests. */
@@ -143,6 +152,9 @@ class AssistantToolSet(
     // Phase 3b (on-device): Magenta.js MusicVAE drums_2bar_lokl_small pattern generation.
     val patternGenerate = Fm1PatternGenerateTool(this)
 
+    // Phase 3c: textures (TinyAudio-MF on-device / Stable Audio 3 cloud) into the Samples inbox.
+    val textureGenerate = Fm1TextureGenerateTool(this)
+
     val tools: List<SimpleTool<*>> = listOf(
         connect, disconnect, status, events, button, turn, note, play, stop, master, releaseAll, wait,
         lcpStatus, lcpGetState, lcpMenu, lcpMenuAction, lcpConfirm, lcpUiNav,
@@ -158,6 +170,7 @@ class AssistantToolSet(
         midiNote, midiCc, midiRecordSteps, midiListen,
         sampleGenerate,
         patternGenerate,
+        textureGenerate,
     )
 
     fun registry(): ToolRegistry = ToolRegistry { for (t in tools) tool(t) }

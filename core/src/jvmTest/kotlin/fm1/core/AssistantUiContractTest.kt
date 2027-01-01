@@ -287,4 +287,29 @@ class AssistantUiContractTest {
         assertTrue(screen.contains("ChatHistorySheet") && screen.contains("New chat"), "history and new chat are in the UI")
         assertTrue(screen.contains("ModalBottomSheet"), "history opens as a bottom sheet")
     }
+
+    @Test fun onDemandTinyAudioModelAndCloudSfxSettingsAreWired() {
+        val screen = source("AssistantScreen.kt")
+        assertTrue(screen.contains("Скачать TinyAudio-MF (эксперим.,"), "TinyAudio-MF download button exists with size label")
+        assertTrue(screen.contains("TinyAudioManifest.SIZE_LABEL"), "button shows the model size")
+        assertTrue(screen.contains("vm.assistant.downloadTinyAudioModel()"), "button triggers downloadTinyAudioModel")
+        assertTrue(screen.contains("cancelTinyAudioModelDownload()"), "TinyAudio-MF download can be cancelled")
+        assertTrue(screen.contains("vm.assistant.checkTinyAudioModel()"), "TinyAudio-MF model can be re-checked")
+        assertTrue(screen.contains("st.tinyAudioModelError") && screen.contains("st.tinyAudioModelMessage"), "download error/progress are surfaced")
+        assertTrue(screen.contains("Stable Audio 3 (облако)"), "cloud section exists")
+        assertTrue(screen.contains("API-ключ fal"), "fal key field exists")
+        assertTrue(screen.contains("PasswordVisualTransformation"), "key field is masked")
+        assertTrue(screen.contains("vm.saveAssistantSfxSettings("), "cloud settings are saved")
+        assertTrue(screen.contains("Sa3Defaults.PROVIDER_FAL"), "provider choices use Sa3Defaults")
+
+        val manager = source("AssistantManager.kt")
+        assertTrue(manager.contains("TinyAudioManifest.DIR"), "TinyAudio-MF dir lives under filesDir/models/tinyaudio-mf2s")
+        assertTrue(manager.contains("Sa3CppBackend(") && manager.contains("FalBackend("), "cloud backends are constructed")
+        assertTrue(manager.contains("ASSISTANT_SFX_API_KEY"), "fal key is stored in prefs")
+        val vm = source("CrateViewModel.kt")
+        assertTrue(vm.contains("fun saveAssistantSfxSettings("), "ViewModel persists cloud settings")
+        assertTrue(vm.contains("assistant_sfx_api_key"), "settings key matches manager prefs")
+        // No key or model weights hard-coded in the app source.
+        assertFalse(screen.contains("fal-secret") || manager.contains("fal-secret"), "no hard-coded API key")
+    }
 }

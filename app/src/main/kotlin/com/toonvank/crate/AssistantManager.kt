@@ -27,6 +27,12 @@ import fm1.core.TinyGrooveCatalog
 import fm1.core.TinyGrooveManifest
 import fm1.core.TinyGrooveModelStore
 import fm1.core.TinyGroovePack
+import fm1.core.TinyAudioManifest
+import fm1.core.TinyAudioModelStore
+import fm1.core.Sa3Defaults
+import fm1.core.Sa3CppBackend
+import fm1.core.FalBackend
+import fm1.core.SfxBackend
 import kotlinx.coroutines.isActive
 import fm1.core.Tutor
 import fm1.core.mergeSummaryInto
@@ -82,6 +88,11 @@ data class AssistantUiState(
     val magentaModelReady: Boolean = false,
     val magentaModelMessage: String? = null,
     val magentaModelError: String? = null,
+    /** On-demand TinyAudio-MF 2 s ONNX export download (128.1 MB, experimental, Settings → Assistant). */
+    val tinyAudioModelBusy: Boolean = false,
+    val tinyAudioModelReady: Boolean = false,
+    val tinyAudioModelMessage: String? = null,
+    val tinyAudioModelError: String? = null,
     /** Drum pack generator (TinyGroovePack): 16 pads generated in the background into the Samples inbox. */
     val packBusy: Boolean = false,
     val packDone: Int = 0,
@@ -154,10 +165,15 @@ class AssistantManager(
     val magentaModelDir: File = File(app.filesDir, MagentaManifest.DIR).also { it.mkdirs() }
     val magentaModelStore = MagentaModelStore(magentaModelDir)
     val magentaEngine = MagentaPatternEngine(app, magentaModelDir)
+    /** On-demand TinyAudio-MF (2 s int8, MIT community export): filesDir/models/tinyaudio-mf2s, never in APK. */
+    val tinyAudioModelDir: File = File(app.filesDir, TinyAudioManifest.DIR).also { it.mkdirs() }
+    val tinyAudioModelStore = TinyAudioModelStore(tinyAudioModelDir)
+    val tinyAudioEngine = TinyAudioEngine(tinyAudioModelDir, tinyAudioModelStore)
     /** Generated pattern templates (magenta-<uuid>) shared between turns for fm1_template_apply. */
     val patternStore = GeneratedPatternStore(File(app.filesDir, "assistant/generated-patterns"))
     private var modelJob: kotlinx.coroutines.Job? = null
     private var magentaModelJob: kotlinx.coroutines.Job? = null
+    private var tinyAudioJob: kotlinx.coroutines.Job? = null
     private var packJob: kotlinx.coroutines.Job? = null
     private var packTrack: AudioTrack? = null
     private var packPlayJob: kotlinx.coroutines.Job? = null
@@ -204,6 +220,7 @@ class AssistantManager(
         refreshStaged()
         work.launch { refreshModelState() }
         work.launch { refreshMagentaModelState() }
+        work.launch { refreshTinyAudioModelState() }
         deviceJob = work.launch { controller.state.collect { d -> _state.update { it.copy(device = d) } } }
         work.launch { loadInitial() }
     }
@@ -217,7 +234,34 @@ class AssistantManager(
         val prompt = prefs.getString(ASSISTANT_SYSTEM_PROMPT, null).orEmpty().trim()
         // Dedicated audio analysis model: no Tutor/chat fallback — blank means "not configured".
         val audioModel = prefs.getString(ASSISTANT_AUDIO_MODEL, null).orEmpty().trim()
-        return AssistantSettings(endpoint = url, apiKey = key, model = model, systemPrompt = prompt, audioModel = audioModel)
+        // Cloud Stable Audio 3 provider for fm1_texture_generate (separate from RouterAI settings).
+        val sfxProvider = Sa3Defaults.normalizeProvider(prefs.getString(ASSISTANT_SFX_PROVIDER, null).orEmpty())
+        val sfxBase = prefs.getString(ASSISTANT_SFX_BASE_URL, null).orEmpty().trim()
+        val sfxModel = prefs.getString(ASSISTANT_SFX_MODEL, null).orEmpty().trim()
+        val sfxKey = prefs.getString(ASSISTANT_SFX_API_KEY, null).orEmpty().trim()
+        val sfxTimeout = prefs.getInt(ASSISTANT_SFX_TIMEOUT_MS, Sa3Defaults.TIMEOUT_MS).coerceIn(5_000, 600_000)
+        return AssistantSettings(
+            endpoint = url, apiKey = key, model = model, systemPrompt = prompt, audioModel = audioModel,
+            sfxProvider = sfxProvider, sfxBaseUrl = sfxBase, sfxModel = sfxModel, sfxApiKey = sfxKey, sfxTimeoutMs = sfxTimeout,
+        )
+    }
+
+    /** Builds the cloud SFX backend from settings; null when no provider or fal key is missing. */
+    private fun buildSfxBackend(s: AssistantSettings): SfxBackend? {
+        val resolved = s.resolved()
+        return when (resolved.sfxProvider) {
+            Sa3Defaults.PROVIDER_SA3CPP -> Sa3CppBackend(
+                baseUrl = resolved.sfxBaseUrl.ifBlank { Sa3Defaults.BASE_SA3CPP },
+                timeoutMs = resolved.sfxTimeoutMs,
+            )
+            Sa3Defaults.PROVIDER_FAL -> if (resolved.sfxApiKey.isBlank()) null else FalBackend(
+                baseUrl = resolved.sfxBaseUrl.ifBlank { Sa3Defaults.BASE_FAL },
+                modelPath = resolved.sfxModel.ifBlank { Sa3Defaults.FAL_MODEL_PATH },
+                apiKey = resolved.sfxApiKey,
+                timeoutMs = resolved.sfxTimeoutMs,
+            )
+            else -> null
+        }
     }
 
     private fun configured(s: AssistantSettings): Boolean =
@@ -280,8 +324,15 @@ class AssistantManager(
                     merged
                 }
                 publish(started)
+                val localReady = withContext(Dispatchers.IO) { runCatching { tinyAudioModelStore.ready() }.getOrDefault(false) }
                 val turn = try {
-                    AssistantAgent.runTurn(started, text, settings, controller, bankInbox = samplesInbox, recordingsDir = recordingsDir, reviewDir = reviewDir, templates = templates, sampleGenerator = tinyGroove, patternGenerator = magentaEngine, patternStore = patternStore)
+                    AssistantAgent.runTurn(
+                        started, text, settings, controller, bankInbox = samplesInbox, recordingsDir = recordingsDir,
+                        reviewDir = reviewDir, templates = templates, sampleGenerator = tinyGroove,
+                        patternGenerator = magentaEngine, patternStore = patternStore,
+                        textureGenerator = tinyAudioEngine, textureLocalReady = localReady,
+                        sfxBackend = buildSfxBackend(settings),
+                    )
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
@@ -572,7 +623,7 @@ class AssistantManager(
                 _state.update {
                     it.copy(
                         magentaModelBusy = false,
-                        magentaModelReady = runCatching { magentaModelStore.present() }.getOrDefault(false),
+                        magentaModelReady = runCatching { magentaModelStore.ready() }.getOrDefault(false),
                         magentaModelMessage = "Загрузка Magenta drums отменена",
                         magentaModelError = null,
                     )
@@ -609,6 +660,93 @@ class AssistantManager(
                     magentaModelMessage = if (ready) "Проверено: модель Magenta drums на месте (размер и SHA-256 совпали)"
                     else "Модель Magenta drums не найдена или повреждена — скачай её",
                     magentaModelError = null,
+                )
+            }
+        }
+    }
+
+    /** Re-checks the downloaded TinyAudio-MF files (size + SHA-256) off the main thread. */
+    private suspend fun refreshTinyAudioModelState() {
+        val ready = withContext(Dispatchers.IO) { runCatching { tinyAudioModelStore.ready() }.getOrDefault(false) }
+        _state.update { it.copy(tinyAudioModelReady = ready) }
+    }
+
+    /**
+     * Downloads the experimental TinyAudio-MF 2 s ONNX export (128.1 MB) on demand into
+     * filesDir/models/tinyaudio-mf2s (size + SHA-256, `.part` staging, old valid files untouched on
+     * failure/cancel). Requires free space >= 2x the total size; never runs at startup.
+     */
+    fun downloadTinyAudioModel() {
+        if (_state.value.tinyAudioModelBusy) return
+        _state.update { it.copy(tinyAudioModelBusy = true, tinyAudioModelError = null, tinyAudioModelMessage = "Загрузка TinyAudio-MF…") }
+        tinyAudioJob = work.launch {
+            try {
+                val need = TinyAudioManifest.TOTAL_BYTES * 2
+                withContext(Dispatchers.IO) {
+                    val free = runCatching { tinyAudioModelDir.usableSpace }.getOrDefault(Long.MAX_VALUE)
+                    if (free < need) {
+                        throw IllegalStateException(
+                            "недостаточно свободного места: нужно не меньше ${need / (1024 * 1024)} МБ (2× от ${TinyAudioManifest.SIZE_LABEL}), свободно ${free / (1024 * 1024)} МБ"
+                        )
+                    }
+                    tinyAudioModelStore.ensure(
+                        progress = { done, total, name ->
+                            val pct = if (total > 0) (done * 100 / total).toInt() else 0
+                            _state.update { it.copy(tinyAudioModelMessage = "Загрузка TinyAudio-MF: $pct% ($name)") }
+                        },
+                        cancelled = { !isActive },
+                    )
+                }
+                val ready = withContext(Dispatchers.IO) { tinyAudioModelStore.ready() }
+                _state.update {
+                    it.copy(
+                        tinyAudioModelBusy = false,
+                        tinyAudioModelReady = ready,
+                        tinyAudioModelMessage = if (ready) "Готово: TinyAudio-MF скачана (${TinyAudioManifest.SIZE_LABEL}) и готова к генерации офлайн" else null,
+                        tinyAudioModelError = if (ready) null else "Файлы TinyAudio-MF не прошли проверку размера/SHA-256 — повтори загрузку.",
+                    )
+                }
+            } catch (e: CancellationException) {
+                _state.update {
+                    it.copy(
+                        tinyAudioModelBusy = false,
+                        tinyAudioModelReady = runCatching { tinyAudioModelStore.ready() }.getOrDefault(false),
+                        tinyAudioModelMessage = "Загрузка TinyAudio-MF отменена",
+                        tinyAudioModelError = null,
+                    )
+                }
+                throw e
+            } catch (e: Throwable) {
+                val ready = withContext(Dispatchers.IO) { runCatching { tinyAudioModelStore.ready() }.getOrDefault(false) }
+                _state.update {
+                    it.copy(
+                        tinyAudioModelBusy = false,
+                        tinyAudioModelReady = ready,
+                        tinyAudioModelMessage = null,
+                        tinyAudioModelError = "Не удалось скачать TinyAudio-MF: ${(e.message ?: e::class.simpleName ?: "ошибка").take(240)}. Повтори загрузку; уже скачанные файлы не повреждены.",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Cancels an in-flight TinyAudio-MF download; the `.part` file is deleted by the store. */
+    fun cancelTinyAudioModelDownload() {
+        tinyAudioJob?.cancel()
+    }
+
+    /** Re-verifies the on-device TinyAudio-MF files (size + SHA-256) and reports the result. */
+    fun checkTinyAudioModel() {
+        if (_state.value.tinyAudioModelBusy) return
+        _state.update { it.copy(tinyAudioModelError = null, tinyAudioModelMessage = null) }
+        work.launch {
+            refreshTinyAudioModelState()
+            val ready = _state.value.tinyAudioModelReady
+            _state.update {
+                it.copy(
+                    tinyAudioModelMessage = if (ready) "Проверено: модель TinyAudio-MF на месте (размер и SHA-256 совпали)"
+                    else "Модель TinyAudio-MF не найдена или повреждена — скачай её",
+                    tinyAudioModelError = null,
                 )
             }
         }
@@ -867,8 +1005,10 @@ class AssistantManager(
         deviceJob?.cancel()
         modelJob?.cancel()
         magentaModelJob?.cancel()
+        tinyAudioJob?.cancel()
         runCatching { tinyGroove.close() }
         runCatching { magentaEngine.close() }
+        runCatching { tinyAudioEngine.close() }
         // Cleanup on a fresh scope so the disconnect is not cancelled with `work`.
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { runCatching { controller.disconnect() } }
         work.cancel()
@@ -881,5 +1021,10 @@ class AssistantManager(
         const val MODEL = "assistant_model"
         const val ASSISTANT_AUDIO_MODEL = "assistant_audio_model"
         const val ASSISTANT_SYSTEM_PROMPT = "assistant_system_prompt"
+        const val ASSISTANT_SFX_PROVIDER = "assistant_sfx_provider"
+        const val ASSISTANT_SFX_BASE_URL = "assistant_sfx_base_url"
+        const val ASSISTANT_SFX_MODEL = "assistant_sfx_model"
+        const val ASSISTANT_SFX_API_KEY = "assistant_sfx_api_key"
+        const val ASSISTANT_SFX_TIMEOUT_MS = "assistant_sfx_timeout_ms"
     }
 }

@@ -161,21 +161,28 @@ class GeneratedPatternStore(private val dir: File? = null) {
 
     fun newId(): String = "magenta-${UUID.randomUUID()}"
 
+    /** Persists [p]; returns false when the id is invalid or the file could not be written. */
     @Synchronized
-    fun save(p: GeneratedPattern) {
-        val id = safeId(p.id) ?: return
+    fun save(p: GeneratedPattern): Boolean {
+        val id = safeId(p.id) ?: return false
         val stored = p.copy(id = id)
-        cache[id] = stored
-        val d = dir ?: return
-        d.mkdirs()
+        val d = dir
+        if (d == null) {
+            cache[id] = stored
+            return true
+        }
+        runCatching { d.mkdirs() }
         val f = File(d, "$id.json")
         val t = File(d, "$id.tmp")
-        val text = json.encodeToString(GeneratedPattern.serializer(), stored)
-        try {
+        return try {
+            val text = json.encodeToString(GeneratedPattern.serializer(), stored)
             t.writeText(text)
             if (!t.renameTo(f)) { f.writeText(text); t.delete() }
+            cache[id] = stored
+            true
         } catch (_: Throwable) {
             runCatching { t.delete() }
+            false
         }
     }
 

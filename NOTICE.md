@@ -39,6 +39,15 @@ It is not affiliated with M-VAVE, The Firmware Hub or any firmware maker.
   The MusicVAE checkpoint `drums_2bar_lokl_small` (Google Magenta, Apache-2.0, ~18.5 MB, 8 files) is NOT in the APK:
   the user downloads it on demand from Google Cloud Storage
   (`storage.googleapis.com/magentadata/js/checkpoints/music_vae/drums_2bar_lokl_small/`) into `filesDir/models/magenta`.
+- **TinyAudio-MF (2 s int8 ONNX community export)** (c) 2026 junxiliu / TinyAudio (MIT), community export
+  `emojiiii98/magekit-tinyaudio-mf-2s-webgpu-onnx` (MIT), https://huggingface.co/emojiiii98/magekit-tinyaudio-mf-2s-webgpu-onnx.
+  Runs experimental on-device text-to-sound (`TinyAudioEngine.kt`, `TinyAudio.kt`, Ettin BPE tokenizer port from `tokenizer.json`, MIT).
+  The three ONNX graphs, `tokenizer.json`, `tokenizer_config.json`, `special_tokens_map.json` and `pipeline.json` (~128.1 MB total)
+  are NOT in the APK: the user downloads them on demand from Hugging Face into `filesDir/models/tinyaudio-mf2s`.
+- **Stable Audio 3** weights (c) Stability AI, Stability AI Community License, https://huggingface.co/stabilityai/stable-audio-3.
+  Used only through an external service (`sa3cpp` self-hosted server on the user's LAN/localhost, or the fal.ai hosted API).
+  No Stability AI weights are shipped in the APK. A fal.ai API key, if entered by the user, is stored only in the device's
+  private SharedPreferences, is masked in the UI, and is never written to the APK, logs or tool JSON.
 - **Libraries:** AndroidX, Material 3, Kotlin, kotlinx, Compose (JetBrains), Coil and OkHttp, Apache-2.0. The jni crate, MIT / Apache-2.0.
   The desktop version contains Electron (MIT) and Chromium (BSD and others, see `LICENSES.chromium.html` next to the program).
 

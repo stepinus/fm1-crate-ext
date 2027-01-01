@@ -340,10 +340,17 @@ internal object GeneratedPatternTooling {
         ).toString()
 
     private suspend fun readPage(set: AssistantToolSet, trk: Int): Pair<LcpDrumPage?, String?> {
+        // A cached page in LcpState is NOT a reply to this request: remember lastUpdate before the
+        // command and wait for a state update that is strictly newer AND carries the page.
+        val before = set.device.lcpState().lastUpdate
         val res = set.device.lcpCommand(Lcp.CMD_DRUM_STEPS_GET, LcpCmd.drumStepsGet(trk, Lcp.NONE_7, 0), 900)
         LcpH.ackError(res)?.let { return null to it }
-        set.device.lcpAwait(1200) { it.drum(trk, 0) != null }
-        val page = set.device.lcpState().drum(trk, 0)
+        val fresh = set.device.lcpAwait(1200) { it.lastUpdate > before && it.drum(trk, 0) != null }
+        val state = fresh ?: set.device.lcpState()
+        if (state.lastUpdate <= before) {
+            return null to "не удалось дождаться свежего ответа DRUM_STEPS для трека T${trk + 1} (кэш LcpState не считается подтверждением)"
+        }
+        val page = state.drum(trk, 0)
             ?: return null to "не удалось прочитать drum-шаги трека T${trk + 1} (нет ответа DRUM_STEPS)"
         return page to null
     }

@@ -35,6 +35,8 @@ import fm1.core.DeviceSnapshot
 import fm1.core.Fm1Firmware
 import fm1.core.SessionMeta
 import fm1.core.MagentaManifest
+import fm1.core.Sa3Defaults
+import fm1.core.TinyAudioManifest
 import fm1.core.TinyGrooveManifest
 
 /**
@@ -300,6 +302,12 @@ fun AssistantSettingsPanel(vm: CrateViewModel, onSaved: (() -> Unit)? = null) {
     var model by remember(vm.assistantModel) { mutableStateOf(vm.assistantModel) }
     var prompt by remember(vm.assistantSystemPrompt) { mutableStateOf(vm.assistantSystemPrompt) }
     var audioModel by remember(vm.assistantAudioModel) { mutableStateOf(vm.assistantAudioModel) }
+    var sfxProvider by remember(vm.assistantSfxProvider) { mutableStateOf(vm.assistantSfxProvider) }
+    var sfxBase by remember(vm.assistantSfxBaseUrl) { mutableStateOf(vm.assistantSfxBaseUrl) }
+    var sfxModel by remember(vm.assistantSfxModel) { mutableStateOf(vm.assistantSfxModel) }
+    var sfxKey by remember(vm.assistantSfxApiKey) { mutableStateOf(vm.assistantSfxApiKey) }
+    var sfxTimeout by remember(vm.assistantSfxTimeoutSec) { mutableStateOf(vm.assistantSfxTimeoutSec.toString()) }
+    var sfxSaved by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val st by vm.assistant.state.collectAsState()
@@ -414,6 +422,91 @@ fun AssistantSettingsPanel(vm: CrateViewModel, onSaved: (() -> Unit)? = null) {
         )
         st.magentaModelError?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
         st.magentaModelMessage?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
+        Text(
+            "TinyAudio-MF (эксперим.) — генерация коротких текстур/звуковых эффектов по тексту на телефоне (ONNX Runtime, 2-секундный int8-экспорт сообщества, ${TinyAudioManifest.SIZE_LABEL}, MIT, офлайн после скачивания). " +
+                "Файлы скачиваются по требованию в filesDir/models/tinyaudio-mf2s и НЕ входят в APK. Tool fm1_texture_generate (engine=local/auto) обрезает 2 с до one-shot до 2 с, ресемплит в 22.05 кГц mono WAV и кладёт в Samples inbox txt_<slug>_<seed>_<n>.wav. " +
+                "Экспериментально: на слабых телефонах возможна нехватка памяти (~0.9 ГБ RSS); модель не заменяет облачный Stable Audio 3 по качеству.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(
+                onClick = { if (st.tinyAudioModelReady) vm.assistant.checkTinyAudioModel() else vm.assistant.downloadTinyAudioModel() },
+                enabled = !st.tinyAudioModelBusy,
+            ) {
+                Text(
+                    if (st.tinyAudioModelBusy) "Загрузка…"
+                    else if (st.tinyAudioModelReady) "Проверить модель TinyAudio-MF"
+                    else "Скачать TinyAudio-MF (эксперим., ${TinyAudioManifest.SIZE_LABEL})"
+                )
+            }
+            if (st.tinyAudioModelBusy) OutlinedButton(onClick = { vm.assistant.cancelTinyAudioModelDownload() }) { Text("Отмена") }
+        }
+        Text(
+            if (st.tinyAudioModelReady) "Готово: модель TinyAudio-MF скачана и проверена (размер и SHA-256)"
+            else "Не скачано: fm1_texture_generate в локальном режиме честно скажет, что модель не скачана (123 МБ, нужно ~2× свободного места)",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (st.tinyAudioModelReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        st.tinyAudioModelError?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
+        st.tinyAudioModelMessage?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
+        HorizontalDivider()
+        Text("Stable Audio 3 (облако)", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "Облачная генерация текстур для fm1_texture_generate (engine=cloud или auto, если локальная модель не скачана). " +
+                "sa3cpp — свой сервер на sa3.cpp (по умолчанию ${Sa3Defaults.BASE_SA3CPP}; http разрешён только для localhost/127.0.0.1/10.0.2.2, ключ не нужен). " +
+                "fal — fal.ai (по умолчанию ${Sa3Defaults.BASE_FAL}, путь ${Sa3Defaults.FAL_MODEL_PATH}, нужен API-ключ fal). " +
+                "Веса Stable Audio 3 (Stability AI Community License) в APK не входят и работают только на внешнем сервисе; запрос уходит туда только в облачном режиме. Ключ хранится только на этом телефоне и не выводится в ошибках/JSON.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((value, label) in listOf(
+                Sa3Defaults.PROVIDER_NONE to "Нет",
+                Sa3Defaults.PROVIDER_SA3CPP to "sa3cpp",
+                Sa3Defaults.PROVIDER_FAL to "fal",
+            )) {
+                FilterChip(
+                    selected = sfxProvider == value,
+                    onClick = { sfxProvider = value; sfxSaved = false },
+                    label = { Text(label) },
+                )
+            }
+        }
+        if (sfxProvider != Sa3Defaults.PROVIDER_NONE) {
+            OutlinedTextField(
+                sfxBase, { sfxBase = it; sfxSaved = false }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(18.dp),
+                label = { Text("Base URL") },
+                placeholder = { Text(Sa3Defaults.defaultBase(sfxProvider)) },
+                supportingText = { Text(if (sfxProvider == Sa3Defaults.PROVIDER_SA3CPP) "Пусто — ${Sa3Defaults.BASE_SA3CPP}; https или локальный http" else "Пусто — ${Sa3Defaults.BASE_FAL}; только https") },
+            )
+            if (sfxProvider == Sa3Defaults.PROVIDER_FAL) {
+                OutlinedTextField(
+                    sfxModel, { sfxModel = it; sfxSaved = false }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(18.dp),
+                    label = { Text("Путь модели fal") },
+                    placeholder = { Text(Sa3Defaults.FAL_MODEL_PATH) },
+                    supportingText = { Text("Пусто — ${Sa3Defaults.FAL_MODEL_PATH}") },
+                )
+                OutlinedTextField(
+                    sfxKey, { sfxKey = it; sfxSaved = false }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(18.dp),
+                    label = { Text("API-ключ fal") }, visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    supportingText = { Text("Хранится только на этом телефоне (prefs), не логируется и не попадает в JSON/ошибки. Для sa3cpp ключ не нужен.") },
+                )
+            }
+            OutlinedTextField(
+                sfxTimeout, { sfxTimeout = it.filter { ch -> ch.isDigit() }.take(4); sfxSaved = false }, Modifier.fillMaxWidth(), singleLine = true,
+                shape = RoundedCornerShape(18.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                label = { Text("Таймаут ожидания, с") }, placeholder = { Text("120") },
+                supportingText = { Text("5..600, по умолчанию 120 с") },
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button({
+                val parsedTimeout = sfxTimeout.toIntOrNull() ?: 120
+                vm.saveAssistantSfxSettings(sfxProvider, sfxBase, sfxModel, if (sfxProvider == Sa3Defaults.PROVIDER_FAL) sfxKey else "", parsedTimeout)
+                sfxSaved = true
+            }) { Text(if (sfxSaved) "Сохранено" else "Сохранить Stable Audio 3") }
+            if (sfxSaved) Text("Готово", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+        }
     }
 }
 @Composable

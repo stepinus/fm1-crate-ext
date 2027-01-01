@@ -107,6 +107,9 @@ object AssistantAgent {
         sampleGenerator: SampleGenerator? = null,
         patternGenerator: PatternGenerator? = null,
         patternStore: GeneratedPatternStore? = null,
+        textureGenerator: TextureGenerator? = null,
+        textureLocalReady: Boolean = textureGenerator != null,
+        sfxBackend: SfxBackend? = null,
     ): AssistantTurn {
         val resolved = settings.resolved()
         val audio = AudioAnalysisConfig(
@@ -117,7 +120,7 @@ object AssistantAgent {
             recordings = recordingsDir,
             review = reviewDir,
         )
-        val toolSet = AssistantToolSet(device, bankInbox = bankInbox, recordingsDir = recordingsDir, reviewDir = reviewDir, audio = audio, audioPost = audioPost, templates = templates, sampleGenerator = sampleGenerator, patternGenerator = patternGenerator, patternStore = patternStore)
+        val toolSet = AssistantToolSet(device, bankInbox = bankInbox, recordingsDir = recordingsDir, reviewDir = reviewDir, audio = audio, audioPost = audioPost, templates = templates, sampleGenerator = sampleGenerator, patternGenerator = patternGenerator, patternStore = patternStore, textureGenerator = textureGenerator, textureLocalReady = textureLocalReady, sfxBackend = sfxBackend)
         val llm = TutorAgent.model(resolved.model)
         val msgs = session.messages
         val from = session.summarizedUpTo.coerceIn(0, msgs.size)
