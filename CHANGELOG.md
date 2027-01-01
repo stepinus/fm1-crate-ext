@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+- **Samples parity with the official LOOM-8 samples page.**
+  - **RAW slots** in the bank draft: `BankDraftSlot.Kind.RAW` carries a ready `BankItem` (adpcm/ckb/n/flags/rate/
+    root/bars/loop/cuts) kept byte-for-byte on build; the 13-item factory set and 4 breaks are stored as-is.
+  - **«Добавить сэмплы»**: SAF multi-file pick (`OpenMultipleDocuments`) → `SampleImport` → `BankDraftEditor.addFiles`,
+    list/queue of staged files in the Samples tab. New **AIFF/AIFC decoder** (`SampleFormats.kt`): PCM 8/16/24/32,
+    mono/stereo, `sowt` little-endian → 16-bit WAV.
+  - **Factory set «Drums and instruments»**: bundled `factory_bank.bin` (134 022 B) parsed via `Bank.factoryItems`
+    into E_FACTORY RAW slots; toggle button; 13 factory + 32 own limits (factory not counted as own).
+  - **Breaks**: bundled `breaks.bin` (90 548 B) — `classic` (bars 1), `heat` (1), `choke` (2), `ecstasy` (1),
+    root 53, 16 kHz, user slots; toggle button; byte-for-byte.
+  - **Wavetable generator**: `Bank.wavetableOf` (WAV → 63 harmonics → 16×128 int8, E_WT, 22050 Hz, root 60),
+    golden-tested against `tools/sampleio.py`; «Добавить wavetables» (SAF, one or several `.wav`); RAW wt slot
+    occupies a user slot, only rename/move/remove allowed (replace/patch refused).
+  - **Quality for kept slots** is now real resampling (IMA decode → PCM → sinc resample → IMA encode via
+    `Bank.atRateKept`), not a header-only rate edit; NEW slots keep duration scaling.
+  - **QoL**: «Сбросить изменения» (`BankDraftEditor.reset`), wavetable counter in summary, root→53 automatically
+    when bars>0 (unless given), even-slices 4/8/16 buttons in the slice editor.
+  - **Licensing**: NOTICE.md + `assets/licenses/LOOM-8-NOTICE.txt` + MPL-2.0 text; attribution for 9W9/
+    athousanddetails, ER-99, VSCO 2 CE, hollandm, u/FCTRYBEATS.
+- **New tests** `SamplesParityTest` (12): RAW roundtrip, factory byte-for-byte, breaks metadata, wavetable golden,
+  KEPT resample, AIFF PCM 8/16/24/32 mono/stereo + sowt, add multiple, discard, summary wavetable count, root→53,
+  even slices.
+
 ## 0.8.0-beta.3 (1 January 2027)
 
 - **Fixed "банк с таким айди не найден".** Bank plans now live in a process-wide shared `BankPlanStore`

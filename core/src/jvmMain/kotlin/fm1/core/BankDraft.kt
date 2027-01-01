@@ -24,7 +24,9 @@ data class BankBase(
 
 /**
  * One slot of a bank draft. [KEPT] slots keep the original audio of the base bank byte-for-byte
- * (only header metadata can be patched); [NEW] slots take audio from a staged WAV file.
+ * (only header metadata can be patched); [NEW] slots take audio from a staged WAV file; [RAW]
+ * slots carry a ready [BankItem] (factory set, breaks, wavetables) whose encoded bytes
+ * (adpcm/ckb/n/flags/rate/root/bars/loop/cuts) are kept byte-for-byte on build.
  *
  * `origIndex` is the slot index in the base bank for slots derived from an existing slot (kept or
  * replaced) and null for newly appended slots. `original` is the base [BankItem] (also kept for a
@@ -47,8 +49,9 @@ data class BankDraftSlot(
     val srcBits: Int? = null,
     val srcFrames: Long? = null,
     val srcBytes: Long? = null,
+    val raw: BankItem? = null,
 ) {
-    enum class Kind { KEPT, NEW }
+    enum class Kind { KEPT, NEW, RAW }
 
     val isFactory: Boolean get() = (flags and Bank.E_FACTORY) != 0
     val isWavetable: Boolean get() = (flags and Bank.E_WT) != 0
@@ -57,7 +60,7 @@ data class BankDraftSlot(
     override fun equals(other: Any?): Boolean = other is BankDraftSlot && kind == other.kind && origIndex == other.origIndex &&
         original === other.original && file == other.file && name == other.name && root == other.root &&
         bars == other.bars && loopEq(loop, other.loop) && rate == other.rate && cutsEq(cuts, other.cuts) &&
-        flags == other.flags && srcRate == other.srcRate && srcFrames == other.srcFrames
+        flags == other.flags && srcRate == other.srcRate && srcFrames == other.srcFrames && raw === other.raw
 
     override fun hashCode(): Int = 31 * (31 * name.hashCode() + root) + bars
 }
@@ -145,7 +148,19 @@ fun diffOf(draft: BankDraft): BankDraftDiff {
     for ((idx, s) in draft.slots.withIndex()) {
         val oi = s.origIndex
         if (oi == null) {
-            added.add(DraftAdded(idx, s.name, s.file ?: ""))
+            // A RAW slot never came from the base bank. A NEW slot that still carries the item it replaced
+            // (a RAW factory/break slot replaced from a pack file) is reported as a replacement.
+            if (s.kind == BankDraftSlot.Kind.NEW && s.original != null) {
+                val origin = s.original
+                replaced.add(
+                    DraftReplaced(
+                        idx, origin.name, s.name, s.file ?: "",
+                        Bank.isFactory(origin), Bank.isWt(origin),
+                    )
+                )
+            } else {
+                added.add(DraftAdded(idx, s.name, s.file ?: ""))
+            }
             continue
         }
         referenced.add(oi)
@@ -238,6 +253,107 @@ class BankDraftEditor(private val session: BankSession) {
         return draft.copy(slots = draft.slots + newSlots)
     }
 
+    /** Appends ready items (factory set, breaks, wavetables) as RAW slots; encoded bytes are kept as-is. */
+    fun addRawItems(draft: BankDraft, items: List<BankItem>, files: List<String>? = null): BankDraft {
+        if (items.isEmpty()) return draft
+        val ownAdd = items.count { !Bank.isFactory(it) }
+        if (draft.userCount + ownAdd > Bank.BANK_N)
+            throw BankError(
+                "лимит слотов: в банке ${draft.userCount} своих слотов, добавляется $ownAdd — превышен максимум ${Bank.BANK_N} своих слотов " +
+                    "(32 user + ${Bank.NFENT} factory); сначала удалите ненужные слоты"
+            )
+        val facAdd = items.count { Bank.isFactory(it) }
+        if (draft.factoryCount + facAdd > Bank.NFENT)
+            throw BankError("лимит factory-слотов: ${draft.factoryCount + facAdd} при максимуме ${Bank.NFENT}")
+        if (draft.slots.size + items.size > Bank.NENT)
+            throw BankError("лимит слотов банка: ${draft.slots.size + items.size} при максимуме ${Bank.NENT}")
+        val newSlots = items.mapIndexed { i, it ->
+            BankDraftSlot(
+                kind = BankDraftSlot.Kind.RAW,
+                origIndex = null,
+                original = null,
+                file = files?.getOrNull(i),
+                name = it.name,
+                root = it.root,
+                bars = it.bars,
+                loop = it.loop,
+                rate = it.rate,
+                cuts = it.cuts,
+                flags = it.flags,
+                raw = it,
+            )
+        }
+        return draft.copy(slots = draft.slots + newSlots)
+    }
+
+    /** Adds the factory set's items missing from the draft (by name among E_FACTORY slots), as RAW slots. */
+    fun addFactory(draft: BankDraft, factory: List<BankItem>): BankDraft {
+        val missing = factory.filter { f ->
+            draft.slots.none { it.isFactory && it.name == f.name }
+        }
+        return addRawItems(draft, missing)
+    }
+
+    /** Removes every factory (E_FACTORY) slot from the draft (official «Leave out LOOM-8's sounds»). */
+    fun removeFactory(draft: BankDraft): BankDraft =
+        draft.copy(slots = draft.slots.filterNot { it.isFactory })
+
+    /** Adds break RAW slots whose names are not in the draft yet (official «Add the breaks»). */
+    fun addBreaks(draft: BankDraft, breaks: List<BankItem>): BankDraft {
+        val missing = breaks.filter { b -> draft.slots.none { it.name == b.name } }
+        return addRawItems(draft, missing, missing.map { "${it.name}.wav" })
+    }
+
+    /** Removes the break slots by name (official breaksButton «Leave out the breaks»). */
+    fun removeBreaks(draft: BankDraft, breaks: List<BankItem>): BankDraft {
+        val names = breaks.map { it.name }.toSet()
+        return draft.copy(slots = draft.slots.filterNot { it.name in names && !it.isFactory })
+    }
+
+    /**
+     * Adds staged WAV files as wavetable RAW slots (E_WT, 16 frames x 128 int8 via [Bank.wavetableOf]);
+     * each occupies a user slot like the official page's «Add wavetables».
+     */
+    fun addWavetables(draft: BankDraft, files: List<String>, names: List<String> = emptyList()): BankDraft {
+        if (files.isEmpty()) throw BankError("список файлов пуст: нечего добавлять")
+        if (draft.userCount + files.size > Bank.BANK_N)
+            throw BankError(
+                "лимит слотов: в банке ${draft.userCount} своих слотов, добавляется ${files.size} — превышен максимум ${Bank.BANK_N} своих слотов"
+            )
+        val items = files.mapIndexed { i, f ->
+            val clean = Bank.cleanName(
+                names.getOrElse(i) { f.substringBeforeLast('.').replace(Regex("^\\d+[ _]"), "") }
+            )
+            val raw = session.stagedWavetable(f)
+            Bank.BankItem(
+                name = clean, n = raw.size, root = 60, loop = null, bars = 0,
+                rate = Bank.WT_RATE, flags = Bank.E_WT, ckb = ByteArray(0), adpcm = raw,
+            )
+        }
+        return addRawItems(draft, items, files)
+    }
+
+    /** Resets the draft back to the base bank snapshot (official «Discard changes»); no device I/O. */
+    fun reset(draft: BankDraft): BankDraft = draftFromBase(draft.base)
+
+    private fun draftFromBase(base: BankBase): BankDraft {
+        val slots = base.items.mapIndexed { i, it ->
+            BankDraftSlot(
+                kind = BankDraftSlot.Kind.KEPT,
+                origIndex = i,
+                original = it,
+                name = it.name,
+                root = it.root,
+                bars = it.bars,
+                loop = it.loop,
+                rate = it.rate,
+                cuts = it.cuts,
+                flags = it.flags,
+            )
+        }
+        return BankDraft(base, slots)
+    }
+
     /**
      * Replaces slot [index] with a staged WAV (NEW slot, keeps position). Name/root/bars default to the
      * old slot; loop/cuts default to the WAV's own loop / none. Factory replacement is refused unless
@@ -250,8 +366,8 @@ class BankDraftEditor(private val session: BankSession) {
         allowFactoryReplace: Boolean = false,
     ): BankDraft {
         val old = slotAt(draft, index)
-        val orig = old.original
-        if (old.kind == BankDraftSlot.Kind.KEPT && orig != null) {
+        val orig = old.original ?: old.raw
+        if (orig != null && (old.kind == BankDraftSlot.Kind.KEPT || old.kind == BankDraftSlot.Kind.RAW)) {
             if (Bank.isWt(orig)) throw BankError("слот $index — wavetable (флаги 0x02): замена wavetable не поддерживается")
             if (Bank.isFactory(orig) && !allowFactoryReplace)
                 throw BankError("слот $index — factory-слот '${orig.name}': его замена безвозвратно теряет factory-сэмпл; передайте allowFactoryReplace=true если пользователь сознательно согласен")
@@ -273,7 +389,7 @@ class BankDraftEditor(private val session: BankSession) {
         val slot = BankDraftSlot(
             kind = BankDraftSlot.Kind.NEW,
             origIndex = old.origIndex,
-            original = old.original,
+            original = old.original ?: old.raw,
             file = file,
             name = nm,
             root = rt,
@@ -321,9 +437,9 @@ class BankDraftEditor(private val session: BankSession) {
         loop: IntArray? = null, rate: Int? = null, cuts: IntArray? = null,
     ): BankDraft {
         val s = slotAt(draft, index)
-        val orig = s.original
-        val keptWt = s.kind == BankDraftSlot.Kind.KEPT && orig != null && Bank.isWt(orig)
-        if (keptWt && (root != null || bars != null || loop != null || rate != null || cuts != null))
+        val orig = s.original ?: s.raw
+        val isWtSlot = (s.kind == BankDraftSlot.Kind.KEPT || s.kind == BankDraftSlot.Kind.RAW) && orig != null && Bank.isWt(orig)
+        if (isWtSlot && (root != null || bars != null || loop != null || rate != null || cuts != null))
             throw BankError("wavetable-слот '${s.name}': можно менять только имя")
         var nm = s.name
         if (name != null) {
@@ -339,15 +455,21 @@ class BankDraftEditor(private val session: BankSession) {
             if (bars !in 0..Bank.BARS_MAX) throw BankError("bars must be 0..${Bank.BARS_MAX}")
             b = bars
         }
+        // A loop (bars > 0) starts on slice 1 at F3 unless the root was given explicitly (official page: LOOP_ROOT).
+        if (bars != null && bars > 0 && root == null && rt != Bank.LOOP_ROOT) rt = Bank.LOOP_ROOT
         var lp = s.loop
         if (loop != null) {
-            val maxFrames = if (s.kind == BankDraftSlot.Kind.KEPT) orig?.n?.toLong() else s.srcFrames
+            val maxFrames = when (s.kind) {
+                BankDraftSlot.Kind.KEPT -> orig?.n?.toLong()
+                BankDraftSlot.Kind.RAW -> s.raw?.n?.toLong()
+                BankDraftSlot.Kind.NEW -> s.srcFrames
+            }
             validateLoop(loop, maxFrames)
             lp = loop.takeIf { it.isNotEmpty() }
         }
         var r = s.rate
         if (rate != null) {
-            r = if (s.kind == BankDraftSlot.Kind.KEPT) {
+            r = if (s.kind == BankDraftSlot.Kind.KEPT || s.kind == BankDraftSlot.Kind.RAW) {
                 if (rate == 0) orig?.rate ?: s.rate
                 else {
                     if (rate !in 4000..48000) throw BankError("rate must be 4000..48000 for a kept slot, got $rate")
@@ -357,7 +479,11 @@ class BankDraftEditor(private val session: BankSession) {
         }
         var c = s.cuts
         if (cuts != null) {
-            validateCuts(cuts, if (s.kind == BankDraftSlot.Kind.KEPT) orig else null)
+            validateCuts(cuts, when (s.kind) {
+                BankDraftSlot.Kind.KEPT -> orig
+                BankDraftSlot.Kind.RAW -> s.raw
+                BankDraftSlot.Kind.NEW -> null
+            })
             c = cuts.takeIf { it.isNotEmpty() }
         }
         val out = draft.slots.toMutableList()
@@ -532,6 +658,7 @@ class BankDraftEditor(private val session: BankSession) {
             loop = s.loop, cuts = s.cuts, rate = s.rate,
             defaultRoot = -1, defaultBars = 0,
         )
+        BankDraftSlot.Kind.RAW -> rawItem(s)
     }
 
     private fun keptItem(s: BankDraftSlot): BankItem {
@@ -545,15 +672,47 @@ class BankDraftEditor(private val session: BankSession) {
         if (s.bars !in 0..Bank.BARS_MAX) throw BankError("bars must be 0..${Bank.BARS_MAX}")
         val r = s.rate ?: o.rate
         if (r == null || r < 4000 || r > 48000) throw BankError("${nm}: $r Hz (4000..48000)")
-        val lp = s.loop?.takeIf { it.isNotEmpty() }
+        var lp = s.loop?.takeIf { it.isNotEmpty() }
+        val c = s.cuts?.takeIf { it.isNotEmpty() }
+        if (o.rate != null && r != o.rate) {
+            // Real quality change: decode IMA ADPCM, resample to the new rate, encode again (atRateKept).
+            val q = Bank.atRateKept(o, r)
+            val len = q.samples?.size ?: 0
+            if (lp != null && (lp.size != 2 || lp[0] < 0 || lp[0] >= lp[1] || lp[1] > len))
+                throw BankError("${nm}: loop ${lp[0]}..${lp[1]} is not a valid range in $len samples")
+            if (c != null && !Bank.cutsValid(c, len))
+                throw BankError("${nm}: slices are not valid for $len samples after resampling to $r Hz")
+            return q.copy(name = nm, root = s.root, bars = s.bars, loop = lp ?: q.loop, cuts = c, flags = o.flags)
+        }
+        if (c != null && !Bank.cutsValid(c, o.n))
+            throw BankError("${nm}: slices are not valid for ${o.n} samples (2..${Bank.CUT_MAX} points, first 0, each >= ${Bank.CUT_MIN} samples)")
         if (lp != null) {
             if (lp.size != 2 || lp[0] < 0 || lp[0] >= lp[1] || lp[1] > o.n)
                 throw BankError("${nm}: loop ${lp[0]}..${lp[1]} is not a valid range in ${o.n} samples")
         }
+        return o.copy(name = nm, root = s.root, bars = s.bars, loop = lp, rate = r, cuts = c, flags = o.flags)
+    }
+
+    private fun rawItem(s: BankDraftSlot): BankItem {
+        val o = s.raw ?: throw BankError("RAW slot '${s.name}' has no item")
+        val nm = Bank.cleanName(s.name)
+        if (Bank.isWt(o)) return o.copy(name = nm, flags = o.flags)
+        if (s.root !in 0..127) throw BankError("root note must be 0..127")
+        if (s.bars !in 0..Bank.BARS_MAX) throw BankError("bars must be 0..${Bank.BARS_MAX}")
+        val r = s.rate ?: o.rate
+        if (r == null || r < 4000 || r > 48000) throw BankError("${nm}: $r Hz (4000..48000)")
+        var lp = s.loop?.takeIf { it.isNotEmpty() }
         val c = s.cuts?.takeIf { it.isNotEmpty() }
+        if (o.rate != null && r != o.rate) {
+            val q = Bank.atRateKept(o, r)
+            val len = q.samples?.size ?: 0
+            if (c != null && !Bank.cutsValid(c, len))
+                throw BankError("${nm}: slices are not valid for $len samples after resampling to $r Hz")
+            return q.copy(name = nm, root = s.root, bars = s.bars, loop = lp ?: q.loop, cuts = c, flags = o.flags)
+        }
         if (c != null && !Bank.cutsValid(c, o.n))
             throw BankError("${nm}: slices are not valid for ${o.n} samples (2..${Bank.CUT_MAX} points, first 0, each >= ${Bank.CUT_MIN} samples)")
-        return o.copy(name = nm, root = s.root, bars = s.bars, loop = lp, rate = r, cuts = c, flags = o.flags)
+        return o.copy(name = nm, root = s.root, bars = s.bars, loop = lp ?: o.loop, rate = r, cuts = c, flags = o.flags)
     }
 
     private fun estimateBytes(items: List<BankItem>): Int {

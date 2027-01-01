@@ -8,6 +8,7 @@ import android.media.MediaFormat
 import android.net.Uri
 import android.os.Build
 import fm1.core.Bank
+import fm1.core.SampleFormats
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -77,10 +78,18 @@ object SampleImport {
             }
             out.toByteArray()
         } ?: throw IllegalArgumentException("cannot open the selected file")
-        // Only PCM/float WAV is copied as-is; compressed/non-PCM WAV (tag != 1/3) goes through MediaExtractor/MediaCodec.
+        // Only PCM/float WAV is copied as-is; AIFF/AIFC is decoded to 16-bit WAV; other audio goes through MediaExtractor/MediaCodec.
         val wav: ByteArray = if (isPcmOrFloatWav(bytes)) {
             Bank.readWav(bytes) // validates RIFF/WAVE/fmt/data and supported encoding
             bytes
+        } else if (SampleFormats.isAiff(bytes)) {
+            val decoded = try {
+                SampleFormats.aiffToWav(bytes)
+            } catch (e: Throwable) {
+                throw IllegalArgumentException("AIFF: ${e.message ?: e::class.simpleName}")
+            }
+            Bank.readWav(decoded)
+            decoded
         } else {
             try {
                 transcodeToWav(context, uri)

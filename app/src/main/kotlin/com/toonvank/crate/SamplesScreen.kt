@@ -120,6 +120,12 @@ fun SamplesScreen(vm: CrateViewModel) {
         pendingReplace = null
         if (uri != null && idx != null) vm.assistant.draftReplaceFromUri(idx, uri, allowFactory = pendingFactory)
     }
+    val pickAddSamples = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        vm.assistant.draftAddFromUris(uris)
+    }
+    val pickAddWavetables = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        vm.assistant.draftAddWavetablesFromUris(uris)
+    }
 
     val launched = remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { if (!launched.value) { launched.value = true; vm.assistant.refreshStaged() } }
@@ -197,6 +203,65 @@ fun SamplesScreen(vm: CrateViewModel) {
                 }
             }
             st.draftError?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp)) }
+            st.draftNotice?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp)) }
+
+            // ---- add sources: samples (WAV/AIFF, multiple), wavetables, factory set, breaks, discard ----
+            Surface(Modifier.fillMaxWidth().padding(top = 8.dp), RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Добавить в банк", style = MaterialTheme.typography.titleSmall)
+                    val hasFactory = vm.assistant.draftHasFactory()
+                    val hasBreaks = vm.assistant.draftHasBreaks()
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = { pickAddSamples.launch(arrayOf("audio/*", "*/*")) }, modifier = Modifier.weight(1f)) {
+                            Text("Добавить сэмплы", style = MaterialTheme.typography.labelMedium)
+                        }
+                        OutlinedButton(onClick = { pickAddWavetables.launch(arrayOf("audio/*", "*/*")) }, modifier = Modifier.weight(1f)) {
+                            Text("Добавить wavetables", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = { vm.assistant.draftToggleFactory() }, modifier = Modifier.weight(1f)) {
+                            Text(if (hasFactory) "Убрать Drums and instruments" else "Добавить Drums and instruments", style = MaterialTheme.typography.labelSmall)
+                        }
+                        OutlinedButton(onClick = { vm.assistant.draftToggleBreaks() }, modifier = Modifier.weight(1f)) {
+                            Text(if (hasBreaks) "Убрать Breaks" else "Добавить Breaks", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(onClick = { vm.assistant.draftDiscard() }) { Text("Сбросить изменения", style = MaterialTheme.typography.labelMedium) }
+                        Text("WAV, AIFF/AIFC и прочее аудио (один или несколько файлов)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+
+            // ---- staged inbox (queue available to the draft / assistant tools) ----
+            Surface(Modifier.fillMaxWidth().padding(top = 6.dp), RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text("Очередь staged (${st.staged.size})", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                        OutlinedButton(onClick = { vm.assistant.refreshStaged() }, enabled = !st.stagedLoading, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                            Text(if (st.stagedLoading) "…" else "Обновить", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    if (st.staged.isEmpty()) {
+                        Text("Пусто: «Добавить сэмплы» или «Добавить wavetables» импортируют файлы сюда и сразу добавят их в черновик слотов.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        for (f in st.staged) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(f.file, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, maxLines = 1)
+                                    Text(
+                                        f.error ?: "${f.frames ?: 0} кадр. · ${f.rate ?: 0} Гц · ${f.channels ?: 0} кан. · ${f.bits ?: 0} бит · ${f.sizeBytes / 1024} КБ",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (f.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                                    )
+                                }
+                                IconButton({ vm.assistant.deleteStaged(f.file) }, Modifier.size(30.dp)) { Icon(Icons.Rounded.Delete, "Удалить", modifier = Modifier.size(16.dp)) }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // ---- slots list ----
@@ -261,7 +326,7 @@ fun SamplesScreen(vm: CrateViewModel) {
                 var eRate by remember(selSlot) { mutableStateOf(selSlot.rate ?: 0) }
                 var eErr by remember(selSlot) { mutableStateOf<String?>(null) }
                 val wt = selSlot.isWavetable
-                val framesHint = (selSlot.srcFrames ?: selSlot.original?.n?.toLong()).let { if (it != null && it > 0) "0..$it" else "сэмплы" }
+                val framesHint = (selSlot.srcFrames ?: selSlot.original?.n?.toLong() ?: selSlot.raw?.n?.toLong()).let { if (it != null && it > 0) "0..$it" else "сэмплы" }
 
                 Surface(Modifier.fillMaxWidth().padding(top = 6.dp), RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -332,6 +397,15 @@ fun SamplesScreen(vm: CrateViewModel) {
                                 label = { Text("Slices / cuts (точки через запятую, 2..${Bank.CUT_MAX}, первая 0)") },
                                 supportingText = { Text("пусто = без нарезки; пример: 0,12000,25000") },
                             )
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Ровные срезы:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                for (n in listOf(4, 8, 16)) {
+                                    OutlinedButton(
+                                        onClick = { vm.assistant.draftEvenCuts(selIdx, n) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    ) { Text("$n", style = MaterialTheme.typography.labelSmall) }
+                                }
+                            }
                         }
                         eErr?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {

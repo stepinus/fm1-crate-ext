@@ -156,6 +156,40 @@ object Bank {
         return (c xor -1).toLong() and 0xFFFFFFFFL
     }
 
+    /** The points of [count] even slices (4/8/16/32), null when one would be too short (loom_samples.evenCuts). */
+    fun evenCuts(count: Int, n: Int): IntArray? {
+        if (count < 2) return null
+        val c = IntArray(count) { k -> ((k.toLong() * 65536L) / count).toInt() }
+        return if (cutsValid(c, n)) c else null
+    }
+
+    /** Length [resample] makes of n at sr for the rate to (loom_samples.resampledLength / sampleio.resampled_length). */
+    fun resampledLength(n: Int, sr: Int, to: Int): Int {
+        if (sr == to) return n
+        if (n <= 1) return 0
+        val len = if (to < sr) max(n, 2 * ceil(8.0 / (0.45 * to / sr)).toInt() + 1) else n
+        return ceil((len - 1).toDouble() * to / sr).toInt()
+    }
+
+    /** A kept item resampled to a lower rate (loom_samples.atRateKept: one more ADPCM generation, level kept). */
+    fun atRateKept(it: BankItem, rate: Int): BankItem {
+        val oldRate = it.rate ?: throw BankError("${it.name}: no rate")
+        val src = if (it.adpcm.isNotEmpty()) imaDecode(it.adpcm, it.n) else it.samples ?: return it
+        val x = DoubleArray(src.size) { src[it].toDouble() }
+        val y = resample(x, oldRate, rate)
+        if (y.isEmpty()) throw BankError("${it.name}: no audio after resampling")
+        val s = IntArray(y.size) { i ->
+            max(-32768, min(32767, floor(y[i] + 0.5).toInt()))
+        }
+        val lp = it.loop?.let { l ->
+            intArrayOf(
+                (l[0].toLong() * rate / oldRate).toInt(),
+                min(s.size.toLong(), l[1].toLong() * rate / oldRate).toInt(),
+            )
+        }
+        return it.copy(samples = s, adpcm = ByteArray(0), ckb = ByteArray(0), n = s.size, loop = lp, rate = rate)
+    }
+
     // ---- slices ----
     fun cutBytes(k: Int): Int = (2 * k + 3) and 3.inv()
     fun cutAt(f: Int, n: Int): Int = ((f.toLong() * n) / 65536L).toInt()
@@ -315,7 +349,69 @@ object Bank {
         return Wav(sr, x, loop, nch, bits)
     }
 
-    // ---- resample / emphasis / int16 (sampleio) ----
+    // ---- a WAV as a jacquard wavetable (sampleio.wavetable_of / loom_samples.wavetableOf, the same bytes) ----
+    fun wavetableOf(buf: ByteArray, frames: Int = 16): ByteArray {
+        var size = 0
+        var i = 12
+        while (i + 8 <= buf.size) {
+            val id = buf.decodeToString(i, i + 4)
+            val n = u32(buf, i + 4).toInt()
+            if (id == "clm ") {
+                val avail = min(n.coerceAtLeast(0), min(64, buf.size - (i + 8)))
+                val m = Regex("<!>(\\d+)").find(buf.decodeToString(i + 8, i + 8 + avail))
+                if (m != null) size = m.groupValues[1].toInt()
+                break
+            }
+            if (n < 0) break
+            i += 8 + n + (n and 1)
+        }
+        val x = readWav(buf).x
+        if (size == 0) size = if (x.size >= 2048 && x.size % 2048 == 0) 2048 else x.size
+        if (size <= 0) throw IllegalArgumentException("empty frame")
+        val m = x.size / size
+        if (m < 1) throw IllegalArgumentException("shorter than a frame of $size")
+        val pick = if (m <= frames) List(m) { it }
+        else List(frames) { k -> roundHalfEven(k.toDouble() * (m - 1) / (frames - 1)) }
+        val out = ArrayList<DoubleArray>(pick.size)
+        for (j in pick) {
+            val f = x.copyOfRange(j * size, (j + 1) * size)
+            val y = DoubleArray(WT_N)
+            for (k in 1 until WT_N / 2) {
+                var re = 0.0
+                var im = 0.0
+                for (t in 0 until size) {
+                    val a = 2.0 * PI * k * t / size
+                    re += f[t] * cos(a)
+                    im -= f[t] * sin(a)
+                }
+                for (nn in 0 until WT_N) {
+                    val a = 2.0 * PI * k * nn / WT_N
+                    y[nn] += 2.0 / size * (re * cos(a) - im * sin(a))
+                }
+            }
+            out.add(y)
+        }
+        if (out.size == 1) out.add(out[0])
+        var peak = 0.0
+        for (y in out) for (v in y) {
+            val a = abs(v)
+            if (a > peak) peak = a
+        }
+        if (!(peak > 0)) throw IllegalArgumentException("silent")
+        val r = ByteArray(out.size * WT_N)
+        for (fi in out.indices) {
+            val y = out[fi]
+            for (nn in 0 until WT_N) {
+                r[fi * WT_N + nn] = roundHalfEven(y[nn] / peak * 127.0).toByte()
+            }
+        }
+        return r
+    }
+
+    /** The factory set's items in a factory bank image (factoryOf in loom_samples.js). */
+    fun factoryItems(img: ByteArray): List<BankItem> = keptOf(img).filter { isFactory(it) }
+
+    /** Resampled / emphasis / int16 (sampleio) ---- */
     private fun convolveSame(a: DoubleArray, h: DoubleArray): DoubleArray {
         val n = a.size
         val m = h.size

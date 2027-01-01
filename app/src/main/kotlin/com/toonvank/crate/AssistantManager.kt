@@ -142,6 +142,8 @@ data class AssistantUiState(
     /** Summary of the draft (limits, sizes, diff, warnings); recomputed after every edit. */
     val draftSummary: BankDraftSummary? = null,
     val draftError: String? = null,
+    /** Short result note of the last draft action (added samples/factory/breaks/wavetables, discarded). */
+    val draftNotice: String? = null,
     /** Slot index selected for the expandable field editor. */
     val draftSelected: Int? = null,
     /** Marked cells (draft slot indices) for the «Заменить выбранные ячейки» pack policy. */
@@ -1135,8 +1137,9 @@ class AssistantManager(
 
     /** Decodes one draft slot for preview: KEPT via IMA ADCPM (wavetable is not playable), NEW from its staged WAV. */
     private fun decodeSlotPcm(slot: BankDraftSlot): PackAudio.Pcm? {
-        if (slot.kind == BankDraftSlot.Kind.KEPT) {
-            val o = slot.original ?: return null
+        if (slot.kind == BankDraftSlot.Kind.KEPT || slot.kind == BankDraftSlot.Kind.RAW) {
+            val o = if (slot.kind == BankDraftSlot.Kind.KEPT) slot.original else slot.raw
+            o ?: return null
             if (Bank.isWt(o)) return null
             val rate = slot.rate ?: o.rate ?: 22050
             val ints = Bank.imaDecode(o.adpcm, o.n)
@@ -1257,7 +1260,7 @@ class AssistantManager(
         _state.update { it.copy(draftMarked = emptySet()) }
     }
 
-    private fun editDraft(block: (BankDraftEditor, BankDraft) -> BankDraft) {
+    private fun editDraft(notice: String? = null, block: (BankDraftEditor, BankDraft) -> BankDraft) {
         val draft = _state.value.draft
         if (draft == null) {
             _state.update { it.copy(draftError = "Сначала прочитай банк с FM-1 (кнопка «Прочитать банк»)") }
@@ -1266,9 +1269,145 @@ class AssistantManager(
         try {
             val ed = BankDraftEditor(BankSession(controller, samplesInbox))
             setDraft(block(ed, draft))
+            _state.update { it.copy(draftError = null, draftNotice = notice) }
         } catch (e: Throwable) {
             _state.update { it.copy(draftError = draftErrText(e)) }
         }
+    }
+
+    private fun loadFactoryItems(): List<Bank.BankItem> =
+        Bank.factoryItems(app.assets.open("bank/factory_bank.bin").readBytes())
+
+    private fun loadBreaksItems(): List<Bank.BankItem> =
+        Bank.keptOf(app.assets.open("bank/breaks.bin").readBytes()).filter { !Bank.isFactory(it) }
+
+    /** Whether the draft currently holds the whole LOOM-8 factory set (all 13 names present as E_FACTORY). */
+    fun draftHasFactory(): Boolean {
+        val d = _state.value.draft ?: return false
+        val fac = d.slots.filter { it.isFactory }.map { it.name }.toSet()
+        return runCatching { loadFactoryItems().all { it.name in fac } }.getOrDefault(false)
+    }
+
+    /** Whether the draft holds all four breaks (classic/heat/choke/ecstasy). */
+    fun draftHasBreaks(): Boolean {
+        val d = _state.value.draft ?: return false
+        val names = d.slots.map { it.name }.toSet()
+        return runCatching { loadBreaksItems().all { it.name in names } }.getOrDefault(false)
+    }
+
+    /** Toggles the «Drums and instruments» factory set: adds missing RAW factory slots or removes all factory slots. */
+    fun draftToggleFactory() {
+        val has = draftHasFactory()
+        work.launch {
+            try {
+                val items = withContext(Dispatchers.IO) { loadFactoryItems() }
+                editDraft(
+                    notice = if (has) "Factory-набор убран из черновика" else "Добавлен набор Drums and instruments (${items.size} factory-слотов)"
+                ) { ed, d -> if (has) ed.removeFactory(d) else ed.addFactory(d, items) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _state.update { it.copy(draftError = draftErrText(e)) }
+            }
+        }
+    }
+
+    /** Toggles the LOOM-8 breaks set (classic/heat/choke/ecstasy, user slots, root 53). */
+    fun draftToggleBreaks() {
+        val has = draftHasBreaks()
+        work.launch {
+            try {
+                val items = withContext(Dispatchers.IO) { loadBreaksItems() }
+                editDraft(
+                    notice = if (has) "Breaks убраны из черновика" else "Добавлены breaks: ${items.joinToString { it.name }}"
+                ) { ed, d -> if (has) ed.removeBreaks(d, items) else ed.addBreaks(d, items) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _state.update { it.copy(draftError = draftErrText(e)) }
+            }
+        }
+    }
+
+    /** Imports one or several SAF files (WAV + AIFF, any audio through the decoder) and appends them as NEW slots. */
+    fun draftAddFromUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        _state.update { it.copy(draftError = null, draftNotice = null) }
+        work.launch {
+            try {
+                val names = withContext(Dispatchers.IO) {
+                    uris.mapNotNull { uri ->
+                        runCatching { SampleImport.importToInbox(app, uri, samplesInbox).name }.getOrNull()
+                    }
+                }
+                refreshStaged()
+                if (names.isEmpty()) throw IllegalArgumentException("ни один файл не импортирован")
+                editDraft(notice = "Добавлено сэмплов: ${names.size} (${names.joinToString()})") { ed, d -> ed.addFiles(d, names) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _state.update { it.copy(draftError = "Не удалось импортировать сэмплы: ${(e.message ?: e::class.simpleName ?: "ошибка").take(250)}") }
+            }
+        }
+    }
+
+    /** Imports one or several WAV files and adds them as jacquard wavetable RAW slots (E_WT). */
+    fun draftAddWavetablesFromUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        _state.update { it.copy(draftError = null, draftNotice = null) }
+        work.launch {
+            try {
+                val names = withContext(Dispatchers.IO) {
+                    uris.mapNotNull { uri ->
+                        runCatching { SampleImport.importToInbox(app, uri, samplesInbox).name }.getOrNull()
+                    }
+                }
+                refreshStaged()
+                if (names.isEmpty()) throw IllegalArgumentException("ни один файл не импортирован")
+                editDraft(notice = "Добавлено wavetables: ${names.size}") { ed, d -> ed.addWavetables(d, names) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _state.update { it.copy(draftError = "Не удалось добавить wavetable: ${(e.message ?: e::class.simpleName ?: "ошибка").take(250)}") }
+            }
+        }
+    }
+
+    /** «Сбросить изменения»: back to the base bank snapshot loaded by readBank (no device I/O). */
+    fun draftDiscard() {
+        try {
+            editDraft(notice = "Изменения черновика сброшены") { ed, d -> ed.reset(d) }
+            _state.update { it.copy(draftMarked = emptySet()) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            _state.update { it.copy(draftError = draftErrText(e)) }
+        }
+    }
+
+    /** Even slices (4/8/16) for a draft slot: generates cuts in [0..65535] within the sample's length. */
+    fun draftEvenCuts(index: Int, count: Int) {
+        val d = _state.value.draft ?: return
+        val s = d.slots.getOrNull(index) ?: return
+        val frames = when (s.kind) {
+            BankDraftSlot.Kind.KEPT -> s.original?.n ?: 0
+            BankDraftSlot.Kind.RAW -> s.raw?.n ?: 0
+            BankDraftSlot.Kind.NEW -> (s.srcFrames ?: 0L).toInt()
+        }
+        val rate = s.rate ?: s.srcRate ?: 0
+        val finalFrames = when {
+            s.kind == BankDraftSlot.Kind.NEW && rate > 0 && (s.srcRate ?: 0) > 0 && rate != s.srcRate ->
+                Bank.lengthAt(frames, s.srcRate!!, rate)
+            s.kind == BankDraftSlot.Kind.KEPT && s.original?.rate != null && rate > 0 && rate != s.original!!.rate ->
+                Bank.resampledLength(frames, s.original!!.rate!!, rate)
+            else -> frames
+        }
+        val cuts = Bank.evenCuts(count, finalFrames)
+        if (cuts == null) {
+            _state.update { it.copy(draftError = "Сэмпл «${s.name}» слишком короткий для $count равных срезов (нужно ≥ ${count * Bank.CUT_MIN} сэмплов)") }
+            return
+        }
+        draftPatch(index, cuts = cuts)
     }
 
     /** Patches header metadata of the draft slot (name ≤ 11 chars, root 0..127, bars 0..16, rate 0=auto, loop, slices). */
@@ -1310,7 +1449,7 @@ class AssistantManager(
         }
     }
 
-    /** Play/Stop a draft slot through AudioTrack (KEPT: ADPCM decode; NEW: staged WAV via decoder). */
+    /** Play/Stop a draft slot through AudioTrack (KEPT/RAW: ADPCM decode; NEW: staged WAV via decoder). */
     fun playDraftSlot(index: Int) {
         val st = _state.value
         val slot = st.draft?.slots?.getOrNull(index) ?: return

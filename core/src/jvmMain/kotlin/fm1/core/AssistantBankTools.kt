@@ -221,6 +221,20 @@ class BankSession(
         return LoadedStaged(file, f.length(), w)
     }
 
+    /** Decodes a staged WAV file's bytes as a wavetable (E_WT raw frames) for [BankDraftEditor.addWavetables]. */
+    internal fun stagedWavetable(file: String): ByteArray {
+        val f = resolveStagedFile(file)
+        if (f.length() > MAX_FILE_BYTES) throw BankError("staged file '$file' is larger than 64 MB")
+        val bytes = try { f.readBytes() } catch (e: Throwable) {
+            throw BankError("staged file '$file' cannot be read: ${e.message}")
+        }
+        return try {
+            Bank.wavetableOf(bytes, 16)
+        } catch (e: Throwable) {
+            throw BankError("'$file': ${e.message ?: e::class.simpleName ?: "not a wavetable"}")
+        }
+    }
+
     private fun parseCuts(s: String): IntArray? {
         val t = s.trim()
         if (t.isEmpty()) return null

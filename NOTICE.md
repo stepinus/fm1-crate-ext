@@ -59,6 +59,21 @@ It is not affiliated with M-VAVE, The Firmware Hub or any firmware maker.
   Used only through an external service (`sa3cpp` self-hosted server on the user's LAN/localhost, or the fal.ai hosted API).
   No Stability AI weights are shipped in the APK. A fal.ai API key, if entered by the user, is stored only in the device's
   private SharedPreferences, is masked in the UI, and is never written to the APK, logs or tool JSON.
+- **LOOM-8 sample bank assets and sample tools** (c) 2026 Charles Vestal and LOOM-8 contributors,
+  https://github.com/charlesvestal/loom8-fw-build. LOOM-8 is MPL-2.0 file by file (its acid engine and 909 kit
+  models are GPL-3.0-only; the firmware as a whole is GPL-3.0-only; MPL-2.0 §3.3 permits this combination with
+  GPL-3.0 code). FM-1 Crate's sample bank format, IMA ADPCM, WAV handling, resampler and wavetable generator are
+  Kotlin ports written against its `app/web/samples/loom_samples.js` and `tools/sampleio.py` (MPL-2.0).
+  Bundled unchanged as bank images: `app/src/main/assets/bank/factory_bank.bin` (134 022 B, LOOM-8's
+  «Drums and instruments», 13 factory entries: kick/snare/hat/clap from 9W9 — renders under MPL-2.0 with
+  athousanddetails's permission, credited to **athousanddetails**; the closed hat and 909 cymbals from
+  **ER-99** by Matthew Cieplak, GPL-3.0; piano/upright/strings/brass/flute/orch hit from **VSCO 2 CE**, CC0 1.0;
+  `bowl` from hollandm's "Singing Bowl, long without reverb", freesound.org/s/573805, CC0 1.0; `sweep`/`vinyl`
+  procedural from LOOM-8's `gen_samples.py`) and `app/src/main/assets/bank/breaks.bin` (90 548 B, 4 breaks:
+  «The Classic», «Heat», «Choke», «Ecstasy» by **u/FCTRYBEATS**, shared on Reddit with full permission for
+  commercial or personal use, https://www.reddit.com/r/Drumkits/comments/ovkpgs/comment/h7db0wl/).
+  Licence texts and attribution: `app/src/main/assets/licenses/LOOM-8-NOTICE.txt`,
+  `app/src/main/assets/licenses/MPL-2.0-LOOM-8.txt`.
 - **Libraries:** AndroidX, Material 3, Kotlin, kotlinx, Compose (JetBrains), Coil and OkHttp, Apache-2.0. The jni crate, MIT / Apache-2.0.
   The desktop version contains Electron (MIT) and Chromium (BSD and others, see `LICENSES.chromium.html` next to the program).
 

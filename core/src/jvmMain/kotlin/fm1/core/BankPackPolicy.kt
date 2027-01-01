@@ -30,6 +30,7 @@ data class BankDraftSummary(
     val tooLong: String? = null,
     val diff: BankDraftDiff = BankDraftDiff(emptyList(), emptyList(), emptyList(), emptyList(), emptyList()),
     val warnings: List<String> = emptyList(),
+    val wavetableCount: Int = 0,
 )
 
 /** Pure helpers for the bank draft UI: warnings, summary line, cell labels and slot facts. */
@@ -52,11 +53,11 @@ object BankDraftUi {
         return warns
     }
 
-    /** «Своих N/32 · factory M · данные X КБ · свободно Y КБ · rate …». */
+    /** «Своих N/32 · factory M · данные X КБ · свободно Y КБ · rate … · wavetable K». */
     fun summaryLine(s: BankDraftSummary): String {
         val rate = if (s.chosenRate > 0) "${s.chosenRate} Гц" else "auto"
         return "Своих ${s.userCount}/${Bank.BANK_N} · factory ${s.factoryCount} · данные ${s.dataBytes / 1024} КБ · " +
-            "свободно ${s.freeBytes / 1024} КБ · rate $rate"
+            "свободно ${s.freeBytes / 1024} КБ · rate $rate · wavetable ${s.wavetableCount}"
     }
 
     /** Short label of a slot: `user N`, `factory` or `table U N` (wavetable occupies a user cell). */
@@ -85,8 +86,9 @@ object BankDraftUi {
      *    summary) the frame count and KB are after resampling at the final rate.
      */
     fun slotFacts(s: BankDraftSlot, chosenRate: Int = 0): BankSlotFacts {
-        if (s.kind == BankDraftSlot.Kind.KEPT) {
-            val o = s.original ?: return BankSlotFacts(0.0, s.rate ?: s.srcRate ?: 0, 0, null, 0)
+        if (s.kind == BankDraftSlot.Kind.KEPT || s.kind == BankDraftSlot.Kind.RAW) {
+            val o = if (s.kind == BankDraftSlot.Kind.KEPT) s.original else s.raw
+            o ?: return BankSlotFacts(0.0, s.rate ?: s.srcRate ?: 0, 0, null, 0)
             if (Bank.isWt(o)) {
                 val rate = o.rate ?: Bank.WT_RATE
                 val frames = o.n
@@ -127,6 +129,7 @@ fun BankDraftBuild.toSummary(draft: BankDraft): BankDraftSummary = BankDraftSumm
     tooLong = tooLong,
     diff = diff,
     warnings = BankDraftUi.warnings(draft, diff),
+    wavetableCount = draft.slots.count { it.isWavetable },
 )
 
 /**
