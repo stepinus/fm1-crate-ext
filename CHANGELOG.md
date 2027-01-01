@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.0-beta.2 (1 January 2027)
+
+Reliability fixes for the Assistant against a real LOOM-8, plus an opt-in host-emulator test suite.
+
+- **Sample bank commit readback (USB-MIDI).** `fm1_bank_commit` no longer compares the unused tail of the 2 KiB bank header: the firmware writes only the header up to its sample entries (`ENT0 + count*ENT`), the bytes after them are `0xFF`/old flash and are never read, so a byte-for-byte compare of the whole header could reject a valid bank. The header up to the end of the entries and the whole data region are still compared exactly.
+- **Template apply readback freshness.** `fm1_template_apply` now waits for a fresh `DRUM_STEPS` reply by a counter (`LcpState.drumSeq`) instead of the wall-clock `lastUpdate`, which could be the same millisecond as the cached page on a fast link.
+- **Host-emulator assistant scenarios.** New tests (`HostEmuScenariosTest` with `HostEmuAssistantDevice`) drive the Assistant tools against the host emulator; they are opt-in (no-op unless `FM1_HOST_EMU` is set) and the `core` test task forwards `FM1_HOST_EMU`, `FM1_HOST_EMU_DIR`, `FM1_LIVE_AGENT`, `FM1_ROUTERAI_KEY_FILE` only when present, so a normal run is unchanged.
+- **Tests:** 475 jvmTest, 0 failures/errors/skipped.
+
 ## 0.8.0-beta.1 (1 January 2027)
 
 The Assistant grows from device control into a generative music workshop, and gets a
