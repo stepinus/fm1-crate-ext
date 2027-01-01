@@ -4,7 +4,6 @@ import ai.koog.agents.core.tools.ToolArgs
 import ai.koog.agents.core.tools.annotations.LLMDescription
 import fm1.core.Bank.BankError
 import fm1.core.Bank.BankItem
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
@@ -52,10 +51,13 @@ private data class LoadedStaged(val file: String, val sizeBytes: Long, val wav: 
 private data class WavMeta(val rate: Int, val channels: Int, val bits: Int, val frames: Long)
 
 /** Staged inbox + two-step bank plans/commit. One-shot plan ids; nothing touches the device until commit(confirm=true). */
-class BankSession(private val device: AssistantDevice, val inbox: File?) {
+class BankSession(
+    private val device: AssistantDevice,
+    val inbox: File?,
+    /** Shared plan registry; defaults to the process-wide [BankPlanStore.shared] so plans survive across sessions/turns. */
+    val store: BankPlanStore = BankPlanStore.shared,
+) {
     val client = BankClient(device)
-    private val plans = LinkedHashMap<String, Plan>()
-    private val commitMutex = Mutex()
 
     data class Plan(
         val id: String,
@@ -71,7 +73,15 @@ class BankSession(private val device: AssistantDevice, val inbox: File?) {
         val crc: Long,
         val entries: List<String>,
         val warnings: List<String>,
+        /** Base bank snapshot the plan was built on: count/crc/dataLen of the bank when planned. */
+        val baseCount: Int = 0,
+        val baseCrc: Long = 0L,
+        val baseLen: Int = 0,
+        val created: Long = 0L,
     )
+
+    /** Snapshot of the bank the plan is built from (items + header identity). */
+    internal data class Base(val items: List<BankItem>, val count: Int, val crc: Long, val dataLen: Int)
 
     /** Runs a whole bank tool operation (info/read/plan/commit) inside one device bank session. */
     suspend fun <T> withBankSession(block: suspend () -> T): T {
@@ -167,7 +177,7 @@ class BankSession(private val device: AssistantDevice, val inbox: File?) {
         }
     }
 
-    private fun staged(file: String): LoadedStaged {
+    private fun resolveStagedFile(file: String): File {
         val dir = inbox ?: throw BankError("sample inbox не настроен (нет app filesDir/assistant/samples-inbox)")
         if (file.isBlank() || file.contains('/') || file.contains('\\') || file == ".." || file == ".")
             throw BankError("staged file name must be a plain file name from fm1_bank_list_staged, got '$file'")
@@ -181,6 +191,22 @@ class BankSession(private val device: AssistantDevice, val inbox: File?) {
             throw BankError("samples inbox is larger than ${MAX_INBOX_TOTAL_BYTES / (1024 * 1024)} MB (${total} B total); remove unused staged files")
         if (!file.lowercase().endsWith(".wav"))
             throw BankError("staged file '$file' is not WAV (тулы работают только с WAV; конвертируйте в Samples-панели)")
+        return f
+    }
+
+    /** Cheap metadata-only validation of a staged WAV (header walk, no PCM decode) for the draft editor. */
+    internal fun stagedMeta(file: String): StagedSample {
+        val f = resolveStagedFile(file)
+        val meta = try { inspectWavHeader(f) } catch (e: Throwable) {
+            throw BankError("staged file '$file' is not a supported WAV: ${e.message}")
+        }
+        if (meta.frames > MAX_DECODED_FRAMES)
+            throw BankError("staged file '$file' decoded PCM too long (${meta.frames} frames > $MAX_DECODED_FRAMES)")
+        return StagedSample(file, f.length(), meta.rate, meta.channels, meta.bits, meta.frames)
+    }
+
+    private fun staged(file: String): LoadedStaged {
+        val f = resolveStagedFile(file)
         // Pre-check the decoded PCM limit from the WAV header BEFORE reading/allocating samples.
         val meta = try { inspectWavHeader(f) } catch (e: Throwable) {
             throw BankError("staged file '$file' is not a supported WAV: ${e.message}")
@@ -210,6 +236,39 @@ class BankSession(private val device: AssistantDevice, val inbox: File?) {
             if (arr[0] != 0) throw BankError("cuts must start with 0")
         }
         return arr
+    }
+
+    /**
+     * Builds a bank item for the draft editor from a staged WAV with explicit metadata/loop/slices
+     * (loop and cuts are in source-WAV sample frames / 16-bit slice fractions; null = WAV default/none).
+     */
+    internal fun buildDraftItem(
+        file: String, name: String, root: Int, bars: Int,
+        loop: IntArray?, cuts: IntArray?, rate: Int?, defaultRoot: Int, defaultBars: Int,
+    ): BankItem {
+        val st = staged(file)
+        val w = st.wav
+        val nm = Bank.cleanName(name.ifBlank { st.file.substringBeforeLast('.') })
+        val rt = (if (root < 0) defaultRoot else root).let { if (it < 0) Bank.noteFromName(nm) else it }
+        if (rt !in 0..127) throw BankError("root note must be 0..127")
+        val b = if (bars < 0) defaultBars else bars
+        if (b !in 0..Bank.BARS_MAX) throw BankError("bars must be 0..${Bank.BARS_MAX}")
+        val r: Int? = when {
+            rate == null || rate == 0 -> null
+            rate in Bank.RATES.toList() -> rate
+            else -> throw BankError("rate must be 0 (auto: ${Bank.AUTO.joinToString("/")}) or one of ${Bank.RATES.joinToString("/")}")
+        }
+        var lp: IntArray? = if (loop != null) loop else w.loop?.let {
+            intArrayOf(it[0].coerceAtLeast(0), it[1].coerceAtMost(w.x.size))
+        }?.takeIf { it[0] < it[1] }
+        if (loop != null && loop.isNotEmpty()) {
+            if (loop.size != 2 || loop[0] < 0 || loop[1] > w.x.size || loop[0] >= loop[1])
+                throw BankError("loop ${loop[0]}..${loop[1]} is not a valid range in ${w.x.size} source samples")
+        }
+        val c = cuts?.takeIf { it.isNotEmpty() }
+        if (c != null && (c.size < 2 || c.size > Bank.CUT_MAX || c[0] != 0 || c.any { it !in 0..65535 }))
+            throw BankError("slices: 2..${Bank.CUT_MAX} points 0..65535, the first must be 0")
+        return Bank.newItem(nm, w.x, w.rate, lp, rt, b, r, c)
     }
 
     private fun buildItem(
@@ -273,12 +332,22 @@ class BankSession(private val device: AssistantDevice, val inbox: File?) {
         throw BankError("no slot named '$name'; slots: ${items.indices.joinToString { "$it:${items[it].name}" }}")
     }
 
-    private suspend fun readBase(): List<BankItem> {
+    private suspend fun readBase(): Base {
         val r = client.readBank()
-        return r.items
+        val h = r.header
+        return Base(r.items, h?.count ?: 0, h?.crc ?: 0L, r.dataLen)
     }
 
-    private fun mkPlan(op: String, target: String, candidate: List<BankItem>, rate: Int?, warn0: List<String>): Plan {
+    /** Cheap current-bank identity (count / header.crc / dataLen) without reading the audio data. */
+    internal suspend fun currentBaseInfo(): Triple<Int, Long, Int> {
+        val s = client.sinfo()
+        if (s.count == 0) return Triple(0, 0L, 0)
+        val hdrBytes = client.readBytes(0, Bank.HDR_USED)
+        val h = Bank.parseHeader(hdrBytes) ?: throw BankProtocolError("банк: заголовок не распознан")
+        return Triple(h.count, h.crc, h.dataLen)
+    }
+
+    internal fun mkPlan(op: String, target: String, candidate: List<BankItem>, rate: Int?, warn0: List<String>, base: Base): Plan {
         val built = try {
             Bank.build(candidate, rate)
         } catch (e: Bank.TooLong) {
@@ -298,12 +367,14 @@ class BankSession(private val device: AssistantDevice, val inbox: File?) {
             count = hdr.count, own = own, factory = hdr.count - own, dataLen = dataLen,
             freeBytes = Bank.freeBytes(dataLen), crc = hdr.crc,
             entries = candidate.map { it.name }, warnings = warnings,
+            baseCount = base.count, baseCrc = base.crc, baseLen = base.dataLen,
+            created = System.currentTimeMillis(),
         )
-        plans[id] = p
+        store.put(p)
         return p
     }
 
-    private fun planJson(p: Plan, message: String): String = buildJsonObject {
+    internal fun planJson(p: Plan, message: String): String = buildJsonObject {
         put("planned", true)
         put("plan_id", p.id)
         put("operation", p.op)
@@ -323,13 +394,14 @@ class BankSession(private val device: AssistantDevice, val inbox: File?) {
 
     suspend fun planAdd(file: String, name: String, root: Int, bars: Int, loopStart: Int, loopEnd: Int, cuts: String, rate: Int): String {
         val st = staged(file)
-        val items = readBase().toMutableList()
+        val base = readBase()
+        val items = base.items.toMutableList()
         val item = buildItem(st, name, root, bars, loopStart, loopEnd, cuts, rate, -1, 0)
         items.add(item)
         val warns = ArrayList<String>()
         if (rate == 0 && st.wav.rate != 22050) warns.add("источник ${st.wav.rate} Hz: нужный rate выберет build (AUTO 22050→16000→11025)")
         if (Bank.isFactory(item)) throw BankError("new sample cannot be a factory slot")
-        val p = mkPlan("add", st.file, items, if (rate == 0) null else rate, warns)
+        val p = mkPlan("add", st.file, items, if (rate == 0) null else rate, warns, base)
         return planJson(p, "План добавления готов. На устройство ничего не записано. Спросите пользователя и вызывайте fm1_bank_commit(plan_id, confirm=true) только с его согласия.")
     }
 
@@ -341,7 +413,8 @@ class BankSession(private val device: AssistantDevice, val inbox: File?) {
      */
     suspend fun planAddPack(files: List<String>, names: List<String> = emptyList(), rate: Int = 0): BankPackPlan {
         if (files.isEmpty()) throw BankError("список файлов пака пуст: сначала сгенерируйте пак")
-        val items = readBase().toMutableList()
+        val base = readBase()
+        val items = base.items.toMutableList()
         val existing = items.map { it.name }
         val warns = ArrayList<String>()
         for ((i, f) in files.withIndex()) {
@@ -351,7 +424,7 @@ class BankSession(private val device: AssistantDevice, val inbox: File?) {
             if (rate == 0 && st.wav.rate != 22050) warns.add("источник ${st.wav.rate} Hz: нужный rate выберет build (AUTO 22050→16000→11025)")
             items.add(item)
         }
-        val p = mkPlan("add_pack", "${files.size} files", items, if (rate == 0) null else rate, warns)
+        val p = mkPlan("add_pack", "${files.size} files", items, if (rate == 0) null else rate, warns, base)
         val msg = "План добавления пака готов (${files.size} сэмплов, существующие слоты сохраняются; банк пересобирается целиком). " +
             "На устройство ничего не записано; fm1_bank_commit(plan_id, confirm=true) только с согласия пользователя."
         return BankPackPlan(
@@ -363,19 +436,21 @@ class BankSession(private val device: AssistantDevice, val inbox: File?) {
     }
 
     suspend fun planRemove(slot: Int, name: String): String {
-        val items = readBase().toMutableList()
+        val base = readBase()
+        val items = base.items.toMutableList()
         if (items.isEmpty()) throw BankError("банк пуст: удалять нечего")
         val idx = resolveSlot(items, slot, name)
         val old = items.removeAt(idx)
         val warns = ArrayList<String>()
         if (Bank.isFactory(old)) warns.add("удаляется factory-слот '${old.name}': его нельзя восстановить из банка (только перепрошивка/пересборка с эталона)")
-        val p = mkPlan("remove", "${idx}:${old.name}", items, null, warns)
+        val p = mkPlan("remove", "${idx}:${old.name}", items, null, warns, base)
         return planJson(p, "План удаления готов. На устройство ничего не записано. Спросите пользователя и вызывайте fm1_bank_commit(plan_id, confirm=true) только с его согласия.")
     }
 
     suspend fun planReplace(slot: Int, name: String, file: String, newName: String, root: Int, bars: Int, loopStart: Int, loopEnd: Int, cuts: String, rate: Int, allowFactoryReplace: Boolean = false): String {
         val st = staged(file)
-        val items = readBase().toMutableList()
+        val base = readBase()
+        val items = base.items.toMutableList()
         if (items.isEmpty()) throw BankError("банк пуст: заменять нечего (используйте fm1_bank_plan_add_sample)")
         val idx = resolveSlot(items, slot, name)
         val old = items[idx]
@@ -391,9 +466,16 @@ class BankSession(private val device: AssistantDevice, val inbox: File?) {
         if (Bank.isFactory(old) && allowFactoryReplace) warns.add("заменяется factory-слот '${old.name}': безвозвратно теряется factory-сэмпл (восстановление только перепрошивкой/пересборкой с эталона)")
         if (old.cuts != null && old.cuts.isNotEmpty()) warns.add("срезы (slices) заменяемого слота '${old.name}' не переносятся; задайте cuts='...' если нужны")
         if (old.loop != null && loopStart < 0 && loopEnd < 0 && st.wav.loop == null) warns.add("loop старого слота не перенесён (у нового WAV нет smpl-loop; задайте loopStart/loopEnd)")
-        val p = mkPlan("replace", "${idx}:${old.name}", items, if (rate == 0) null else rate, warns)
+        val p = mkPlan("replace", "${idx}:${old.name}", items, if (rate == 0) null else rate, warns, base)
         return planJson(p, "План замены готов. На устройство ничего не записано. Спросите пользователя и вызывайте fm1_bank_commit(plan_id, confirm=true) только с его согласия.")
     }
+
+    /**
+     * Builds a one-time plan from an edited [BankDraft] (see [BankDraftEditor]). Returns the plan with
+     * the slot diff and warnings; nothing is written until [commit] with confirm=true.
+     */
+    suspend fun planFromDraft(draft: BankDraft, message: String? = null): BankDraftPlan =
+        BankDraftEditor(this).planFromDraft(draft, message)
 
     suspend fun commit(planId: String, confirm: Boolean): String {
         if (planId.isBlank()) return commitError("plan_id is required; build a plan first (fm1_bank_plan_add/remove/replace_sample)")
@@ -405,13 +487,31 @@ class BankSession(private val device: AssistantDevice, val inbox: File?) {
                 put("message", "confirm=false: загрузка НЕ начата. Спросите пользователя и передайте confirm=true только после его явного согласия; банк пересобирается целиком и обрыв может его испортить.")
             }.toString()
         }
-        val plan = synchronized(plans) { plans.remove(planId) }
-        if (plan == null) return commitError("plan_id '$planId' не найден или уже использован (plan_id одноразовый); постройте план заново")
-        return commitMutex.withLock {
+        val plan = store.get(planId) ?: return commitError("plan_id '$planId' не найден или уже использован (plan_id одноразовый); постройте план заново")
+        return store.commitMutex.withLock {
+            if (store.get(planId) == null)
+                return@withLock commitError("plan_id '$planId' не найден или уже использован (plan_id одноразовый); постройте план заново")
             val info = try { client.info() } catch (e: Throwable) {
                 return@withLock commitError("bank INFO failed: ${e.message}; устройство не изменялось")
             }
             if (info.isCard) return@withLock commitError("LOOM-8 SD: загрузка сэмпл-банка по USB-MIDI не поддерживается (банк на SD-карте) — устройство не изменялось")
+            // Base guard: re-read the current bank identity and refuse to overwrite a bank that changed since the plan
+            // was built (e.g. another plan was committed, or samples were changed on the device). Never erase/write here.
+            val curBase = try { currentBaseInfo() } catch (e: Throwable) {
+                return@withLock commitError(
+                    "не удалось перечитать банк перед записью: ${e.message}; устройство не изменялось",
+                    planId = plan.id, stage = "stale",
+                )
+            }
+            if (curBase.first != plan.baseCount || curBase.second != plan.baseCrc || curBase.third != plan.baseLen) {
+                return@withLock commitError(
+                    "банк на FM-1 изменился с момента построения плана — постройте план заново " +
+                        "(база плана: ${plan.baseCount} слотов, crc 0x${plan.baseCrc.toString(16)}, ${plan.baseLen} B; " +
+                        "сейчас на FM-1: ${curBase.first} слотов, crc 0x${curBase.second.toString(16)}, ${curBase.third} B); " +
+                        "устройство не изменялось",
+                    planId = plan.id, stage = "stale",
+                )
+            }
             val expectedHdr = Bank.parseHeader(plan.image.copyOfRange(0, Bank.BANK_HDR))
             // The firmware writes only the header up to its entries (samples.c sb_end: SMP_ENT0 + count*SMP_ENT);
             // bytes past them are 0xFF/old flash bytes there and are never read, so a byte-for-byte compare of the
@@ -423,6 +523,8 @@ class BankSession(private val device: AssistantDevice, val inbox: File?) {
             try {
                 try {
                     client.sendBank(plan.image, plan.id) { _ -> }
+                    // The upload sequence completed: the plan is spent (single-use), remove it from the shared store.
+                    store.remove(plan.id)
                 } catch (e: Throwable) {
                     device.bankProgress(plan.id, "failed", 0, 0)
                     return@withLock commitError(
@@ -492,10 +594,7 @@ class BankSession(private val device: AssistantDevice, val inbox: File?) {
     }.toString()
 
     fun abort(planId: String): String {
-        val removed: Int
-        synchronized(plans) {
-            if (planId.isBlank()) { removed = plans.size; plans.clear() } else { removed = if (plans.remove(planId) != null) 1 else 0 }
-        }
+        val removed = store.abort(planId)
         return buildJsonObject {
             put("aborted", true)
             put("cleared_plans", removed)
