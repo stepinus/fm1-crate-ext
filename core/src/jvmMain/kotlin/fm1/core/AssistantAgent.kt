@@ -36,7 +36,7 @@ object AssistantAgent {
     /**
      * Default agent loop budget per user turn: raised to 250 so a multi-minute track with loops can
      * be built in one run. The loop counts tool rounds twice; device writes stay under
-     * [AssistantToolSet.DEFAULT_MAX_OPS] per user turn, so long plans still span several messages.
+     * [AssistantToolSet.DEFAULT_MAX_OPS] (500) per user turn.
      */
     const val DEFAULT_MAX_ITERATIONS = 250
 
@@ -82,7 +82,7 @@ object AssistantAgent {
 
     /**
      * Runs one user turn: history from the session, [userText] as the new user message, the FM-1
-     * tools in a fresh [AssistantToolSet] (which also enforces the 16-operation budget). Blocking;
+     * tools in a fresh [AssistantToolSet] (which also enforces the 500-operation budget). Blocking;
      * call off the UI thread. [promptExecutor] is injectable for tests.
      */
     suspend fun runTurn(

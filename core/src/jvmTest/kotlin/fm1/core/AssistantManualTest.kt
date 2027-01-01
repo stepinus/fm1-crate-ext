@@ -146,7 +146,7 @@ class AssistantManualTest {
             "AUX_BRAIN", "AUX_PUNCH", "AUX_FX1", "AUX_FX2", "smpl", "Conductor", "не синт-бас",
             "flip", "переключатель", "прочитай маску", "шаг уже включён", "ПРОПУСТИ",
             "LOOM-8 Control (0.47)", "available:false", "не повторяй LCP-инструменты",
-            "минимал техно", "4-on-floor", "kick", "hat", "clap", "ровно 16 операций включая status",
+            "минимал техно", "4-on-floor", "kick", "hat", "clap", "базовый бит на 16 операций включая status", "бюджет 500", "500 операций",
             "fm1_lcp_status", "fm1_lcp_tempo", "fm1_lcp_drum_step_toggle", "fm1_lcp_transport",
             "fm1_lcp_track_steps", "fm1_lcp_menu_action", "fm1_lcp_confirm", "fm1_lcp_project_save",
             "fm1_bank_list_staged", "fm1_bank_plan_add_sample", "fm1_bank_commit", "fm1_bank_read",
@@ -158,6 +158,11 @@ class AssistantManualTest {
         assertFalse(p.contains("fm1_lcp_get_presets"), "unsupported preset tools must not be invented")
         assertFalse(p.contains("рамках 28"), "stale 28-step wording")
         assertFalse(p.contains("10 sample"), "11th kit sound is smpl")
+        // The per-turn tool budget was raised from 16 to 500; the manual must not state the old cap.
+        for (stale in listOf("лимит 16 операций", "16 операций на ход", "до 16 операций", "ровно 16 операций включая status", "17-й вызов")) {
+            assertFalse(p.contains(stale), "stale 16-op budget wording in manual: $stale")
+        }
+        assertEquals(500, AssistantToolSet.DEFAULT_MAX_OPS)
     }
 
     @Test fun manualIsIncludedInSystemPromptEvenWithCustomRules() {

@@ -22,7 +22,7 @@ import kotlinx.serialization.json.putJsonObject
  * firmware does not implement (0x05/0x06/0x12, SONG_STATE, PLAY SONG from a non-zero slot, project
  * deletion) are rejected with an honest message. Project save/load never confirms a destructive
  * ask unless the caller passed the matching allow_* flag. Every call counts against the same
- * 16-operation per-turn budget as the base tools (see [AssistantToolSet.track]).
+ * 500-operation per-turn budget as the base tools (see [AssistantToolSet.track]).
  */
 internal object LcpH {
     fun unavailable(): String = "$LCP_UNAVAILABLE."

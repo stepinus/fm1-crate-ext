@@ -17,7 +17,7 @@ import kotlinx.serialization.json.Json
  * v1 tools only touch the FM-1 through [AssistantDevice]: buttons, encoders, notes, MASTER,
  * PLAY/STOP, release-all, status and events. There are no tools for flashing, installing, changing
  * the library, shell, files or the network. Every call — including connect/status/wait — counts
- * against [maxOps] (16); once the budget is spent the tool returns the limit message instead of
+ * against [maxOps] (500); once the budget is spent the tool returns the limit message instead of
  * acting, so the model has to ask the user before doing more.
  *
  * Extension point for phase 2 (LOOM-8 Control/LCP, bit patterns/scenes, sample bank): LCP tools live
@@ -148,7 +148,7 @@ class AssistantToolSet(val device: AssistantDevice, val maxOps: Int = DEFAULT_MA
     }
 
     companion object {
-        const val DEFAULT_MAX_OPS = 16
+        const val DEFAULT_MAX_OPS = 500
         /**
          * Read-only / polling tools and mutation tools whose identical repetition is harmless:
          * they may legitimately be called several times in one turn while state converges.

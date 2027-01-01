@@ -105,7 +105,8 @@ class AssistantUiContractTest {
         // Bank tools have no file picker / filesystem tool: only staged inbox file names.
         assertFalse(bank.contains("OpenDocument") || bank.contains("FilePicker"), "no file picker inside tools")
         assertTrue(tools.contains("Device operation limit reached"), "the per-turn budget message exists")
-        assertTrue(tools.contains("DEFAULT_MAX_OPS = 16"), "the per-turn budget stays 16 for all tools including LCP")
+        assertTrue(tools.contains("DEFAULT_MAX_OPS = 500"), "the per-turn budget is 500 for all tools including LCP")
+        assertFalse(tools.contains("DEFAULT_MAX_OPS = 16"), "the old 16-op budget must be gone")
         assertFalse(tools.contains("ProcessBuilder") || tools.contains("Runtime.getRuntime"), "no shell access")
         assertFalse(tools.contains("java.net.") || tools.contains("HttpClient"), "no network access from tools")
         assertFalse(tools.contains("installer") || tools.contains("Installer"), "no installer access")
