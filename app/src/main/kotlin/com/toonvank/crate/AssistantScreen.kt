@@ -183,7 +183,7 @@ fun AssistantScreen(vm: CrateViewModel) {
 private fun BleMidiSection(vm: CrateViewModel, st: AssistantUiState) {
     val ctx = LocalContext.current
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
-        if (grants.values.all { it }) vm.assistant.startBleScan()
+        vm.assistant.onBlePermissionsResult(grants)
     }
     DisposableEffect(Unit) { onDispose { vm.assistant.stopBleScan() } }
     Surface(
@@ -497,7 +497,7 @@ fun AssistantSettingsPanel(vm: CrateViewModel, onSaved: (() -> Unit)? = null) {
         }
         Text(
             if (st.tinyAudioModelReady) "Готово: модель TinyAudio-MF скачана и проверена (размер и SHA-256)"
-            else "Не скачано: fm1_texture_generate в локальном режиме честно скажет, что модель не скачана (123 МБ, нужно ~2× свободного места)",
+            else "Не скачано: fm1_texture_generate в локальном режиме честно скажет, что модель не скачана (${TinyAudioManifest.SIZE_LABEL}, нужно ~2× свободного места)",
             style = MaterialTheme.typography.labelSmall,
             color = if (st.tinyAudioModelReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         )

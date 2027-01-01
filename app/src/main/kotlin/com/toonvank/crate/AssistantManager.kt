@@ -470,11 +470,25 @@ class AssistantManager(
     /** Runtime permissions required for BLE scan/connect on this API level. */
     fun bleRequiredPermissions(): Array<String> = BleMidiPermissions.required()
 
+    /**
+     * Handles the runtime-permission launcher result: starts the scan only when every requested
+     * permission is granted; on a partial grant (e.g. SCAN yes, CONNECT no) reports exactly which
+     * permission is missing instead of silently doing nothing.
+     */
+    fun onBlePermissionsResult(grants: Map<String, Boolean>) {
+        val missing = grants.filterValues { !it }.keys.toList().ifEmpty { BleMidiPermissions.missing(app) }
+        if (missing.isEmpty()) {
+            startBleScan()
+        } else {
+            _state.update { it.copy(bleError = BleMidiPermissions.describeMissing(missing), bleMessage = null) }
+        }
+    }
+
     /** Starts a 12 s BLE scan for the FM-1 (caller must have runtime permissions). */
     fun startBleScan() {
         val missing = BleMidiPermissions.missing(app)
         if (missing.isNotEmpty()) {
-            _state.update { it.copy(bleError = "Нужны разрешения Bluetooth (поиск и подключение) — выдай их и повтори", bleMessage = null) }
+            _state.update { it.copy(bleError = BleMidiPermissions.describeMissing(missing), bleMessage = null) }
             return
         }
         _state.update { it.copy(bleError = null, bleMessage = null) }
@@ -487,8 +501,9 @@ class AssistantManager(
 
     /** Connects to the chosen FM-1 over Bluetooth LE MIDI (stock Android Bluetooth MIDI path). */
     fun connectBle(address: String, name: String) {
-        if (BleMidiPermissions.missing(app).isNotEmpty()) {
-            _state.update { it.copy(bleError = "Нужны разрешения Bluetooth (поиск и подключение) — выдай их и повтори") }
+        val missing = BleMidiPermissions.missing(app)
+        if (missing.isNotEmpty()) {
+            _state.update { it.copy(bleError = BleMidiPermissions.describeMissing(missing)) }
             return
         }
         ble.stopScan()

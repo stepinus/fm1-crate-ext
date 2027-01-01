@@ -27,7 +27,7 @@ import kotlin.math.sqrt
 object TinyAudioManifest {
     const val DIR = "models/tinyaudio-mf2s"
     const val VERSION = "mf-2s"
-    const val SIZE_LABEL = "128.1 МБ"
+    const val SIZE_LABEL = "128 МБ"
     const val SAMPLE_RATE = 44_100
     const val AUDIO_SAMPLES = 88_200
     const val PROMPT_MAX_LENGTH = 77
@@ -100,9 +100,10 @@ object TinyAudioPost {
     private const val ABS_FLOOR = 0.005623413251903491
 
     /**
-     * Trims a generated clip to one shot: 5 ms RMS frames, the last frame whose RMS is above
-     * `peak*0.02` or `-45 dBFS` (whichever is reached first), plus a 20 ms tail, at least 80 ms,
-     * and clamped to [durationMs]. Returns an empty array for silence.
+     * Trims a generated clip to one shot: 5 ms RMS frames, the last frame whose RMS is at least
+     * `max(peak*0.02, -45 dBFS)` — i.e. the frame must be above BOTH the peak-relative gate and the
+     * absolute noise floor — plus a 20 ms tail, at least 80 ms, and clamped to [durationMs].
+     * Returns an empty array for silence.
      */
     fun trimOneShot(samples: DoubleArray, sampleRate: Int, durationMs: Int): DoubleArray {
         if (samples.isEmpty() || sampleRate <= 0) return DoubleArray(0)
@@ -123,7 +124,7 @@ object TinyAudioPost {
             if (r > peakRms) peakRms = r
         }
         if (peakRms <= 1e-6) return DoubleArray(0)
-        val threshold = min(peakRms * 0.02, ABS_FLOOR)
+        val threshold = max(peakRms * 0.02, ABS_FLOOR)
         var last = -1
         for (f in 0 until frames) if (rms[f] >= threshold) last = f
         if (last < 0) return DoubleArray(0)

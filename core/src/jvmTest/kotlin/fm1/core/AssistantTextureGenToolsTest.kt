@@ -96,6 +96,24 @@ class AssistantTextureGenToolsTest {
         assertTrue(clamped.size <= 44_100 * 2, "max 2 s clamp")
     }
 
+    @Test fun trimOneShotThresholdIsMaxOfPeakRelativeAndAbsoluteFloor() {
+        // 1000 Hz -> each 5 ms RMS frame is 5 samples.
+        val rate = 1000
+        // Peak 0.8: peak*0.02 = 0.016 > -45 dBFS (0.00562). The 0.01 tail is above the absolute
+        // floor but below 2% of peak, so the max() gate cuts it: 10 loud frames (50 ms) + 20 ms
+        // tail = 70 ms, raised to the 80 ms minimum.
+        val loudThenQuiet = DoubleArray(1000) { i -> if (i / 5 < 10) 0.8 else 0.01 }
+        assertEquals(80, TinyAudioPost.trimOneShot(loudThenQuiet, rate, 1000).size)
+
+        // Peak 0.02: peak*0.02 = 0.0004 < -45 dBFS (0.00562). The 0.003 tail is above 2% of peak
+        // but below the absolute floor, so the floor gate cuts it as well.
+        val quietTail = DoubleArray(1000) { i -> if (i / 5 < 10) 0.02 else 0.003 }
+        assertEquals(80, TinyAudioPost.trimOneShot(quietTail, rate, 1000).size)
+
+        // A clip whose whole RMS is below the absolute floor is silence and returns empty.
+        assertTrue(TinyAudioPost.trimOneShot(DoubleArray(500) { 0.003 }, rate, 500).isEmpty())
+    }
+
     @Test fun localEngineWritesTxtWavInInboxWithPostProcessingAndNoOverwrite() = runBlocking {
         val inbox = dir("inbox")
         val gen = FakeTextureGen { TextureGenerateResult(true, burst(), 44_100) }

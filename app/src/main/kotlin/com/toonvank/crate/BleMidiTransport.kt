@@ -62,6 +62,19 @@ object BleMidiPermissions {
         required().filter { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
 
     fun has(context: Context): Boolean = missing(context).isEmpty()
+
+    /** Human-readable Russian names of the missing permissions (so a partial grant names what is lacking). */
+    fun describeMissing(missing: Collection<String>): String {
+        val names = missing.joinToString(", ") {
+            when (it) {
+                Manifest.permission.BLUETOOTH_SCAN -> "поиск Bluetooth (BLUETOOTH_SCAN)"
+                Manifest.permission.BLUETOOTH_CONNECT -> "подключение Bluetooth (BLUETOOTH_CONNECT)"
+                Manifest.permission.ACCESS_FINE_LOCATION -> "геолокация (ACCESS_FINE_LOCATION)"
+                else -> it.substringAfterLast('.')
+            }
+        }
+        return "Нужны разрешения Bluetooth: не выдано $names — выдай их в настройках и повтори поиск"
+    }
 }
 
 /**
@@ -84,6 +97,8 @@ class BleMidiTransport(private val context: Context, private val prefs: SharedPr
     private val found = LinkedHashMap<String, BleMidiDevice>()
     private var callback: ScanCallback? = null
     private var scanTimeout: Runnable? = null
+    /** Current scan generation; bumped on start/stop so late callbacks from a finished scan are ignored. */
+    private var scanToken = 0L
 
     /** Chosen/last FM-1 to open; set from the scan list or restored from prefs. */
     @Volatile private var target: BleMidiDevice? = lastTarget()
@@ -129,10 +144,16 @@ class BleMidiTransport(private val context: Context, private val prefs: SharedPr
             _scanState.value = BleScanState(scanning = false, error = "Bluetooth-сканер недоступен — включи Bluetooth и повтори поиск")
             return
         }
+        val token = ++scanToken
         val cb = object : ScanCallback() {
-            override fun onScanResult(callbackType: Int, result: ScanResult) = onFound(result)
-            override fun onBatchScanResults(results: MutableList<ScanResult>) { for (r in results) onFound(r) }
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                if (token == scanToken) onFound(result, token)
+            }
+            override fun onBatchScanResults(results: MutableList<ScanResult>) {
+                if (token == scanToken) for (r in results) onFound(r, token)
+            }
             override fun onScanFailed(errorCode: Int) {
+                if (token != scanToken) return
                 stopScan()
                 _scanState.value = _scanState.value.copy(scanning = false, error = "Поиск BLE не удался (код $errorCode)")
             }
@@ -147,7 +168,7 @@ class BleMidiTransport(private val context: Context, private val prefs: SharedPr
             return
         }
         val timeout = Runnable {
-            if (callback === cb) {
+            if (callback === cb && token == scanToken) {
                 stopScan()
                 _scanState.value = _scanState.value.copy(scanning = false)
             }
@@ -157,6 +178,7 @@ class BleMidiTransport(private val context: Context, private val prefs: SharedPr
     }
 
     fun stopScan() {
+        scanToken++
         scanTimeout?.let { runCatching { main.removeCallbacks(it) } }
         scanTimeout = null
         val cb = callback
@@ -168,7 +190,9 @@ class BleMidiTransport(private val context: Context, private val prefs: SharedPr
         if (_scanState.value.scanning) _scanState.value = _scanState.value.copy(scanning = false)
     }
 
-    private fun onFound(result: ScanResult) {
+    private fun onFound(result: ScanResult, token: Long) {
+        // A scan result arriving after stop/timeout must neither add devices nor resurrect scanning=true.
+        if (token != scanToken || !_scanState.value.scanning) return
         val device = result.device ?: return
         val addr = device.address ?: return
         val recName = runCatching { result.scanRecord?.deviceName }.getOrNull()

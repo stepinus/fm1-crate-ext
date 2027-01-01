@@ -2,6 +2,10 @@ package fm1.core
 
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import java.util.concurrent.Executors
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
@@ -9,13 +13,21 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Offline mock-HTTP tests for the cloud Stable Audio 3 backends: sa3.cpp job API and fal.ai queue
- * API. No real network: a scripted [SfxTransport] records requests and returns canned replies.
+ * Offline tests for the cloud Stable Audio 3 backends: sa3.cpp job API and fal.ai queue API.
+ *
+ * Two layers:
+ * - scripted [SfxTransport] for protocol logic (request bodies, headers, retries, statuses);
+ * - a real `com.sun.net.httpserver.HttpServer` on 127.0.0.1 driving [DefaultSfxTransport] for
+ *   real HTTP: POST /generate + poll_status, base64 WAV, 401/403/429/500, timeout/abort/refused,
+ *   byte limits and manual redirect following (307 keep-method, 302 -> GET, Authorization dropped
+ *   on a different origin, hop limit, blocked target).
  */
 class SfxCloudTest {
     private val wavBytes: ByteArray = SampleWav.wav16(IntArray(4410) { if (it % 2 == 0) 8000 else -8000 }, 22050)
@@ -106,14 +118,22 @@ class SfxCloudTest {
         assertTrue(retried.ok, retried.error)
         assertEquals(3, attempts, "POST 429 retried, then poll")
 
-        // HTTP only for local hosts, https required elsewhere.
-        assertTrue(Sa3CppBackend.validateSa3Base("http://192.168.1.5:8006")!!.contains("localhost"))
+        // HTTP only for localhost and the private LAN (RFC1918), https required elsewhere.
         assertEquals(null, Sa3CppBackend.validateSa3Base("https://sa3.example.com"))
+        assertEquals(null, Sa3CppBackend.validateSa3Base("http://localhost:8006"))
+        assertEquals(null, Sa3CppBackend.validateSa3Base("http://127.0.0.1:8006"))
         assertEquals(null, Sa3CppBackend.validateSa3Base("http://10.0.2.2:8006"))
-        val badBase = Sa3CppBackend("http://192.168.1.5:8006", timeoutMs = 1_000, transport = ScriptedTransport { _, _, _, _ -> error("no network") }, pollIntervalMs = 0, retryDelayMs = 0)
+        assertEquals(null, Sa3CppBackend.validateSa3Base("http://192.168.1.5:8006"))
+        assertEquals(null, Sa3CppBackend.validateSa3Base("http://10.1.2.3:8006"))
+        assertEquals(null, Sa3CppBackend.validateSa3Base("http://172.16.0.9:8006"))
+        assertEquals(null, Sa3CppBackend.validateSa3Base("http://172.31.255.1:8006"))
+        assertTrue(Sa3CppBackend.validateSa3Base("http://172.32.0.1:8006")!!.contains("приватной сети"))
+        assertTrue(Sa3CppBackend.validateSa3Base("http://8.8.8.8:8006")!!.contains("приватной сети"))
+        assertTrue(Sa3CppBackend.validateSa3Base("http://sa3.example.com")!!.contains("приватной сети"))
+        val badBase = Sa3CppBackend("http://sa3.example.com", timeoutMs = 1_000, transport = ScriptedTransport { _, _, _, _ -> error("no network") }, pollIntervalMs = 0, retryDelayMs = 0)
             .generate(SfxRequest("x"))
         assertFalse(badBase.ok)
-        assertEquals(0, 0)
+        assertTrue(badBase.error!!.contains("приватной сети"), badBase.error)
     }
 
     // ---------- fal ----------
@@ -214,5 +234,255 @@ class SfxCloudTest {
         val rt = FalBackend("https://queue.fal.run", "m", "k", timeoutMs = 25_000, transport = tTimeout, pollIntervalMs = 0, retryDelayMs = 0, now = { now += 10_000; now }).generate(SfxRequest("x"))
         assertFalse(rt.ok)
         assertTrue(rt.error!!.contains("таймаут"), rt.error)
+    }
+
+    // ---------- real HttpServer + DefaultSfxTransport ----------
+
+    private data class RecordedRequest(
+        val method: String,
+        val path: String,
+        val query: String?,
+        val headers: Map<String, String>,
+        val body: String,
+    )
+
+    /** Real loopback HTTP server on 127.0.0.1 with an ephemeral port; records every request. */
+    private class RealSfxServer(
+        private val handler: (RealSfxServer, HttpExchange, RecordedRequest) -> Unit,
+    ) : AutoCloseable {
+        val recorded = java.util.Collections.synchronizedList(ArrayList<RecordedRequest>())
+        private val pool = Executors.newCachedThreadPool { r -> Thread(r, "sfx-http-test").apply { isDaemon = true } }
+        private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+
+        val port: Int get() = server.address.port
+        val base: String get() = "http://127.0.0.1:$port"
+
+        init {
+            server.executor = pool
+            server.createContext("/") { ex ->
+                val bytes = ex.requestBody.use { it.readBytes() }
+                val headers = ex.requestHeaders.entries.associate { e -> e.key.lowercase() to e.value.joinToString(",") }
+                val rec = RecordedRequest(
+                    ex.requestMethod,
+                    ex.requestURI.path,
+                    ex.requestURI.rawQuery,
+                    headers,
+                    bytes.toString(Charsets.UTF_8),
+                )
+                recorded += rec
+                try {
+                    handler(this, ex, rec)
+                } catch (e: Throwable) {
+                    runCatching { ex.close() }
+                }
+            }
+            server.start()
+        }
+
+        fun respondBytes(ex: HttpExchange, code: Int, bytes: ByteArray = ByteArray(0), contentType: String = "application/json") {
+            ex.responseHeaders.set("Content-Type", contentType)
+            ex.sendResponseHeaders(code, if (bytes.isEmpty()) -1L else bytes.size.toLong())
+            if (bytes.isNotEmpty()) ex.responseBody.use { it.write(bytes) } else ex.close()
+        }
+
+        fun respond(ex: HttpExchange, code: Int, body: String = "", contentType: String = "application/json") =
+            respondBytes(ex, code, body.toByteArray(Charsets.UTF_8), contentType)
+
+        fun redirect(ex: HttpExchange, code: Int, location: String) {
+            ex.responseHeaders.set("Location", location)
+            ex.sendResponseHeaders(code, -1L)
+            ex.close()
+        }
+
+        override fun close() {
+            runCatching { server.stop(0) }
+            pool.shutdownNow()
+        }
+    }
+
+    @Test fun sa3cppOverRealHttpServerPostsPollsDecodesBase64WavAndSendsDuration() = runBlocking {
+        val b64 = java.util.Base64.getEncoder().encodeToString(wavBytes)
+        var polls = 0
+        RealSfxServer { srv, ex, _ ->
+            when {
+                ex.requestMethod == "POST" && ex.requestURI.path == "/generate" ->
+                    srv.respond(ex, 200, """{"success":true,"session_id":"sess-1"}""")
+                ex.requestMethod == "GET" && ex.requestURI.path == "/poll_status/sess-1" && ex.requestURI.rawQuery == "consume=1" -> {
+                    polls++
+                    when (polls) {
+                        1 -> srv.respond(ex, 200, """{"status":"queued"}""")
+                        2 -> srv.respond(ex, 200, """{"status":"generating"}""")
+                        else -> srv.respond(ex, 200, """{"status":"completed","audio_data":"$b64","meta":{"seed":42,"duration":0.75}}""")
+                    }
+                }
+                else -> srv.respond(ex, 404, """{"detail":"not found"}""")
+            }
+        }.use { srv ->
+            val backend = Sa3CppBackend(srv.base, timeoutMs = 5_000, pollIntervalMs = 0, retryDelayMs = 0)
+            val res = backend.generate(SfxRequest(prompt = "door slam", durationSec = 0.75f, seed = -5))
+            assertTrue(res.ok, res.error)
+            assertEquals("sa3cpp", res.provider)
+            assertEquals(42L, res.seed)
+            assertTrue(res.wav!!.contentEquals(wavBytes))
+            assertEquals(3, polls)
+            val post = srv.recorded.first { it.path == "/generate" }
+            assertEquals("POST", post.method)
+            assertTrue(post.headers["content-type"]!!.contains("application/json"))
+            val body = Json.parseToJsonElement(post.body).jsonObject
+            assertEquals("door slam", body["prompt"]!!.jsonPrimitive.content)
+            assertEquals(0.75, body["duration"]!!.jsonPrimitive.double, 1e-6)
+            assertFalse(body.containsKey("seconds"), "duration must be in SECONDS under key 'duration', not 'seconds'")
+            assertEquals(-1L, body["seed"]!!.jsonPrimitive.content.toLong(), "negative seed -> -1 (random)")
+            assertTrue(srv.recorded.drop(1).all { it.method == "GET" && it.path == "/poll_status/sess-1" && it.query == "consume=1" })
+        }
+    }
+
+    @Test fun sa3cppOverRealHttpServerReportsFailedAndHttpErrors() = runBlocking {
+        // failed status
+        RealSfxServer { srv, ex, _ ->
+            if (ex.requestURI.path == "/generate") srv.respond(ex, 200, """{"session_id":"s2"}""")
+            else srv.respond(ex, 200, """{"status":"failed","error":"CUDA OOM"}""")
+        }.use { srv ->
+            val r = Sa3CppBackend(srv.base, timeoutMs = 2_000, pollIntervalMs = 0, retryDelayMs = 0).generate(SfxRequest("x"))
+            assertFalse(r.ok)
+            assertTrue(r.error!!.contains("CUDA OOM"), r.error)
+        }
+        // 401/403/500 on POST: no retry, readable error
+        for ((code, needle) in listOf(401 to "HTTP 401", 403 to "HTTP 403", 500 to "HTTP 500")) {
+            RealSfxServer { srv, ex, _ -> srv.respond(ex, code, """{"detail":"nope $code"}""") }.use { srv ->
+                val r = Sa3CppBackend(srv.base, timeoutMs = 2_000, pollIntervalMs = 0, retryDelayMs = 0).generate(SfxRequest("x"))
+                assertFalse(r.ok)
+                assertTrue(r.error!!.contains(needle), r.error)
+                if (code == 401 || code == 403) assertTrue(r.error!!.contains("API-ключ"), r.error)
+                if (code == 500) assertTrue(r.error!!.contains("nope 500"), r.error)
+                assertEquals(1, srv.recorded.size, "HTTP $code is not retried")
+            }
+        }
+        // 429 exhausts the bounded retry (POST + 2 retries = 3 attempts) and reports honestly
+        RealSfxServer { srv, ex, _ -> srv.respond(ex, 429, "slow down") }.use { srv ->
+            val r = Sa3CppBackend(srv.base, timeoutMs = 2_000, pollIntervalMs = 0, retryDelayMs = 0).generate(SfxRequest("x"))
+            assertFalse(r.ok)
+            assertTrue(r.error!!.contains("HTTP 429"), r.error)
+            assertEquals(3, srv.recorded.size)
+        }
+    }
+
+    @Test fun defaultTransportTimeoutAbortRefusedAndByteLimitAreHonest() = runBlocking {
+        // Read timeout: server stalls longer than the client timeout.
+        RealSfxServer { srv, ex, _ ->
+            Thread.sleep(1_200)
+            runCatching { srv.respond(ex, 200, """{"session_id":"late"}""") }
+        }.use { srv ->
+            val t0 = System.nanoTime()
+            val r = Sa3CppBackend(srv.base, timeoutMs = 200, pollIntervalMs = 0, retryDelayMs = 0).generate(SfxRequest("x"))
+            val ms = (System.nanoTime() - t0) / 1_000_000
+            assertFalse(r.ok)
+            assertTrue(r.error!!.startsWith("sa3cpp:"), r.error)
+            assertTrue(ms < 1_100, "timeout returned in ${ms}ms")
+        }
+        // Abrupt close ("обрыв"): server drops the connection without any response.
+        RealSfxServer { _, ex, _ -> ex.close() }.use { srv ->
+            val r = Sa3CppBackend(srv.base, timeoutMs = 1_500, pollIntervalMs = 0, retryDelayMs = 0).generate(SfxRequest("x"))
+            assertFalse(r.ok)
+            assertTrue(r.error!!.startsWith("sa3cpp:"), r.error)
+        }
+        // Connection refused: the port is closed before the request.
+        val deadPort = RealSfxServer { srv, ex, _ -> srv.respond(ex, 200, "{}") }.use { it.port }
+        val refused = Sa3CppBackend("http://127.0.0.1:$deadPort", timeoutMs = 1_000, pollIntervalMs = 0, retryDelayMs = 0).generate(SfxRequest("x"))
+        assertFalse(refused.ok)
+        assertTrue(refused.error!!.startsWith("sa3cpp:"), refused.error)
+        // Byte limit: DefaultSfxTransport stops reading at maxBytes.
+        RealSfxServer { srv, ex, _ -> srv.respond(ex, 200, "x".repeat(4096), "application/octet-stream") }.use { srv ->
+            val reply = DefaultSfxTransport.request("GET", "${srv.base}/big", emptyMap(), null, maxBytes = 64, timeoutMs = 2_000)
+            assertEquals(200, reply.code)
+            assertEquals(64, reply.body.size)
+            assertEquals("x".repeat(64), reply.text())
+        }
+    }
+
+    @Test fun sa3cppOverRealHttpServerFollows307Redirects() = runBlocking {
+        val b64 = java.util.Base64.getEncoder().encodeToString(wavBytes)
+        RealSfxServer { srv, ex, _ ->
+            when {
+                ex.requestMethod == "POST" && ex.requestURI.path == "/generate" -> srv.redirect(ex, 307, "/generate-v2")
+                ex.requestMethod == "POST" && ex.requestURI.path == "/generate-v2" -> srv.respond(ex, 200, """{"session_id":"s9"}""")
+                ex.requestMethod == "GET" && ex.requestURI.path == "/poll_status/s9" -> srv.redirect(ex, 307, "/poll-v2?consume=1")
+                ex.requestURI.path == "/poll-v2" -> srv.respond(ex, 200, """{"status":"completed","audio_data":"$b64","meta":{"seed":7}}""")
+                else -> srv.respond(ex, 404, "")
+            }
+        }.use { srv ->
+            val res = Sa3CppBackend(srv.base, timeoutMs = 2_000, pollIntervalMs = 0, retryDelayMs = 0).generate(SfxRequest("x"))
+            assertTrue(res.ok, res.error)
+            assertTrue(res.wav!!.contentEquals(wavBytes))
+            assertEquals(7L, res.seed)
+            assertEquals("POST", srv.recorded[0].method)
+            assertEquals("POST", srv.recorded[1].method)
+            assertEquals("/generate-v2", srv.recorded[1].path)
+            assertEquals("GET", srv.recorded[2].method)
+            assertEquals("/poll-v2", srv.recorded[3].path)
+            assertEquals("consume=1", srv.recorded[3].query)
+        }
+    }
+
+    @Test fun defaultTransportFollowsRedirectsSafelyAndDropsAuthorizationAcrossOrigins() = runBlocking {
+        // 307 keeps method/body/headers on the same origin; 302 switches POST to GET.
+        RealSfxServer { srv, ex, _ ->
+            when (ex.requestURI.path) {
+                "/a" -> srv.redirect(ex, 307, "/b")
+                "/b" -> srv.respond(ex, 200, "OK-B")
+                "/a302" -> srv.redirect(ex, 302, "/b302")
+                "/b302" -> srv.respond(ex, 200, "OK-302")
+                else -> srv.respond(ex, 404, "")
+            }
+        }.use { srv ->
+            val auth = mapOf("Authorization" to "Key secret", "Content-Type" to "application/json")
+            val r307 = DefaultSfxTransport.request("POST", "${srv.base}/a", auth, """{"p":1}""", 1000, 2_000)
+            assertEquals(200, r307.code)
+            assertEquals("OK-B", r307.text())
+            val after307 = srv.recorded.last()
+            assertEquals("/b", after307.path)
+            assertEquals("POST", after307.method)
+            assertEquals("""{"p":1}""", after307.body)
+            assertEquals("Key secret", after307.headers["authorization"])
+
+            val r302 = DefaultSfxTransport.request("POST", "${srv.base}/a302", auth, """{"p":2}""", 1000, 2_000)
+            assertEquals(200, r302.code)
+            assertEquals("OK-302", r302.text())
+            val after302 = srv.recorded.last()
+            assertEquals("GET", after302.method)
+            assertEquals("", after302.body)
+            assertEquals("Key secret", after302.headers["authorization"], "same origin keeps Authorization")
+        }
+
+        // Cross-origin 307 (127.0.0.1 -> localhost, different port): Authorization must be dropped.
+        RealSfxServer { srv, ex, _ -> srv.respond(ex, 200, "TARGET-OK") }.use { target ->
+            RealSfxServer { srv, ex, _ -> srv.redirect(ex, 307, "http://localhost:${target.port}/target") }.use { origin ->
+                val r = DefaultSfxTransport.request("GET", "${origin.base}/go", mapOf("Authorization" to "Key secret"), null, 1000, 2_000)
+                assertEquals(200, r.code)
+                assertEquals("TARGET-OK", r.text())
+                assertEquals(1, target.recorded.size)
+                val hit = target.recorded.first()
+                assertEquals("/target", hit.path)
+                assertNull(hit.headers["authorization"], "Authorization must not follow a redirect to another origin")
+            }
+        }
+
+        // More than MAX_REDIRECTS hops: refused honestly instead of looping.
+        RealSfxServer { srv, ex, _ -> srv.redirect(ex, 302, "/loop") }.use { srv ->
+            val e = assertFailsWith<IllegalStateException> {
+                DefaultSfxTransport.request("GET", "${srv.base}/loop", emptyMap(), null, 1000, 2_000)
+            }
+            assertTrue(e.message!!.contains("редиректов"), e.message)
+            assertEquals(DefaultSfxTransport.MAX_REDIRECTS + 1, srv.recorded.size)
+        }
+
+        // Redirect to a host outside the URL policy is blocked.
+        RealSfxServer { srv, ex, _ -> srv.redirect(ex, 302, "http://example.com/x") }.use { srv ->
+            val e = assertFailsWith<IllegalStateException> {
+                DefaultSfxTransport.request("GET", "${srv.base}/evil", emptyMap(), null, 1000, 2_000)
+            }
+            assertTrue(e.message!!.contains("политикой URL"), e.message)
+            assertEquals(1, srv.recorded.size, "blocked redirect must not be fetched")
+        }
     }
 }

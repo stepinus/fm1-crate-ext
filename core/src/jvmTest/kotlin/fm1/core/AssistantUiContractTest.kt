@@ -2,6 +2,7 @@ package fm1.core
 
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -312,11 +313,16 @@ class AssistantUiContractTest {
         assertTrue(ble.contains("BLUETOOTH_SCAN") && ble.contains("BLUETOOTH_CONNECT") && ble.contains("ACCESS_FINE_LOCATION"), "runtime permission requests cover API 31+ and 26-30")
         assertTrue(ble.contains("Bluetooth выключен"), "adapter-off error is readable, not a crash")
         assertTrue(ble.contains("MidiLink("), "reuses MidiLink over the opened MidiDevice")
+        assertTrue(ble.contains("scanToken") && ble.contains("token != scanToken"), "late scan callbacks ignored after stop/timeout")
+        assertTrue(ble.contains("!_scanState.value.scanning"), "onFound cannot revive scanning after stop")
+        assertTrue(ble.contains("describeMissing") && ble.contains("BLUETOOTH_CONNECT"), "partial grant names the missing permission")
 
         val screen = source("AssistantScreen.kt")
         assertTrue(screen.contains("\"Bluetooth MIDI\""), "BLE section in Assistant UI")
         assertTrue(screen.contains("Найти FM-1 по Bluetooth"), "scan button")
         assertTrue(screen.contains("RequestMultiplePermissions"), "runtime permission launcher")
+        assertTrue(screen.contains("onBlePermissionsResult(grants)"), "permission launcher handles partial grants")
+        assertFalse(screen.contains("grants.values.all"), "partial grant must not be silently ignored")
         assertTrue(screen.contains("startBleScan()"), "scan starts from UI")
         assertTrue(screen.contains("connectBle("), "device can be connected from the scan list")
         assertTrue(screen.contains("stopBleScan()") && screen.contains("DisposableEffect"), "scan stops when leaving the screen")
@@ -331,6 +337,7 @@ class AssistantUiContractTest {
         assertTrue(manager.contains("BleMidiPermissions.missing(app)"), "manager re-checks runtime permissions")
         assertTrue(manager.contains("UsbOnlyGuard(controller)"), "tools get the USB-only guard")
         assertTrue(manager.contains("bleScanning") && manager.contains("bleDevices"), "BLE scan state in UI state")
+        assertTrue(manager.contains("fun onBlePermissionsResult("), "manager reports partial permission grants")
 
         val vm = source("CrateViewModel.kt")
         assertTrue(vm.contains("BleMidiTransport(app, prefs)"), "ViewModel creates the BLE transport")
@@ -350,6 +357,8 @@ class AssistantUiContractTest {
         val screen = source("AssistantScreen.kt")
         assertTrue(screen.contains("Скачать TinyAudio-MF (эксперим.,"), "TinyAudio-MF download button exists with size label")
         assertTrue(screen.contains("TinyAudioManifest.SIZE_LABEL"), "button shows the model size")
+        assertFalse(screen.contains("123 МБ"), "no stale 123 МБ label in UI")
+        assertEquals("128 МБ", TinyAudioManifest.SIZE_LABEL)
         assertTrue(screen.contains("vm.assistant.downloadTinyAudioModel()"), "button triggers downloadTinyAudioModel")
         assertTrue(screen.contains("cancelTinyAudioModelDownload()"), "TinyAudio-MF download can be cancelled")
         assertTrue(screen.contains("vm.assistant.checkTinyAudioModel()"), "TinyAudio-MF model can be re-checked")

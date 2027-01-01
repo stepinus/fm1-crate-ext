@@ -59,8 +59,24 @@ interface SfxTransport {
     ): SfxHttpReply
 }
 
-/** Real HTTP through the app's checked URL policy: https only (http only for local/private hosts). */
+/**
+ * Real HTTP through the app's URL policy: https only (http only for local/private hosts).
+ *
+ * Redirects are followed by hand, at most [MAX_REDIRECTS] hops: every hop must pass
+ * [UrlPolicy.redirectAllowed] (no https -> http downgrade, no leaving the allowed hosts), 307/308
+ * keep the method and body, 301/302/303 continue as GET without a body, and `Authorization` is
+ * dropped whenever the scheme/host/port changes so a key never leaks to a foreign origin.
+ */
 object DefaultSfxTransport : SfxTransport {
+    const val MAX_REDIRECTS = 3
+    private const val UA = "FM-1-Crate (+https://github.com/toonvank/fm1-crate)"
+
+    private fun origin(url: String): Triple<String, String, Int>? {
+        val u = runCatching { URI(url) }.getOrNull() ?: return null
+        val host = u.host?.lowercase() ?: return null
+        return Triple(u.scheme?.lowercase().orEmpty(), host, u.port)
+    }
+
     override suspend fun request(
         method: String,
         url: String,
@@ -69,35 +85,75 @@ object DefaultSfxTransport : SfxTransport {
         maxBytes: Long,
         timeoutMs: Int,
     ): SfxHttpReply {
-        require(UrlPolicy.allowed(url)) { "Ссылка заблокирована политикой URL: $url" }
-        val c = URL(url).openConnection() as HttpURLConnection
-        try {
-            c.connectTimeout = minOf(timeoutMs, 30_000)
-            c.readTimeout = timeoutMs
-            c.instanceFollowRedirects = false
-            c.setRequestProperty("User-Agent", "FM-1-Crate (+https://github.com/toonvank/fm1-crate)")
-            for ((k, v) in headers) c.setRequestProperty(k, v)
-            if (method == "POST") {
-                c.requestMethod = "POST"
-                c.doOutput = true
-                c.outputStream.use { it.write((body ?: "").toByteArray(Charsets.UTF_8)) }
-            } else {
-                c.requestMethod = method
+        var curUrl = url
+        var curMethod = method
+        var curBody = body
+        var curHeaders = headers
+        var hops = 0
+        while (true) {
+            require(UrlPolicy.allowed(curUrl)) { "Ссылка заблокирована политикой URL: $curUrl" }
+            val c = URL(curUrl).openConnection() as HttpURLConnection
+            var code: Int
+            var nextUrl: String? = null
+            var keepMethod = false
+            try {
+                c.connectTimeout = minOf(timeoutMs, 30_000)
+                c.readTimeout = timeoutMs
+                c.instanceFollowRedirects = false
+                c.setRequestProperty("User-Agent", UA)
+                for ((k, v) in curHeaders) c.setRequestProperty(k, v)
+                if (curMethod == "POST") {
+                    c.requestMethod = "POST"
+                    c.doOutput = true
+                    c.outputStream.use { it.write((curBody ?: "").toByteArray(Charsets.UTF_8)) }
+                } else {
+                    c.requestMethod = curMethod
+                }
+                code = c.responseCode
+                if (code in 300..399 && code != 304) {
+                    val loc = c.getHeaderField("Location")
+                    if (!loc.isNullOrBlank()) {
+                        nextUrl = runCatching { URI(curUrl).resolve(loc).toString() }.getOrNull()
+                            ?: throw IllegalStateException("DefaultSfxTransport: неверный редирект ($loc)")
+                        keepMethod = code == 307 || code == 308
+                    }
+                }
+                if (nextUrl == null) {
+                    val stream = if (code in 200..299) c.inputStream else (c.errorStream ?: c.inputStream)
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(16 * 1024)
+                    if (stream != null) stream.use { ins ->
+                        while (out.size() < maxBytes) {
+                            val r = ins.read(buf, 0, minOf(buf.size.toLong(), maxBytes - out.size()).toInt())
+                            if (r < 0) break
+                            out.write(buf, 0, r)
+                        }
+                    }
+                    return SfxHttpReply(code, out.toByteArray())
+                }
+            } finally {
+                c.disconnect()
             }
-            val code = c.responseCode
-            val stream = if (code in 200..299) c.inputStream else (c.errorStream ?: c.inputStream)
-            val out = ByteArrayOutputStream()
-            val buf = ByteArray(16 * 1024)
-            if (stream != null) stream.use { ins ->
-                while (out.size() < maxBytes) {
-                    val r = ins.read(buf, 0, minOf(buf.size.toLong(), maxBytes - out.size()).toInt())
-                    if (r < 0) break
-                    out.write(buf, 0, r)
+            // Follow a redirect hop.
+            val next = nextUrl!!
+            if (hops >= MAX_REDIRECTS) {
+                throw IllegalStateException("DefaultSfxTransport: слишком много редиректов (больше $MAX_REDIRECTS)")
+            }
+            if (!UrlPolicy.redirectAllowed(curUrl, next)) {
+                throw IllegalStateException("DefaultSfxTransport: редирект заблокирован политикой URL: $next")
+            }
+            hops++
+            if (origin(curUrl) != origin(next)) {
+                curHeaders = curHeaders.filterKeys { !it.equals("Authorization", ignoreCase = true) }
+            }
+            if (!keepMethod) {
+                curMethod = "GET"
+                curBody = null
+                curHeaders = curHeaders.filterKeys {
+                    !it.equals("Content-Type", ignoreCase = true) && !it.equals("Content-Length", ignoreCase = true)
                 }
             }
-            return SfxHttpReply(code, out.toByteArray())
-        } finally {
-            c.disconnect()
+            curUrl = next
         }
     }
 }
@@ -230,7 +286,16 @@ class Sa3CppBackend(
     }
 
     companion object {
-        /** sa3.cpp allows https anywhere; plain http only for local/emulator hosts. */
+        private fun isPrivateIpv4(host: String): Boolean {
+            val m = Regex("""^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$""").matchEntire(host) ?: return false
+            val o = m.groupValues.drop(1).map { it.toInt() }
+            if (o.any { it > 255 }) return false
+            return o[0] == 10 || o[0] == 127 ||
+                (o[0] == 192 && o[1] == 168) ||
+                (o[0] == 172 && o[1] in 16..31)
+        }
+
+        /** sa3.cpp allows https anywhere; plain http only for localhost and the private LAN (RFC1918). */
         fun validateSa3Base(url: String): String? {
             if (url.isBlank()) return "не задан base URL sa3cpp (по умолчанию ${Sa3Defaults.BASE_SA3CPP})"
             val u = runCatching { URI(url) }.getOrNull() ?: return "неверный base URL sa3cpp"
@@ -238,8 +303,9 @@ class Sa3CppBackend(
             val scheme = u.scheme?.lowercase()
             return when {
                 scheme == "https" -> null
-                scheme == "http" && (host == "localhost" || host == "127.0.0.1" || host == "10.0.2.2") -> null
-                scheme == "http" -> "sa3cpp: http разрешён только для localhost/127.0.0.1/10.0.2.2, используй https"
+                scheme == "http" && (host == "localhost" || host == "10.0.2.2" ||
+                    host.endsWith(".lan") || host.endsWith(".local") || isPrivateIpv4(host)) -> null
+                scheme == "http" -> "sa3cpp: http разрешён только для localhost и приватной сети (10/8, 172.16/12, 192.168/16), используй https"
                 else -> "sa3cpp: base URL должен быть https (или http для локального сервера)"
             }
         }

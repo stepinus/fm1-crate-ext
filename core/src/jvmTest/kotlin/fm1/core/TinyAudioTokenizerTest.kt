@@ -72,7 +72,7 @@ class TinyAudioModelsTest {
 
     @Test fun manifestHasThreeOnnxPlusTokenizerFilesAndHashes() {
         assertEquals("models/tinyaudio-mf2s", TinyAudioManifest.DIR)
-        assertEquals("128.1 МБ", TinyAudioManifest.SIZE_LABEL)
+        assertEquals("128 МБ", TinyAudioManifest.SIZE_LABEL)
         assertEquals(
             listOf("text_encoder.onnx", "meanflow_step.onnx", "vae_decode.onnx", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json", "pipeline.json"),
             TinyAudioManifest.FILES.map { it.name },
