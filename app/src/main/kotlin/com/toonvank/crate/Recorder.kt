@@ -158,7 +158,7 @@ private class Mp4(file: File, title: String, maker: String) {
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 32f; typeface = Typeface.DEFAULT_BOLD }
         Canvas(strip).apply {
             drawColor(Color.rgb(20, 22, 28))
-            val app = "FM-1 Crate"
+            val app = "fm1-assistant"
             val small = Paint(p).apply { textSize = 24f; typeface = Typeface.DEFAULT; color = Color.rgb(184, 196, 236) }
             val right = W - 24f - small.measureText(app)
             drawText(app, right, 50f, small)

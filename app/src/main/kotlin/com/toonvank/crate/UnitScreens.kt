@@ -292,7 +292,7 @@ private fun BackupPanel(vm: CrateViewModel) {
         when (state) {
             is BackupState.Disconnected -> {
                 var pat by remember { mutableStateOf("") }
-                Text("Crate cannot sign in to GitHub directly, so paste a personal access token (PAT). Use a classic token with only the gist scope. Fine-grained tokens do not support Gists.",
+                Text("fm1-assistant cannot sign in to GitHub directly, so paste a personal access token (PAT). Use a classic token with only the gist scope. Fine-grained tokens do not support Gists.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("A secret gist is not private: anyone who has its link can read it. The token is stored encrypted on this phone and can be revoked on GitHub at any time.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -400,7 +400,7 @@ fun SettingsScreen(vm: CrateViewModel) {
         }
         Panel {
             Text("About", style = MaterialTheme.typography.titleMedium)
-            Text("FM-1 Crate ${BuildConfig.VERSION_NAME} · GPL-3.0. Not affiliated with M-VAVE. You install firmware at your own risk. Texts and pictures belong to each firmware's maker.", style = MaterialTheme.typography.bodySmall)
+            Text("fm1-assistant ${BuildConfig.VERSION_NAME} · GPL-3.0. Not affiliated with M-VAVE. You install firmware at your own risk. Texts and pictures belong to each firmware's maker.", style = MaterialTheme.typography.bodySmall)
             val credits = listOf(
                 "Firmware list: The Firmware Hub – thefirmwarehub.com" to HUB_URL,
                 "More sources: Awesome FM-1 (MIT), Mutant Cloud, M-VAVE Open" to "https://github.com/ekim-pl/awesome-fm1",

@@ -328,7 +328,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     }
     fun importBackup(u: Uri) = viewModelScope.launch {
         backup.import(u).onSuccess { b -> applyBackup(backup.buildBackup(lib).merge(b)); message = "Backup imported and merged" }
-            .onFailure { message = it.message ?: "That file is not an FM-1 Crate backup" }
+            .onFailure { message = it.message ?: "That file is not an fm1-assistant backup" }
     }
     /** Keep the restored library, apply its settings and fetch missing firmware files again. */
     private fun applyBackup(b: LibraryBackup) {

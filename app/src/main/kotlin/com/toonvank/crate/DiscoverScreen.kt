@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import fm1.core.*
@@ -49,7 +50,7 @@ fun DiscoverScreen(vm: CrateViewModel, grid: LazyGridState) {
     ) {
         item(span = full, key = "top") {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Crate", Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge)
+                Text(stringResource(R.string.app_name), Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge)
                 FilledTonalIconButton({ vm.open(Screen.Dig) }) { Icon(Icons.Rounded.Casino, "Dig: random firmwares") }
                 IconButton({ vm.open(Screen.Settings) }) { Icon(Icons.Rounded.Settings, "Settings") }
             }

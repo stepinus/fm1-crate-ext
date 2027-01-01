@@ -81,8 +81,8 @@ object Preflight {
         if (current.model != pkg.model) out += Problem(Severity.BLOCK, "wrong-model", "This package is for ${pkg.model}, but the connected unit reports ${current.text}.")
         if (!current.isStock) out += Problem(Severity.BLOCK, "needs-stock",
             "The unit runs ${current.text}. The bootloader installs through M-VAVE's own updater, which other firmware does not use. Install stock V15 first, then the bootloader.")
-        out += Problem(Severity.WARN, "boot-area", "This writes the unit's boot area, which no other Crate action does. If it ever fails, the unit can only be recovered from a computer (M-Flasher) or with a USB_KEY dongle.")
-        out += Problem(Severity.WARN, "no-flash-backup", "Crate cannot take a full flash backup. Make one with M-Flasher on a computer first if you can.")
+        out += Problem(Severity.WARN, "boot-area", "This writes the unit's boot area, which no other fm1-assistant action does. If it ever fails, the unit can only be recovered from a computer (M-Flasher) or with a USB_KEY dongle.")
+        out += Problem(Severity.WARN, "no-flash-backup", "fm1-assistant cannot take a full flash backup. Make one with M-Flasher on a computer first if you can.")
         out += Problem(Severity.INFO, "after", Bootloader.AFTER_NOTE)
         out += Problem(Severity.WARN, "power", POWER_ADVICE)
         return out

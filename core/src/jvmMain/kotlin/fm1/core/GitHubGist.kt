@@ -59,7 +59,7 @@ class GitHubGist(private val ask: GistAsk = GistHttp().asGistAsk(), private val 
         val file = gist.files[FILE_NAME] ?: throw GistException("The gist has no $FILE_NAME any more", 404)
         val content = fetchFile(token, file)
         return runCatching { LibraryBackup.fromJson(content) }
-            .getOrElse { e -> throw GistException("The backup on GitHub could not be read: ${e.message ?: "not an FM-1 Crate backup"}") }
+            .getOrElse { e -> throw GistException("The backup on GitHub could not be read: ${e.message ?: "not an fm1-assistant backup"}") }
     }
 
     /** Fetches the gist if known, or searches for it. Null when the account has no backup yet. */
@@ -162,7 +162,7 @@ class GitHubGist(private val ask: GistAsk = GistHttp().asGistAsk(), private val 
     private val kotlinx.serialization.json.JsonElement.jsonPrimitiveOrNull: JsonPrimitive? get() = this as? JsonPrimitive
 
     companion object {
-        const val DESCRIPTION = "FM-1 Crate library backup"
+        const val DESCRIPTION = "fm1-assistant library backup"
         const val FILE_NAME = "fm1-crate-backup.json"
     }
 }

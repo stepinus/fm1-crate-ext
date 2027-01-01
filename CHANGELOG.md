@@ -1,8 +1,19 @@
 # Changelog
 
-## Unreleased (feat/assistant-ui)
+## Unreleased
 
-Закрыты оставшиеся пункты списка «упрощено / отличия от сайта» Samples-таба; то, что уже было сделано
+- **Renamed the app to `fm1-assistant`.** The launcher label (`@string/app_name` in
+  `res/values/strings.xml`), Discover header, About/settings screens, notification channels and
+  ongoing install notification, video overlay caption, error texts and the assistant/tutor system
+  prompts now say `fm1-assistant`. `applicationId` and the backup `app` format field stay
+  `com.toonvank.crate` / `.debug` and `fm1-crate` so updates and existing backups keep working.
+- **New adaptive icon** (`drawable/ic_launcher_background.xml`, `ic_launcher_foreground.xml`,
+  `ic_launcher_monochrome.xml`; `mipmap-anydpi-v26/ic_launcher{,_round}.xml`): a neon FM-synthesis
+  wave (cyan→lime→yellow gradient ribbon over a magenta sideband) with sparkles on an indigo/violet
+  gradient, plus a monochrome layer for Android 13+ themed icons. The notification icon
+  (`drawable/ic_stat.xml`) matches the waveform.
+- README title/description, web `<title>`/manifest, and Fastlane title updated to match.
+- **Samples-таб: глобальный дефолт качества, waveform-редактор, discard re-read.** Закрыты оставшиеся пункты списка «упрощено / отличия от сайта» Samples-таба; то, что уже было сделано
 (Make a kit, даже срезы, root→53, факты после ресэмплинга), из списка отличий убрано.
 
 - **Глобальный дефолт качества для NEW-слотов** (как селект на официальной странице Samples):

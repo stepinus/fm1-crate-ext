@@ -1,5 +1,11 @@
-# FM-1 Crate Ext — fork with backup, m-flasher and library
+# fm1-assistant — FM-1 Crate Ext fork with backup, m-flasher, library and assistant
 
+> **Renamed to `fm1-assistant`.** The fork has moved far enough from the original to get its own
+> identity: the launcher label, header, About screen, notifications, assistant prompts and icon are
+> now `fm1-assistant`. The Android `applicationId` (`com.toonvank.crate` / `.debug`) is **kept
+> unchanged**, so builds install cleanly as an update over earlier releases. The new icon is an
+> adaptive icon (API 26+) with a separate monochrome layer for themed icons on Android 13+.
+>
 > **This is a fork of [toonvank/fm1-crate](https://github.com/toonvank/fm1-crate).**
 > The original is a great app; this fork adds the features I missed, mostly borrowed in spirit from
 > [android-fm1-flasher](https://github.com/ekim-pl/android-fm1-flasher) and tuned for a unit used as a firmware library.

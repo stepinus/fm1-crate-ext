@@ -30,7 +30,7 @@ class SyncFile(private val c: Context) {
     suspend fun sync(mine: Library): Library = lock.withLock {
         val u = uri ?: return mine
         val text = (c.contentResolver.openInputStream(u) ?: error("The sync file cannot be opened")).use { it.readBytes().toString(Charsets.UTF_8) }
-        val theirs = if (text.isBlank()) Library() else runCatching { Library.fromJson(text) }.getOrElse { error("That file is not an FM-1 Crate collection") }
+        val theirs = if (text.isBlank()) Library() else runCatching { Library.fromJson(text) }.getOrElse { error("That file is not an fm1-assistant collection") }
         val merged = mine.merge(theirs)
         if (merged != theirs || text.isBlank()) (c.contentResolver.openOutputStream(u, "wt") ?: error("The sync file cannot be written")).use { it.write(merged.toJson().toByteArray()) }
         merged

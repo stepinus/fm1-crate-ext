@@ -120,7 +120,7 @@ fun AssistantScreen(vm: CrateViewModel) {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Spacer(Modifier.height(16.dp))
-                Text("Чат с ассистентом FM-1", style = MaterialTheme.typography.titleMedium)
+                Text("Чат с fm1-assistant", style = MaterialTheme.typography.titleMedium)
                 Text(
                     "Ассистент управляет подключённым FM-1: LOOM-8 — кнопки, энкодеры, MASTER, PLAY/STOP и текст экрана (SR); " +
                         "x0x — только ноты и Start/Stop. Прошивку, установку и библиотеку он не трогает. " +
@@ -376,7 +376,7 @@ fun AssistantSettingsPanel(vm: CrateViewModel, onSaved: (() -> Unit)? = null) {
     Panel {
         Text("Assistant", style = MaterialTheme.typography.titleLarge)
         Text(
-            "Чат-ассистент FM-1 работает только через OpenAI-совместимый endpoint (по умолчанию RouterAI: ${defaults.endpoint}, модель ${defaults.model}). " +
+            "fm1-assistant работает только через OpenAI-совместимый endpoint (по умолчанию RouterAI: ${defaults.endpoint}, модель ${defaults.model}). " +
                 "Пустые поля берут значения из настроек Tutor, а если и там пусто — RouterAI по умолчанию. Ключ хранится только на этом телефоне и не попадает в резервную копию.",
             style = MaterialTheme.typography.bodyMedium,
         )
