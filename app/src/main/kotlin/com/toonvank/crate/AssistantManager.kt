@@ -56,6 +56,8 @@ import fm1.core.TinyAudioManifest
 import fm1.core.TinyAudioModelStore
 import fm1.core.UsbOnlyGuard
 import fm1.core.Sa3Defaults
+import fm1.core.Waveform
+import fm1.core.WaveformData
 import fm1.core.Sa3CppBackend
 import fm1.core.FalBackend
 import fm1.core.SfxBackend
@@ -158,6 +160,10 @@ data class AssistantUiState(
     val draftMarked: Set<Int> = emptySet(),
     /** Draft slot index currently previewed through AudioTrack. */
     val draftPlaying: Int? = null,
+    /** Decoded waveform peaks of the selected draft slot for the visual loop/slice editor (null until loaded). */
+    val draftWave: WaveformData? = null,
+    /** Cache key of [draftWave] (slot identity/kind/file/rate); changed -> reload peaks. */
+    val draftWaveKey: String? = null,
     /** Prepared bank plan from the draft awaiting explicit confirmation (nothing is written yet). */
     val bankPlanPending: BankDraftPlan? = null,
     // ---- Samples tab: «Make a kit» (kitdata.json + KIT_NAMES/KIT_GET/KIT_PUT, user kits K1..K8) ----
@@ -1186,6 +1192,8 @@ class AssistantManager(
 
     private val draftGen = java.util.concurrent.atomic.AtomicLong(0)
     private var draftBuildJob: kotlinx.coroutines.Job? = null
+    private val draftWaveGen = java.util.concurrent.atomic.AtomicLong(0)
+    private var draftWaveJob: kotlinx.coroutines.Job? = null
 
     private fun draftSession() = BankSession(controller, samplesInbox)
 
@@ -1224,18 +1232,23 @@ class AssistantManager(
         val gen = draftGen.incrementAndGet()
         draftBuildJob?.cancel()
         _state.update { cur ->
+            val newSel = newDraft?.let { d ->
+                cur.draftSelected?.takeIf { it in d.slots.indices }
+                    ?: d.slots.indexOfFirst { it.isOwn }.takeIf { it >= 0 }
+                    ?: d.slots.indices.firstOrNull()
+            }
+            val newKey = newDraft?.let { d -> newSel?.let { i -> d.slots.getOrNull(i)?.let { waveKeyOf(it) } } }
+            val sameWave = newKey != null && newKey == cur.draftWaveKey
             cur.copy(
                 draft = newDraft,
                 draftSummary = null,
                 draftError = null,
-                draftSelected = newDraft?.let { d ->
-                    cur.draftSelected?.takeIf { it in d.slots.indices }
-                        ?: d.slots.indexOfFirst { it.isOwn }.takeIf { it >= 0 }
-                        ?: d.slots.indices.firstOrNull()
-                },
+                draftSelected = newSel,
                 draftMarked = cur.draftMarked.filter { i -> newDraft != null && i in newDraft.slots.indices }.toSet(),
                 bankPlanPending = null,
                 draftPlaying = null,
+                draftWave = if (sameWave) cur.draftWave else null,
+                draftWaveKey = if (sameWave) cur.draftWaveKey else null,
                 bankMessage = message ?: cur.bankMessage,
             )
         }
@@ -1276,7 +1289,7 @@ class AssistantManager(
 
     /** Selects a slot cell for the expandable field editor. */
     fun draftSelect(index: Int?) {
-        _state.update { it.copy(draftSelected = index, draftError = null) }
+        _state.update { it.copy(draftSelected = index, draftError = null, draftWave = null, draftWaveKey = null) }
     }
 
     /** Toggles the checkbox of a cell (target of the «Заменить выбранные ячейки» policy). */
@@ -1439,36 +1452,163 @@ class AssistantManager(
         }
     }
 
-    /** «Сбросить изменения»: back to the base bank snapshot loaded by readBank (no device I/O). */
+    /**
+     * «Сбросить изменения»: re-reads the bank from the FM-1 (fresh `readBank` in a bank session) and rebuilds
+     * the draft from it. When the device is unreachable (not connected / BLE / read error) the message is
+     * honest and the draft falls back to the last read snapshot (no silent lie, no device write).
+     */
     fun draftDiscard() {
-        try {
-            editDraft(notice = "Изменения черновика сброшены") { ed, d -> ed.reset(d) }
-            _state.update { it.copy(draftMarked = emptySet()) }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            _state.update { it.copy(draftError = draftErrText(e)) }
+        if (_state.value.bankLoading) return
+        val old = _state.value.draft
+        val guard = usbBankGuard()
+        if (guard != null) {
+            val msg = if (old != null) {
+                runCatching {
+                    val ed = BankDraftEditor(draftSession())
+                    val reset = ed.reset(old).copy(defaultRate = old.defaultRate)
+                    setDraft(reset)
+                }
+                _state.update { it.copy(draftMarked = emptySet()) }
+                "$guard Перечитать банк нельзя — черновик возвращён к последнему прочитанному снимку (fallback, без чтения с FM-1)."
+            } else guard
+            _state.update { it.copy(draftError = msg, draftNotice = null) }
+            return
+        }
+        _state.update {
+            it.copy(
+                bankLoading = true, bankError = null, bankMessage = "Перечитывание банка с FM-1…",
+                draftError = null, draftNotice = null, bankPlanPending = null,
+            )
+        }
+        work.launch {
+            try {
+                val session = draftSession()
+                val fresh = session.withBankSession { BankDraftEditor(session).load() }
+                val keepDefault = _state.value.draft?.defaultRate
+                _state.update { it.copy(bankLoading = false, draftMarked = emptySet(), bankError = null) }
+                setDraft(
+                    if (keepDefault != null) fresh.copy(defaultRate = keepDefault) else fresh,
+                    message = "Изменения сброшены: банк перечитан с FM-1 (${fresh.slots.size} слотов, своих ${fresh.userCount}/${Bank.BANK_N}, factory ${fresh.factoryCount})",
+                )
+                _state.update { it.copy(draftNotice = "Черновик пересобран из свежего банка FM-1") }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                val why = bankHint(e)
+                val cur = _state.value.draft
+                if (cur != null) {
+                    runCatching {
+                        val ed = BankDraftEditor(draftSession())
+                        setDraft(ed.reset(cur).copy(defaultRate = cur.defaultRate))
+                    }
+                    _state.update {
+                        it.copy(
+                            bankLoading = false, bankMessage = null, draftMarked = emptySet(),
+                            draftNotice = null,
+                            draftError = "Не удалось перечитать банк с FM-1: $why Черновик возвращён к последнему прочитанному снимку (fallback, без записи на FM-1).",
+                        )
+                    }
+                } else {
+                    _state.update { it.copy(bankLoading = false, bankMessage = null, bankError = why) }
+                }
+            }
         }
     }
 
-    /** Even slices (4/8/16) for a draft slot: generates cuts in [0..65535] within the sample's length. */
+    /** Global quality default for all NEW slots (official page select: 0 = Auto / 32000 / 22050 / 16000 / 11025). */
+    fun draftSetDefaultRate(rate: Int) = editDraft(
+        notice = when (rate) {
+            0 -> "Качество новых слотов: Auto (22050→16000→11025 Гц по размеру)"
+            else -> "Качество новых слотов: $rate Гц (для всего пака; per-slot quality в редакторе переопределяет)"
+        }
+    ) { ed, d -> ed.setDefaultRate(d, rate) }
+
+    private fun waveKeyOf(s: BankDraftSlot): String? {
+        if (s.isWavetable) return null
+        val o = s.original ?: s.raw
+        return "${s.identity}|${s.kind}|${s.file}|${s.rate}|${s.srcRate}|${o?.n}|${o?.rate}"
+    }
+
+    /** Loads waveform peaks of the selected draft slot for the visual editor (off the main thread, stale-safe). */
+    fun loadDraftWave(index: Int) {
+        val d = _state.value.draft ?: return
+        val s = d.slots.getOrNull(index) ?: return
+        val key = waveKeyOf(s)
+        if (key == null) {
+            _state.update { it.copy(draftWave = null, draftWaveKey = null) }
+            return
+        }
+        if (_state.value.draftWaveKey == key && _state.value.draftWave != null) return
+        val gen = draftWaveGen.incrementAndGet()
+        draftWaveJob?.cancel()
+        _state.update { it.copy(draftWave = null, draftWaveKey = key) }
+        draftWaveJob = work.launch {
+            val res = runCatching { withContext(Dispatchers.IO) { Waveform.forSlot(s, samplesInbox) } }
+            if (draftWaveGen.get() != gen) return@launch
+            res.onSuccess { w -> _state.update { if (it.draftWaveKey == key) it.copy(draftWave = w) else it } }
+        }
+    }
+
+    /** Drags loop start/end on the waveform: frame is clamped/validated by [Waveform.moveLoop] + patchSlot. */
+    fun draftMoveLoopEdge(index: Int, edge: Int, frame: Int) = editDraft { ed, d ->
+        val s = d.slots.getOrNull(index) ?: return@editDraft d
+        val frames = Waveform.loopFrames(s, d.defaultRate)
+        val lp = Waveform.moveLoop(s.loop, edge, frame, frames) ?: return@editDraft d
+        ed.patchSlot(d, index, loop = lp)
+    }
+
+    /** Adds a slice point at fraction [frac] (0..65535) if it is valid for the slot; reports why not honestly. */
+    fun draftAddCut(index: Int, frac: Int) {
+        val d = _state.value.draft ?: return
+        val s = d.slots.getOrNull(index) ?: return
+        val n = Waveform.cutFrames(s, d.defaultRate, _state.value.draftSummary?.chosenRate ?: 0)
+        val cuts = s.cuts ?: intArrayOf(0)
+        val c = Waveform.addCut(cuts, frac.toDouble(), n)
+        if (c == null) {
+            val why = if (cuts.size >= Bank.CUT_MAX) "максимум ${Bank.CUT_MAX} срезов" else "здесь нет места для точки (срез короче ${Bank.CUT_MIN} сэмплов)"
+            _state.update { it.copy(draftError = "Точку среза добавить нельзя: $why") }
+            return
+        }
+        draftPatch(index, cuts = c)
+    }
+
+    /** Moves slice point [k] (not the first) to fraction [frac], stopped at its neighbours. */
+    fun draftMoveCut(index: Int, k: Int, frac: Int) {
+        val d = _state.value.draft ?: return
+        val s = d.slots.getOrNull(index) ?: return
+        val n = Waveform.cutFrames(s, d.defaultRate, _state.value.draftSummary?.chosenRate ?: 0)
+        val cuts = s.cuts ?: return
+        val c = Waveform.moveCut(cuts, k, frac.toDouble(), n) ?: return
+        if (c.contentEquals(cuts)) return
+        draftPatch(index, cuts = c)
+    }
+
+    /** Removes slice point [k] (not the first); the last movable one clears slices. */
+    fun draftRemoveCut(index: Int, k: Int) {
+        val d = _state.value.draft ?: return
+        val s = d.slots.getOrNull(index) ?: return
+        val cuts = s.cuts ?: return
+        val c = Waveform.removeCut(cuts, k) ?: return
+        draftPatch(index, cuts = if (c.isEmpty()) IntArray(0) else c)
+    }
+
+    /** Even slices (4/8/16) for a draft slot: generates cuts in [0..65535] within the sample's final length. */
     fun draftEvenCuts(index: Int, count: Int) {
         val d = _state.value.draft ?: return
         val s = d.slots.getOrNull(index) ?: return
+        val defaultRate = d.defaultRate
+        val chosen = _state.value.draftSummary?.chosenRate ?: 0
         val frames = when (s.kind) {
-            BankDraftSlot.Kind.KEPT -> s.original?.n ?: 0
-            BankDraftSlot.Kind.RAW -> s.raw?.n ?: 0
-            BankDraftSlot.Kind.NEW -> (s.srcFrames ?: 0L).toInt()
+            BankDraftSlot.Kind.KEPT, BankDraftSlot.Kind.RAW -> Waveform.loopFrames(s, defaultRate)
+            BankDraftSlot.Kind.NEW -> {
+                // Prefer the concrete build rate when known; otherwise the shortest allowed length so
+                // slices stay valid at every possible rate (official cutLen semantics).
+                val target = s.rate ?: defaultRate ?: chosen
+                if (target > 0) Waveform.cutFrames(s.copy(rate = target), defaultRate, chosen)
+                else Waveform.cutFrames(s, defaultRate, chosen)
+            }
         }
-        val rate = s.rate ?: s.srcRate ?: 0
-        val finalFrames = when {
-            s.kind == BankDraftSlot.Kind.NEW && rate > 0 && (s.srcRate ?: 0) > 0 && rate != s.srcRate ->
-                Bank.lengthAt(frames, s.srcRate!!, rate)
-            s.kind == BankDraftSlot.Kind.KEPT && s.original?.rate != null && rate > 0 && rate != s.original!!.rate ->
-                Bank.resampledLength(frames, s.original!!.rate!!, rate)
-            else -> frames
-        }
-        val cuts = Bank.evenCuts(count, finalFrames)
+        val cuts = Bank.evenCuts(count, frames)
         if (cuts == null) {
             _state.update { it.copy(draftError = "Сэмпл «${s.name}» слишком короткий для $count равных срезов (нужно ≥ ${count * Bank.CUT_MIN} сэмплов)") }
             return

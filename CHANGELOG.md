@@ -1,5 +1,49 @@
 # Changelog
 
+## Unreleased (feat/assistant-ui)
+
+Закрыты оставшиеся пункты списка «упрощено / отличия от сайта» Samples-таба; то, что уже было сделано
+(Make a kit, даже срезы, root→53, факты после ресэмплинга), из списка отличий убрано.
+
+- **Глобальный дефолт качества для NEW-слотов** (как селект на официальной странице Samples):
+  `BankDraft.defaultRate` + `BankDraftSummary.defaultRate`; селект в шапке черновика «Качество новых слотов»
+  — `Auto / 32000 / 22050 / 16000 / 11025 Гц` (`AssistantManager.draftSetDefaultRate` →
+  `BankDraftEditor.setDefaultRate`). Дефолт применяется ко всем NEW-слотам, у которых нет
+  per-slot override: импортированные файлы, пэды tinygroove/паков (`BankPackPolicy.apply` сохраняет дефолт
+  для APPEND/REPLACE_SELECTED/REPLACE_ALL), добавленные после выбора дефолта. Смена дефолта разом
+  переключает весь пак (сбрасывает per-slot `rate` у NEW-слотов), `Auto (0)` возвращает лестницу
+  `22050→16000→11025`. `buildCandidate` форсирует выбранный rate для NEW-слотов (`Bank.build(items, forced)`);
+  при нехватке места `tooLong` честно называет этот rate; KEPT/RAW не затрагиваются. Per-slot «Quality (rate)»
+  в редакторе слота остаётся и переопределяет дефолт. Summary: «… · новые: дефолт 16000 Гц» / «дефолт auto»;
+  `slotFacts` и предупреждение об источнике учитывают выбранный дефолт.
+- **Визуальный waveform-редактор** в редакторе слота (`Canvas`): пики сэмпла (`Waveform.peaks` — по колонкам
+  как `wave()` на сайте, `Waveform.peaksOfDouble` для NEW WAV — нормализация как `picOf`; PCM из банка/ADPCM
+  декодируется в core-хелпере `Waveform.pcmOf`/`forSlot`, с ресэмплингом через `Bank.atRateKept`), маркеры
+  loop start/end и точек cuts (evenCuts 4/8/16 остаются). Интерактив: перетаскивание краёв loop
+  (`Waveform.moveLoop` + `draftMoveLoopEdge`, валидация `patchSlot` против длины после ресэмплинга), перетаскивание
+  маркеров cuts (`Waveform.moveCut`/`cutRange` — точный порт `loom_samples.js`, остановка у соседей по `CUT_MIN`),
+  тап по волне = добавить точку (`Waveform.addCut`), кнопки «Добавить срез» (середина после последнего) и
+  «Удалить срез» (`Waveform.removeCut`); подсказки/статус, честные ошибки при невозможности точки. Кнопка
+  Play по-прежнему играет слот целиком (посрезанное воспроизведение — оставшееся отличие).
+  `Waveform` также даёт `cutFrames` (длина для валидации срезов с учётом per-slot/default/Auto rate, как `cutLen`)
+  и `loopFrames`; `draftEvenCuts` использует их. Валидация срезов в `patchSlot` теперь учитывает длину после
+  ресэмплинга KEPT/RAW.
+- **«Сбросить изменения» перечитывает банк с FM-1**: `AssistantManager.draftDiscard` делает свежий `readBank`
+  в новой `BankSession` (`BankDraftEditor(session).load()`) и пересобирает черновик из фактического состояния
+  устройства (глобальный дефолт при этом сохраняется); при недоступном устройстве (не подключено / BLE / ошибка
+  чтения) — честное сообщение «Не удалось перечитать банк с FM-1…», fallback к последнему прочитанному снимку
+  без записи на FM-1 (и явное сообщение для BLE/не подключено). Кнопка подписана «Сбросить изменения
+  (перечитать с FM-1)».
+- **README/CHANGELOG**: устаревшие пункты отличий убраны (kit maker сделан в beta.4, waveform-редактор и
+  глобальный дефолт качества сделаны здесь, сброс больше не «снимок без чтения»); оставлен короткий список
+  реальных отличий от официальной страницы Samples.
+- **Тесты**: `WaveformTest` (9) — пики/нормализация, координаты, loop drag/валидация, addCut/cutRange/moveCut/
+  removeCut, PCM/ADPCM+ресэмплинг, NEW WAV из inbox, валидация срезов после ресэмплинга;
+  `SamplesDefaultRateTest` (5) — глобальный дефолт на импорт/паки, смена дефолта и сброс override, Auto,
+  `tooLong` на форсированном rate, summary/facts, свежий `load()` после смены банка, `reset` сохраняет дефолт;
+  `AssistantUiContractTest` — контракт новых UI/Manager-точек. `SamplesParityTest` обновлён под ранний отказ
+  невалидных срезов в `patchSlot`. Итого 562 теста (`:core:jvmTest`).
+
 ## 0.8.0-beta.4 (1 January 2027)
 
 - **Samples parity with the official LOOM-8 samples page.**

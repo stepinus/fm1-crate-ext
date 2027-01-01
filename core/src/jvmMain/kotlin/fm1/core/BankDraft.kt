@@ -85,6 +85,12 @@ data class BankDraftSlot(
 data class BankDraft(
     val base: BankBase,
     val slots: List<BankDraftSlot>,
+    /**
+     * Global quality default for NEW slots (null = auto: the highest of [Bank.AUTO] that fits).
+     * Per-slot [BankDraftSlot.rate] overrides it; `setDefaultRate(rate != 0)` clears those overrides so
+     * the whole pack switches at once (the official page's global rate select).
+     */
+    val defaultRate: Int? = null,
 ) {
     val userCount: Int get() = slots.count { it.isOwn }
     val factoryCount: Int get() = slots.count { it.isFactory }
@@ -394,10 +400,50 @@ class BankDraftEditor(private val session: BankSession) {
         return addRawItems(draft, items, files)
     }
 
-    /** Resets the draft back to the base bank snapshot (official «Discard changes»); no device I/O. */
-    fun reset(draft: BankDraft): BankDraft = draftFromBase(draft.base)
+    /** Resets the draft back to the base bank snapshot (official «Discard changes» on the snapshot); no device I/O. */
+    fun reset(draft: BankDraft): BankDraft = draftFromBase(draft.base, draft.defaultRate)
 
-    private fun draftFromBase(base: BankBase): BankDraft {
+    /**
+     * Global quality for NEW slots (official page select: Auto / 32000 / 22050 / 16000 / 11025).
+     * `rate = 0` is Auto (null); a concrete rate is applied to every NEW slot at once by clearing
+     * per-slot overrides (`BankDraftSlot.rate = null`), so imported and generated pads follow it;
+     * per-slot quality in the editor still overrides it afterwards.
+     */
+    fun setDefaultRate(draft: BankDraft, rate: Int): BankDraft {
+        val r: Int? = when {
+            rate == 0 -> null
+            rate in Bank.RATES.toList() -> rate
+            else -> throw BankError("rate must be 0 (auto: ${Bank.AUTO.joinToString("/")}) or one of ${Bank.RATES.joinToString("/")}")
+        }
+        val slots = draft.slots.map { s ->
+            if (s.kind == BankDraftSlot.Kind.NEW && s.rate != null) s.copy(rate = null) else s
+        }
+        return draft.copy(slots = slots, defaultRate = r)
+    }
+
+    /**
+     * Frames of a NEW slot in its own coordinate system after a global/per-slot target rate:
+     * source WAV frames when no target differs, otherwise the resampled length (Bank.lengthAt for
+     * source resampling in build/atRate). KEPT/RAW return their post-resample frames.
+     */
+    fun slotFrames(s: BankDraftSlot, defaultRate: Int? = null): Int {
+        if (s.kind == BankDraftSlot.Kind.NEW) {
+            val srcFrames = (s.srcFrames ?: 0L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+            val srcRate = s.srcRate ?: 0
+            val target = s.rate ?: defaultRate ?: 0
+            return if (srcRate > 0 && target > 0 && target != srcRate) Bank.lengthAt(srcFrames, srcRate, target) else srcFrames
+        }
+        val o = when (s.kind) {
+            BankDraftSlot.Kind.KEPT -> s.original
+            BankDraftSlot.Kind.RAW -> s.raw
+            else -> null
+        }
+        val srcFrames = if (o == null) 0 else if (o.adpcm.isNotEmpty()) o.n else (o.samples?.size ?: o.n)
+        val rate = s.rate ?: o?.rate
+        return if (o?.rate != null && rate != null && rate != o.rate) Bank.resampledLength(srcFrames, o.rate, rate) else srcFrames
+    }
+
+    private fun draftFromBase(base: BankBase, defaultRate: Int? = null): BankDraft {
         val slots = base.items.mapIndexed { i, it ->
             BankDraftSlot(
                 kind = BankDraftSlot.Kind.KEPT,
@@ -413,7 +459,7 @@ class BankDraftEditor(private val session: BankSession) {
                 rootSet = true,
             )
         }
-        return BankDraft(base, slots)
+        return BankDraft(base, slots, defaultRate = defaultRate)
     }
 
     /**
@@ -569,11 +615,12 @@ class BankDraftEditor(private val session: BankSession) {
         }
         var c = s.cuts
         if (cuts != null) {
-            validateCuts(cuts, when (s.kind) {
-                BankDraftSlot.Kind.KEPT -> orig
-                BankDraftSlot.Kind.RAW -> s.raw
+            val knownFrames = when (s.kind) {
+                BankDraftSlot.Kind.KEPT -> keptFrames(orig, r)
+                BankDraftSlot.Kind.RAW -> keptFrames(s.raw, r)
                 BankDraftSlot.Kind.NEW -> null
-            })
+            }
+            validateCuts(cuts, knownFrames)
             c = cuts.takeIf { it.isNotEmpty() }
         }
         val out = draft.slots.toMutableList()
@@ -610,13 +657,18 @@ class BankDraftEditor(private val session: BankSession) {
             )
         }
         val items = draft.slots.map { slotToItem(it) }
+        // Global default quality applies to NEW slots without a per-slot override. When no NEW slot
+        // follows the default, pass null so the official AUTO ladder (22050→16000→11025) stays in charge.
+        val useDefault = draft.defaultRate != null && draft.slots.any { it.kind == BankDraftSlot.Kind.NEW && it.rate == null }
+        val forced = if (useDefault) draft.defaultRate else null
         val built = try {
-            Bank.build(items, null)
+            Bank.build(items, forced)
         } catch (e: Bank.TooLong) {
-            val est = estimateBytes(items)
+            val fallbackRate = forced ?: Bank.AUTO.last()
+            val est = estimateBytes(items, fallbackRate)
             return BankDraftBuild(
                 items = items, userCount = own, factoryCount = fac, slotCount = items.size,
-                dataBytes = est, freeBytes = max(0, Bank.freeBytes(est)), chosenRate = Bank.AUTO.last(),
+                dataBytes = est, freeBytes = max(0, Bank.freeBytes(est)), chosenRate = fallbackRate,
                 changed = !diff.isEmpty, diff = diff, image = null, tooLong = e.message ?: "too long",
             )
         } catch (e: BankError) {
@@ -740,14 +792,14 @@ class BankDraftEditor(private val session: BankSession) {
         if (maxFrames != null && le > maxFrames) throw BankError("loop $ls..$le is outside 0..$maxFrames samples")
     }
 
-    private fun validateCuts(cuts: IntArray?, knownFrames: BankItem?) {
+    private fun validateCuts(cuts: IntArray?, knownFrames: Long?) {
         if (cuts == null || cuts.isEmpty()) return
         if (cuts.size < 2 || cuts.size > Bank.CUT_MAX)
             throw BankError("slices: 2..${Bank.CUT_MAX} points required, got ${cuts.size}")
         if (cuts[0] != 0) throw BankError("slices must start with 0")
         if (cuts.any { it !in 0..65535 }) throw BankError("slice points must be 0..65535")
-        if (knownFrames != null && !Bank.cutsValid(cuts, knownFrames.n))
-            throw BankError("slices: a slice is too short or not valid for ${knownFrames.n} samples")
+        if (knownFrames != null && !Bank.cutsValid(cuts, knownFrames.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()))
+            throw BankError("slices: a slice is too short or not valid for $knownFrames samples")
     }
 
     private fun slotToItem(s: BankDraftSlot): BankItem = when (s.kind) {
@@ -818,8 +870,8 @@ class BankDraftEditor(private val session: BankSession) {
         return o.copy(name = nm, root = s.root, bars = s.bars, loop = lp, rate = r, cuts = c, flags = o.flags)
     }
 
-    private fun estimateBytes(items: List<BankItem>): Int {
-        val r = Bank.AUTO.last()
+    private fun estimateBytes(items: List<BankItem>, rate: Int = Bank.AUTO.last()): Int {
+        val r = rate
         return items.sumOf { it0 ->
             val len = when {
                 Bank.isWt(it0) -> it0.adpcm.size
