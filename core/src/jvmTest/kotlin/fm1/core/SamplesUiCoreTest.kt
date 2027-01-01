@@ -227,6 +227,59 @@ class SamplesUiCoreTest {
         assertEquals(48000, BankDraftUi.slotFacts(autoSlot).rateHz)
     }
 
+    private fun sowtAiff(bits: Int, value: Int): ByteArray {
+        val bps = bits / 8
+        val u = if (bits == 24) value * 256 else value * 65536
+        val data = ByteArray(bps)
+        for (k in 0 until bps) data[k] = ((u shr (8 * k)) and 255).toByte()
+        val out = ByteArrayOutputStream()
+        fun s(x: String) { out.write(x.toByteArray(Charsets.US_ASCII)) }
+        fun u32(v: Int) { out.write((v shr 24) and 255); out.write((v shr 16) and 255); out.write((v shr 8) and 255); out.write(v and 255) }
+        fun u16(v: Int) { out.write((v shr 8) and 255); out.write(v and 255) }
+        fun chunk(id: String, body: ByteArray) { s(id); u32(body.size); out.write(body); if (body.size and 1 == 1) out.write(0) }
+        s("FORM"); u32(4 + 31 + (8 + 8 + data.size)); s("AIFC")
+        val comm = ByteArrayOutputStream()
+        comm.write(0); comm.write(1); comm.write(0); comm.write(0); comm.write(0); comm.write(1) // 1 channel, 1 frame
+        comm.write(0); comm.write(bits) // bits
+        comm.write(byteArrayOf(0x40, 0x0B, 0xFA.toByte(), 0, 0, 0, 0, 0, 0, 0)) // 8000 Hz
+        comm.write("sowt".toByteArray(Charsets.US_ASCII)); comm.write(0)
+        chunk("COMM", comm.toByteArray())
+        val ssnd = ByteArray(8 + data.size); data.copyInto(ssnd, 8)
+        chunk("SSND", ssnd)
+        return out.toByteArray()
+    }
+
+    @Test
+    fun aifcSowt24And32BitDecodeExactValues() {
+        for (bits in listOf(24, 32)) {
+            val w = Bank.readWav(SampleFormats.aiffToWav(sowtAiff(bits, 8000)))
+            assertEquals(1, w.x.size, "sowt $bits-bit frame count")
+            assertEquals(8000.0 / 32768.0, w.x[0], 1e-4, "sowt $bits-bit 8000 → 8000")
+            val neg = Bank.readWav(SampleFormats.aiffToWav(sowtAiff(bits, -8000)))
+            assertEquals(-8000.0 / 32768.0, neg.x[0], 1e-4, "sowt $bits-bit -8000 → -8000")
+        }
+    }
+
+    @Test
+    fun slotFactsRawAfterResamplingFollowsResult() {
+        val rawItem = Bank.BankItem(
+            name = "lead", samples = IntArray(1000) { (8000 * sin(2 * PI * 330 * it / 22050)).roundToInt() },
+            root = 60, bars = 2, rate = 22050,
+        )
+        val slot = BankDraftSlot(kind = BankDraftSlot.Kind.RAW, name = "lead", root = 60, bars = 2, raw = rawItem)
+        val f0 = BankDraftUi.slotFacts(slot)
+        assertEquals(22050, f0.rateHz)
+        assertEquals(1000, f0.frames)
+        val patched = slot.copy(rate = 11025)
+        val f1 = BankDraftUi.slotFacts(patched)
+        val len = Bank.resampledLength(1000, 22050, 11025)
+        assertEquals(11025, f1.rateHz)
+        assertEquals(len, f1.frames, "RAW facts use the resampled frame count at the patched rate")
+        assertEquals(len / 11025.0, f1.seconds, 1e-9)
+        assertEquals(Bank.sampleBytes(len, 0), f1.bytes)
+        assertEquals(((2 * 4 * 60.0) / (len / 11025.0)).toInt(), f1.bpm)
+    }
+
     @Test
     fun slotFactsForKeptReflectCurrentDraftPatchNotOriginal() = runBlocking {
         val baseItem = item("orig", frames = 22050) // 1.0 s at 22050 Hz, bars = 0
@@ -239,11 +292,12 @@ class SamplesUiCoreTest {
         val slot = patched.slots[0]
         assertEquals("renamed", slot.name)
         val f = BankDraftUi.slotFacts(slot)
+        val resampledFrames = Bank.resampledLength(22050, 22050, 16000)
         assertEquals(16000, f.rateHz, "rate comes from the current draft slot")
-        assertEquals(22050, f.frames, "KEPT audio frames stay the original audio")
-        assertEquals(22050.0 / 16000.0, f.seconds, 1e-9, "seconds reflect the patched rate, not the original 22050 Hz")
-        assertEquals(Bank.sampleBytes(22050, 0), f.bytes)
-        assertEquals(((2 * 4 * 60.0) / f.seconds).toInt(), f.bpm, "BPM reflects the patched bars=2 and rate")
+        assertEquals(resampledFrames, f.frames, "KEPT quality change really resamples the audio (atRateKept), so frames follow the new rate")
+        assertEquals(1.0, f.seconds, 1e-9, "seconds use the resampled frames at the patched rate, not the original 22050 frames")
+        assertEquals(Bank.sampleBytes(resampledFrames, 0), f.bytes, "bytes follow the resampled frame count")
+        assertEquals(((2 * 4 * 60.0) / f.seconds).toInt(), f.bpm, "BPM reflects the patched bars=2 and resampled duration")
         // Original (unpatched) facts differ, proving the draft values are used.
         val origFacts = BankDraftUi.slotFacts(loaded.slots[0])
         assertEquals(22050, origFacts.rateHz)

@@ -6,6 +6,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -264,7 +265,7 @@ class KitProtocolTest {
         assertEquals(11, layout.samples.indexOf("vinyl"))
         assertEquals(17, layout.samples.size)
 
-        // keysFrom: model key → MODEL, s<nfact → FACTORY, s>=nfact → USER slot object or LOST.
+        // keysFrom: model key → MODEL, s<nfact → FACTORY, s>=nfact → USER slot identity or LOST.
         val base = KitImage.of(layout.kits[0].img, layout)
             .withKeyModel(0, 4)
             .withKeySample(1, 12)   // classic (breaks row 12)
@@ -275,12 +276,12 @@ class KitProtocolTest {
         assertEquals(KitKeyChoice.model(4), keys[0])
         assertEquals(KitKeyChoice.factory(12), keys[1])
         assertEquals(KitKeyChoice.Kind.USER, keys[2].kind)
-        assertSame(slots[1], keys[2].userSlot)
+        assertEquals(slots[1].identity, keys[2].slotId)
         assertEquals(KitKeyChoice.Kind.USER, keys[4].kind)
-        assertSame(slots[3], keys[4].userSlot)
+        assertEquals(slots[3].identity, keys[4].slotId)
         assertEquals(KitKeyChoice.lost(23), keys[5])
-        // factory slots / wavetables are never picked as user samples
-        assertTrue(keys.none { it.kind == KitKeyChoice.Kind.USER && (it.userSlot === slots[0] || it.userSlot === slots[2]) })
+        // factory slots / wavetables are never picked as user samples (they have no USER key)
+        assertTrue(keys.none { it.kind == KitKeyChoice.Kind.USER && (it.slotId == slots[0].identity || it.slotId == slots[2].identity) })
         // the dev is only here to keep FakeBankDevice compiled in this test source set? (not used for mapping)
         assertEquals("LOOM-8 0.20.1", dev.bankName)
     }
@@ -291,7 +292,7 @@ class KitProtocolTest {
         // Base: key0 model kick (unchanged), key1 user a, key2 user b.
         val start = base.withKeySample(1, 17).withKeySample(2, 18)
         val keys = KitMaker.keysFrom(layout, start, slots1)
-        assertSame(slots1[1], keys[1].userSlot)
+        assertEquals(slots1[1].identity, keys[1].slotId)
         // Reorder the draft: b moves before a (like the page's move ▲), factory slot removed.
         val moved = listOf(slots1[2], slots1[1])
         // key0 changed → model 6 (string); key1 (a) is now at user position 1 (17+1=18); key2 (b) unchanged, 17.
@@ -346,7 +347,7 @@ class KitProtocolTest {
             .withKeyModel(0, 2)
             .withKeySample(1, 17)
         val keys = KitMaker.keysFrom(layout, baseKit, startSlots)
-        assertSame(a, keys[1].userSlot)
+        assertEquals(a.identity, keys[1].slotId)
         var slotsAtPut: List<BankDraftSlot> = emptyList()
         val saver = KitSaver(
             layout = layout,
@@ -371,9 +372,11 @@ class KitProtocolTest {
         assertEquals(listOf("put", "get"), events)
         assertEquals("No bank", res2.readback!!.name)
         assertTrue(!res2.bankCommitted)
-        // A key whose user sample left the bank aborts before any request.
+        // A key whose user sample left the bank aborts BEFORE commitBank or any request: validation first.
+        events.clear()
         val lostSaver = KitSaver(layout, commitBank = { events.add("bank") }, put = { _, _ -> events.add("put"); 0 })
-        assertFailsWith<KitError> { lostSaver.save(baseKit, "Lost", keys, emptySet(), listOf(fac), slot = 0, hasBankChanges = false) }
+        assertFailsWith<KitError> { lostSaver.save(baseKit, "Lost", keys, emptySet(), listOf(fac), slot = 0, hasBankChanges = true) }
+        assertTrue(events.isEmpty(), "kit validation error must NOT commit the bank or PUT")
         // slot outside K1..K8 is refused before anything is written.
         assertFailsWith<KitError> { lostSaver.save(baseKit, "Slot", keys, emptySet(), startSlots, slot = 8, hasBankChanges = false) }
         // rc != 0 from KIT_PUT is returned and no readback is requested.
@@ -383,6 +386,19 @@ class KitProtocolTest {
         assertEquals(5, resRc.rc)
         assertNull(resRc.readback)
         assertTrue(events.isEmpty())
+    }
+
+    @Test fun kitSaverValidatesImageBeforeCommittingBank() = runBlocking {
+        val slots = listOf(slot("a"))
+        val base = KitImage.of(layout.kits[0].img, layout).withKeySample(1, 17)
+        val keys = KitMaker.keysFrom(layout, base, slots)
+        val events = ArrayList<String>()
+        val saver = KitSaver(layout, commitBank = { events.add("bank") }, put = { _, _ -> events.add("put"); 0 })
+        // User sample disappeared → kitImage throws; the changed bank must not be committed.
+        assertFailsWith<KitError> {
+            saver.save(base, "Kit", keys, emptySet(), emptyList(), slot = 0, hasBankChanges = true)
+        }
+        assertTrue(events.isEmpty(), "validation error must happen before commitBank and KIT_PUT")
     }
 
     @Test fun kitSaveFlowThroughRealBankCommitChangesNumbers() = runBlocking {
@@ -398,32 +414,39 @@ class KitProtocolTest {
         val draft2 = ed.removeSlot(draft, 0) // only "b" stays → own index 0
         assertEquals(listOf("b"), draft2.slots.map { it.name })
         val baseKit = KitImage.of(layout.kits[0].img, layout).withKeySample(1, 18) // was user b (18)
-        val keys = KitMaker.keysFrom(layout, baseKit, draft.slots) // userSlot = draft.slots[1] ("b")
-        assertSame(draft.slots[1], keys[1].userSlot)
-        // The kept slot instance survives the removal (draft2.slots[0] is the same object as draft.slots[1]).
-        assertSame(draft.slots[1], draft2.slots[0])
+        val keys = KitMaker.keysFrom(layout, baseKit, draft.slots) // USER slotId = identity of draft.slots[1] ("b")
+        assertEquals(draft.slots[1].identity, keys[1].slotId)
+        // The kept slot identity survives the removal (removeSlot moves the same object; origIndex 1).
+        assertEquals(draft.slots[1].identity, draft2.slots[0].identity)
+        // Stale identity scenario: the picked USER choice is kept while its slot is patched (name/root) —
+        // patchSlot returns a copy, so the reference would go stale; identity matching still resolves it.
+        val patched = ed.patchSlot(draft2, 0, name = "bee", root = 52)
+        assertNotSame(draft2.slots[0], patched.slots[0])
+        assertEquals(draft2.slots[0].identity, patched.slots[0].identity)
+        assertEquals(17, KitMaker.sampleNumber(layout, patched.slots, keys[1].slotId), "patched copy still maps to sample 17")
         val events = ArrayList<String>()
         val kitClient = KitClient(dev, layout)
         val saver = KitSaver(
             layout = layout,
             commitBank = {
                 events.add("bank")
-                val plan = session.withBankSession { ed.planFromDraft(draft2) }
+                val plan = session.withBankSession { ed.planFromDraft(patched) }
                 val out = session.withBankSession { session.commit(plan.planId, confirm = true) }
                 assertTrue(out.contains("\"ok\":true"), "bank commit ok: $out")
             },
             put = { slot, img -> events.add("kit"); kitClient.kitPut(slot, img) },
             readback = { slot -> kitClient.kitGet(slot) },
         )
-        val res = saver.save(baseKit, "After", listOf(KitKeyChoice.model(0), keys[1], keys[2], keys[3], keys[4], keys[5], keys[6], keys[7], keys[8], keys[9], keys[10]), emptySet(), draft2.slots, slot = 3, hasBankChanges = true)
+        val res = saver.save(baseKit, "After", listOf(KitKeyChoice.model(0), keys[1], keys[2], keys[3], keys[4], keys[5], keys[6], keys[7], keys[8], keys[9], keys[10]), emptySet(), patched.slots, slot = 3, hasBankChanges = true)
         assertEquals(listOf("bank", "kit"), events)
         assertEquals(0, res.rc)
         assertEquals(17, res.image.keyOf(1).k[0], "b moved to own index 0 after the bank commit → sample 17")
         assertEquals(17, res.readback!!.keyOf(1).k[0])
         assertEquals("After", res.readback!!.name)
-        // the fake FM-1's bank now really has one slot "b"
+        // the fake FM-1's bank now has the patched one slot "bee" (name/root applied) with sample 17
         val after = session.withBankSession { ed.load() }
-        assertEquals(listOf("b"), after.slots.map { it.name })
+        assertEquals(listOf("bee"), after.slots.map { it.name })
+        assertEquals(52, after.slots[0].root)
         assertEquals("After", kitClient.kitNames()[3])
     }
 }

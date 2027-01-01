@@ -39,17 +39,22 @@ class KitUiContractTest {
         assertTrue(screen.contains("Сохранить кит") && screen.contains("kitSave()"), "save button calls kitSave()")
         assertTrue(screen.contains("kitRefresh()") && screen.contains("kitSetFrom") && screen.contains("kitSetName"))
         assertTrue(screen.contains("kitSetKeyModel") && screen.contains("kitSetKeyFactory") && screen.contains("kitSetKeyUser") && screen.contains("kitSetSlot"))
-        assertTrue(screen.contains("KIT_NAMES") && screen.contains("kitGet") || screen.contains("kitRefresh"), "kit names/get wired")
+        assertTrue((screen.contains("KIT_NAMES") && screen.contains("kitGet")) || screen.contains("kitRefresh"), "kit names/get wired")
         assertTrue(screen.contains("Readback: "), "readback shown")
         assertTrue(screen.contains("Изменения банка будут записаны ПЕРВЫМИ"), "UI warns that the bank commits first")
         // state lives in the manager, not in remember
         assertTrue(screen.contains("st.kitLayout") && screen.contains("st.kitKeys") && screen.contains("st.kitName") && screen.contains("st.kitSlot"))
         assertFalse(Regex("""remember\s*\{[^}]*\bkit(Name|Keys|Layout|Slot|Base)\b""").containsMatchIn(screen), "no kit state in remember")
-        assertTrue(manager.contains("val kitLayout: KitLayout? = null") && manager.contains("val kitKeys: List<KitKeyChoice>") &&
-            manager.contains("val kitName: String = \"My kit\"") && manager.contains("val kitKeys: List<KitKeyChoice>") &&
-            manager.contains("val kitSlot: Int = 0"), "kit state fields in AssistantUiState")
+        assertTrue(
+            manager.contains("val kitLayout: KitLayout? = null") &&
+                manager.contains("val kitKeys: List<KitKeyChoice>") &&
+                manager.contains("val kitName: String = \"My kit\"") &&
+                manager.contains("val kitSlot: Int = 0"),
+            "kit state fields in AssistantUiState",
+        )
 
-        // Manager: kitdata.json from assets; KIT_NAMES/KIT_GET via KitClient; KitSaver; commit BEFORE kitPut.
+        // Manager: kitdata.json from assets; KIT_NAMES/KIT_GET via KitClient; KitSaver validates first,
+        // then commits the changed bank BEFORE kitPut.
         assertTrue(manager.contains("assets.open(\"samples/kitdata.json\")"), "kitdata.json loaded from assets")
         assertTrue(manager.contains("KitLayout.parse("), "layout parsed from kitdata.json")
         assertTrue(manager.contains("KitClient(controller, layout).kitNames()"), "KIT_NAMES read")

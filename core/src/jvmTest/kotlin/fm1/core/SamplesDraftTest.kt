@@ -403,6 +403,44 @@ class SamplesDraftTest {
     }
 
     @Test
+    fun newSlotAutoRoot53OnlyWhenRootNotExplicitAndBarsZeroRestores() = runBlocking {
+        wavFile("loopx.wav")
+        val dev = FakeBankDevice(image = Bank.userBank(listOf(sampleItem("base"))))
+        val (s, ed) = editor(dev)
+        val d0 = s.withBankSession { ed.load() }
+        val d1 = ed.addFiles(d0, listOf("loopx.wav"))
+        val nameRoot = Bank.noteFromName(d1.slots[1].name)
+        assertEquals(nameRoot, d1.slots[1].root)
+        val d2 = ed.patchSlot(d1, 1, bars = 2)
+        assertEquals(53, d2.slots[1].root, "NEW slot with bars>0 and no explicit root → 53")
+        val d3 = ed.patchSlot(d2, 1, bars = 0)
+        assertEquals(nameRoot, d3.slots[1].root, "bars back to 0 restores name-derived root")
+        val d4 = ed.patchSlot(d2, 1, root = 36, bars = 2)
+        assertEquals(36, d4.slots[1].root)
+        val d5 = ed.patchSlot(d4, 1, bars = 0)
+        assertEquals(36, d5.slots[1].root, "explicit root survives bars→0")
+        // KEPT root is never auto-changed by bars.
+        val dk = ed.patchSlot(d0, 0, bars = 2)
+        assertEquals(60, dk.slots[0].root)
+    }
+
+    @Test
+    fun batchAddFittingAddsWhatFitsAndReportsPerFileErrors() = runBlocking {
+        wavFile("fitA.wav", frames = 400)
+        wavFile("fitB.wav", frames = 400)
+        val many = List(Bank.BANK_N - 1) { sampleItem("s$it", frames = 300) }
+        val dev = FakeBankDevice(image = Bank.userBank(many))
+        val (s, ed) = editor(dev)
+        val d0 = s.withBankSession { ed.load() }
+        val res = ed.addFilesFitting(d0, listOf("missing.wav", "fitA.wav", "fitB.wav"))
+        assertEquals(listOf("fitA.wav"), res.added, "one free slot → first valid file fits")
+        assertEquals(2, res.errors.size, "missing + overflow are reported per file")
+        assertTrue(res.errors.any { it.contains("missing.wav") }, res.errors.toString())
+        assertTrue(res.errors.any { it.contains("fitB.wav") && it.contains("лимит слотов") }, res.errors.toString())
+        assertEquals(Bank.BANK_N, res.draft.userCount)
+    }
+
+    @Test
     fun planFromDraftRefusesWhenBankChangedSinceLoad() = runBlocking {
         val base = listOf(sampleItem("one", frames = 400))
         val dev = FakeBankDevice(image = Bank.userBank(base))

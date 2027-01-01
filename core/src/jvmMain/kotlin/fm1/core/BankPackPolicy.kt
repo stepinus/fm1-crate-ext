@@ -98,7 +98,11 @@ object BankDraftUi {
                 return BankSlotFacts(seconds, rate, bytes, bpm, frames)
             }
             val rate = s.rate ?: o.rate ?: Bank.WT_RATE
-            val frames = o.n
+            // Real resampling (keptItem/rawItem -> Bank.atRateKept) changes the frame count: use the
+            // resulting length at the patched rate, not the original item's n.
+            val srcFrames = if (o.adpcm.isNotEmpty()) o.n else (o.samples?.size ?: o.n)
+            val resampled = o.rate != null && rate != o.rate
+            val frames = if (resampled) Bank.resampledLength(srcFrames, o.rate!!, rate) else srcFrames
             val bytes = Bank.sampleBytes(frames, (s.cuts ?: o.cuts)?.size ?: 0)
             val seconds = if (rate > 0) frames.toDouble() / rate else 0.0
             val bpm = if (s.bars > 0 && seconds > 0.0) ((s.bars * 4 * 60.0) / seconds).toInt() else null

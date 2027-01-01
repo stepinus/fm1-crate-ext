@@ -326,6 +326,7 @@ fun SamplesScreen(vm: CrateViewModel) {
             if (selIdx != null && selSlot != null) {
                 var eName by remember(selSlot) { mutableStateOf(selSlot.name) }
                 var eRoot by remember(selSlot) { mutableStateOf(selSlot.root.toString()) }
+                var rootSet by remember(selSlot) { mutableStateOf(false) }
                 var eBars by remember(selSlot) { mutableStateOf(selSlot.bars.toString()) }
                 var eLoopStart by remember(selSlot) { mutableStateOf(selSlot.loop?.getOrNull(0)?.toString() ?: "") }
                 var eLoopEnd by remember(selSlot) { mutableStateOf(selSlot.loop?.getOrNull(1)?.toString() ?: "") }
@@ -351,7 +352,7 @@ fun SamplesScreen(vm: CrateViewModel) {
                         if (!wt) {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 OutlinedTextField(
-                                    eRoot, { eRoot = it.filter { c -> c.isDigit() }.take(3) },
+                                    eRoot, { eRoot = it.filter { c -> c.isDigit() }.take(3); rootSet = true },
                                     Modifier.weight(1f), singleLine = true, shape = RoundedCornerShape(16.dp),
                                     label = { Text("Root (0..127)") },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -436,7 +437,7 @@ fun SamplesScreen(vm: CrateViewModel) {
                                         vm.assistant.draftPatch(
                                             selIdx,
                                             name = if (eName != selSlot.name) eName else null,
-                                            root = rootV, bars = barsV, rate = if (wt) null else eRate,
+                                            root = if (rootSet) rootV else null, bars = barsV, rate = if (wt) null else eRate,
                                             loop = loopArr, cuts = cutsArr,
                                         )
                                     }
@@ -797,7 +798,7 @@ fun SamplesScreen(vm: CrateViewModel) {
                     val curValue = when (ch?.kind) {
                         KitKeyChoice.Kind.MODEL -> "m${ch.model}"
                         KitKeyChoice.Kind.FACTORY -> "f${ch.factory}"
-                        KitKeyChoice.Kind.USER -> slotList.indexOfFirst { it === ch.userSlot }.takeIf { it >= 0 }?.let { "u$it" } ?: "lost"
+                        KitKeyChoice.Kind.USER -> slotList.indexOfFirst { it.identity == ch.slotId }.takeIf { it >= 0 }?.let { "u$it" } ?: "lost"
                         KitKeyChoice.Kind.LOST -> "lost"
                         null -> ""
                     }

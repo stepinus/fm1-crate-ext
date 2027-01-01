@@ -1363,18 +1363,37 @@ class AssistantManager(
         _state.update { it.copy(draftError = null, draftNotice = null) }
         work.launch {
             try {
+                val errors = ArrayList<String>()
                 val names = withContext(Dispatchers.IO) {
-                    uris.mapNotNull { uri ->
-                        runCatching { SampleImport.importToInbox(app, uri, samplesInbox).name }.getOrNull()
+                    uris.mapIndexedNotNull { idx, uri ->
+                        val label = SampleImport.displayName(app, uri) ?: "файл ${idx + 1}"
+                        runCatching { SampleImport.importToInbox(app, uri, samplesInbox).name }
+                            .onFailure { e -> errors.add("$label: ${(e.message ?: e::class.simpleName ?: "ошибка импорта").take(140)}") }
+                            .getOrNull()
                     }
                 }
                 refreshStaged()
-                if (names.isEmpty()) throw IllegalArgumentException("ни один файл не импортирован")
-                editDraft(notice = "Добавлено сэмплов: ${names.size} (${names.joinToString()})") { ed, d -> ed.addFiles(d, names) }
+                if (names.isEmpty()) {
+                    val detail = if (errors.isEmpty()) "" else " — ${errors.joinToString("; ")}"
+                    throw IllegalArgumentException("ни один файл не импортирован$detail")
+                }
+                val ed = BankDraftEditor(draftSession())
+                val res = ed.addFilesFitting(_state.value.draft ?: throw IllegalArgumentException("Сначала прочитай банк с FM-1"), names)
+                if (res.added.isNotEmpty()) setDraft(res.draft)
+                val allErrors = errors + res.errors
+                val addedText = if (res.added.isEmpty()) "Ни один сэмпл не добавлен"
+                    else "Добавлено сэмплов: ${res.added.size} (${res.added.joinToString()})"
+                val errText = if (allErrors.isEmpty()) null else "Не добавлены: ${allErrors.joinToString("; ")}".take(400)
+                _state.update {
+                    it.copy(
+                        draftNotice = if (res.added.isEmpty()) null else addedText.take(400),
+                        draftError = if (errText != null) errText else if (res.added.isEmpty()) "$addedText".take(400) else null,
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                _state.update { it.copy(draftError = "Не удалось импортировать сэмплы: ${(e.message ?: e::class.simpleName ?: "ошибка").take(250)}") }
+                _state.update { it.copy(draftError = "Не удалось импортировать сэмплы: ${(e.message ?: e::class.simpleName ?: "ошибка").take(350)}") }
             }
         }
     }
@@ -1385,18 +1404,37 @@ class AssistantManager(
         _state.update { it.copy(draftError = null, draftNotice = null) }
         work.launch {
             try {
+                val errors = ArrayList<String>()
                 val names = withContext(Dispatchers.IO) {
-                    uris.mapNotNull { uri ->
-                        runCatching { SampleImport.importToInbox(app, uri, samplesInbox).name }.getOrNull()
+                    uris.mapIndexedNotNull { idx, uri ->
+                        val label = SampleImport.displayName(app, uri) ?: "файл ${idx + 1}"
+                        runCatching { SampleImport.importToInbox(app, uri, samplesInbox).name }
+                            .onFailure { e -> errors.add("$label: ${(e.message ?: e::class.simpleName ?: "ошибка импорта").take(140)}") }
+                            .getOrNull()
                     }
                 }
                 refreshStaged()
-                if (names.isEmpty()) throw IllegalArgumentException("ни один файл не импортирован")
-                editDraft(notice = "Добавлено wavetables: ${names.size}") { ed, d -> ed.addWavetables(d, names) }
+                if (names.isEmpty()) {
+                    val detail = if (errors.isEmpty()) "" else " — ${errors.joinToString("; ")}"
+                    throw IllegalArgumentException("ни один файл не импортирован$detail")
+                }
+                val ed = BankDraftEditor(draftSession())
+                val res = ed.addWavetablesFitting(_state.value.draft ?: throw IllegalArgumentException("Сначала прочитай банк с FM-1"), names)
+                if (res.added.isNotEmpty()) setDraft(res.draft)
+                val allErrors = errors + res.errors
+                val addedText = if (res.added.isEmpty()) "Ни одна wavetable не добавлена"
+                    else "Добавлено wavetables: ${res.added.size}"
+                val errText = if (allErrors.isEmpty()) null else "Не добавлены: ${allErrors.joinToString("; ")}".take(400)
+                _state.update {
+                    it.copy(
+                        draftNotice = if (res.added.isEmpty()) null else addedText.take(400),
+                        draftError = if (errText != null) errText else if (res.added.isEmpty()) addedText.take(400) else null,
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                _state.update { it.copy(draftError = "Не удалось добавить wavetable: ${(e.message ?: e::class.simpleName ?: "ошибка").take(250)}") }
+                _state.update { it.copy(draftError = "Не удалось добавить wavetable: ${(e.message ?: e::class.simpleName ?: "ошибка").take(350)}") }
             }
         }
     }
@@ -1811,12 +1849,13 @@ class AssistantManager(
             }
             KitKeyChoice.Kind.USER -> {
                 val slots = st.draft?.slots ?: emptyList()
-                val pos = KitMaker.sampleNumber(layout, slots, ch.userSlot)
+                val slot = slots.firstOrNull { it.identity == ch.slotId }
+                val pos = KitMaker.sampleNumber(layout, slots, ch.slotId)
                 val userNo = if (pos >= 0) pos - layout.nfact + 1 else -1
                 when {
-                    pos < 0 -> "сэмпла больше нет в списке — выбери другой звук" to true
-                    ch.userSlot?.file != null -> "${ch.userSlot?.name.orEmpty()}: user $userNo (новый — уйдёт с банком)" to false
-                    else -> "${ch.userSlot?.name.orEmpty()}: user $userNo" to false
+                    pos < 0 || slot == null -> "сэмпла больше нет в списке — выбери другой звук" to true
+                    slot.file != null -> "${slot.name}: user $userNo (новый — уйдёт с банком)" to false
+                    else -> "${slot.name}: user $userNo" to false
                 }
             }
             KitKeyChoice.Kind.LOST -> {
@@ -1827,9 +1866,10 @@ class AssistantManager(
     }
 
     /**
-     * «Сохранить кит»: if the bank draft changed, the whole bank is committed FIRST (plan + confirm through
-     * [BankSession]; user sample numbers follow the new order), then KIT_PUT writes the kit and KIT_GET reads
-     * it back; KIT_NAMES refreshes K1..K8. State lives here, the UI only calls this.
+     * «Сохранить кит»: the kit image is built from the draft order and validated first; if the bank draft
+     * changed it is then committed (plan + confirm through [BankSession]; user sample numbers follow the new
+     * order), KIT_PUT writes the kit and KIT_GET reads it back; KIT_NAMES refreshes K1..K8. A validation
+     * error never writes the bank. State lives here, the UI only calls this.
      */
     fun kitSave() {
         val st = _state.value

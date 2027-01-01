@@ -6,8 +6,9 @@
   - **RAW slots** in the bank draft: `BankDraftSlot.Kind.RAW` carries a ready `BankItem` (adpcm/ckb/n/flags/rate/
     root/bars/loop/cuts) kept byte-for-byte on build; the 13-item factory set and 4 breaks are stored as-is.
   - **«Добавить сэмплы»**: SAF multi-file pick (`OpenMultipleDocuments`) → `SampleImport` → `BankDraftEditor.addFiles`,
-    list/queue of staged files in the Samples tab. New **AIFF/AIFC decoder** (`SampleFormats.kt`): PCM 8/16/24/32,
-    mono/stereo, `sowt` little-endian → 16-bit WAV.
+    list/queue of staged files in the Samples tab; batch adds what fits the 32-slot limit and returns per-file
+    errors (`addFilesFitting`/`addWavetablesFitting`) instead of silently dropping files. New **AIFF/AIFC decoder**
+    (`SampleFormats.kt`): PCM 8/16/24/32, mono/stereo, `sowt` little-endian (incl. 24/32-bit, exact 8000→8000) → 16-bit WAV.
   - **Factory set «Drums and instruments»**: bundled `factory_bank.bin` (134 022 B) parsed via `Bank.factoryItems`
     into E_FACTORY RAW slots; toggle button; 13 factory + 32 own limits (factory not counted as own).
   - **Breaks**: bundled `breaks.bin` (90 548 B) — `classic` (bars 1), `heat` (1), `choke` (2), `ecstasy` (1),
@@ -16,9 +17,11 @@
     golden-tested against `tools/sampleio.py`; «Добавить wavetables» (SAF, one or several `.wav`); RAW wt slot
     occupies a user slot, only rename/move/remove allowed (replace/patch refused).
   - **Quality for kept slots** is now real resampling (IMA decode → PCM → sinc resample → IMA encode via
-    `Bank.atRateKept`), not a header-only rate edit; NEW slots keep duration scaling.
+    `Bank.atRateKept`), not a header-only rate edit; NEW slots keep duration scaling; slot facts
+    (`BankDraftUi.slotFacts`) and "без loop" (`IntArray(0)`) follow the resampled result.
   - **QoL**: «Сбросить изменения» (`BankDraftEditor.reset`), wavetable counter in summary, root→53 automatically
-    when bars>0 (unless given), even-slices 4/8/16 buttons in the slice editor.
+    only for a NEW slot with bars>0 when root was not set explicitly (KEPT/RAW keep their root; bars→0 restores
+    the name-derived root), even-slices 4/8/16 buttons in the slice editor.
   - **Licensing**: NOTICE.md + `assets/licenses/LOOM-8-NOTICE.txt` + MPL-2.0 text; attribution for 9W9/
     athousanddetails, ER-99, VSCO 2 CE, hollandm, u/FCTRYBEATS.
 - **Make a kit / свои киты K1..K8 (паритет с kit.js официальной страницы Samples).**
@@ -32,16 +35,19 @@
     5000 ms, fmt 21 packed as `[21, 0]`, returns LOOM-8's rc, 99 on malformed reply).
   - «Make a kit» UI in SamplesScreen (state in AssistantManager, not `remember`): start-from factory (f0..f10) or
     user kit (u0..u7 via KIT_GET), name ≤11 printable ASCII, 11 black keys (model / 17 factory names / user sample
-    from the current draft, number = nfact 17 + own non-wavetable index), K1..K8 slot, «Сохранить кит». If the bank
-    draft changed it is committed first (plan + `BankSession.commit`), then `KitSaver` builds the kit from the new order
-    and sends KIT_PUT, then KIT_GET readback and KIT_NAMES refresh; progress/errors/readback shown.
-- **New tests** `KitProtocolTest` (11): kitdata parse, factory kits roundtrip, setModel/setSample/setName golden,
+    from the current draft, matched by stable slot identity across patch/rename, number = nfact 17 + own
+    non-wavetable index), K1..K8 slot, «Сохранить кит». `KitSaver` builds and validates the kit image first; if
+    the bank draft changed it is then committed (plan + `BankSession.commit`; numbers follow the new order), then
+    KIT_PUT sends the image, then KIT_GET readback and KIT_NAMES refresh; progress/errors/readback shown. A kit
+    validation error never writes the bank.
+- **New tests** `KitProtocolTest` (12): kitdata parse, factory kits roundtrip, setModel/setSample/setName golden,
   pack7/fmt framing, KIT_NAMES/GET/PUT over fake device, retries/timeouts/rc, old-format refusal, nfact+own sample
-  mapping (factory/breaks/user/wavetables excluded), kitImage renumbering, bank-commit-before-KIT_PUT order +
-  readback, end-to-end bank commit renumbering; `KitUiContractTest` (1) source contract.
-- **New tests** `SamplesParityTest` (12): RAW roundtrip, factory byte-for-byte, breaks metadata, wavetable golden,
-  KEPT resample, AIFF PCM 8/16/24/32 mono/stereo + sowt, add multiple, discard, summary wavetable count, root→53,
-  even slices.
+  mapping (factory/breaks/user/wavetables excluded), kitImage renumbering, validate-before-commit-bank then
+  commit-before-KIT_PUT order + readback, end-to-end bank commit renumbering + stale user-slot identity after
+  patch; `KitUiContractTest` (1) source contract.
+- **New tests** `SamplesParityTest` (17): RAW roundtrip, factory byte-for-byte, breaks metadata, wavetable golden,
+  KEPT resample, AIFF PCM 8/16/24/32 mono/stereo + sowt 24/32 exact, add multiple + batch fitting errors, discard,
+  summary wavetable count, NEW auto-root→53 vs KEPT root kept, loop clearing after resampling, even slices.
 
 ## 0.8.0-beta.3 (1 January 2027)
 

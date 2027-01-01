@@ -329,11 +329,11 @@ class SamplesParityTest {
 
     // ---------- (1) AIFF/AIFC decoder ----------
 
-    private fun aiff(bits: Int, channels: Int, rate: Int, frames: Int, comp: String? = null, little: Boolean = false): ByteArray {
+    private fun aiff(bits: Int, channels: Int, rate: Int, frames: Int, comp: String? = null, little: Boolean = false, values: IntArray? = null): ByteArray {
         val bps = bits / 8
         val data = ByteArray(frames * channels * bps)
         for (i in 0 until frames) {
-            val v = (8000 * sin(2 * PI * 330 * i / rate)).roundToInt()
+            val v = if (values != null) values.getOrElse(i) { 0 } else (8000 * sin(2 * PI * 330 * i / rate)).roundToInt()
             for (c in 0 until channels) {
                 val p = (i * channels + c) * bps
                 when (bits) {
@@ -397,6 +397,20 @@ class SamplesParityTest {
         val sowt = aiff(16, 1, 8000, 400, comp = "sowt", little = true)
         assertTrue(SampleFormats.isAiff(sowt))
         checkDecoded(SampleFormats.aiffToWav(sowt), 1, 400, "AIFC sowt 16-bit")
+        // sowt 24/32-bit: the high bytes must survive the shift (8000 → 8000, not a garbled value).
+        for (bits in listOf(24, 32)) {
+            val sowtWide = aiff(bits, 1, 8000, 400, comp = "sowt", little = true)
+            checkDecoded(SampleFormats.aiffToWav(sowtWide), 1, 400, "AIFC sowt $bits-bit")
+            val exact = aiff(bits, 1, 8000, 2, comp = "sowt", little = true, values = intArrayOf(8000, -8000))
+            val w = Bank.readWav(SampleFormats.aiffToWav(exact))
+            assertEquals(8000.0 / 32768.0, w.x[0], 1e-4, "sowt $bits-bit 8000 → 8000")
+            assertEquals(-8000.0 / 32768.0, w.x[1], 1e-4, "sowt $bits-bit -8000 → -8000")
+            // big-endian PCM (NONE) wide samples also decode exactly
+            val exactBe = aiff(bits, 1, 8000, 2, values = intArrayOf(8000, -8000))
+            val wb = Bank.readWav(SampleFormats.aiffToWav(exactBe))
+            assertEquals(8000.0 / 32768.0, wb.x[0], 1e-4, "PCM $bits-bit 8000 → 8000")
+            assertEquals(-8000.0 / 32768.0, wb.x[1], 1e-4, "PCM $bits-bit -8000 → -8000")
+        }
         val none = aiff(16, 2, 8000, 400, comp = "NONE")
         checkDecoded(SampleFormats.aiffToWav(none), 2, 400, "AIFC NONE 16-bit")
         val e = assertFailsWith<IllegalArgumentException> { SampleFormats.aiffToWav(wavBytes(frames = 10)) }
@@ -422,6 +436,21 @@ class SamplesParityTest {
         assertEquals(3, Bank.keptOf(built.image!!).size)
         val sum = built.toSummary(d1)
         assertEquals(2, sum.diff.added.size)
+
+        // Batch fitting: files that fit are added, the rest come back as per-file errors (not silently lost).
+        val bad = ed.addFilesFitting(d0, listOf("missing.wav", b))
+        assertEquals(listOf(b), bad.added)
+        assertEquals(1, bad.errors.size)
+        assertTrue(bad.errors[0].contains("missing.wav"), bad.errors[0])
+        val many = List(Bank.BANK_N - 1) { sampleItem("s$it", frames = 400) }
+        val devM = FakeBankDevice(image = Bank.userBank(many))
+        val (sM, edM) = session(devM)
+        val dM = sM.withBankSession { edM.load() }
+        val fit = edM.addFilesFitting(dM, listOf(a, b))
+        assertEquals(listOf(a), fit.added, "one free slot → first file fits")
+        assertEquals(1, fit.errors.size)
+        assertTrue(fit.errors[0].contains(b) && fit.errors[0].contains("лимит слотов"), fit.errors[0])
+        assertEquals(Bank.BANK_N, fit.draft.userCount)
     }
 
     @Test
@@ -449,8 +478,9 @@ class SamplesParityTest {
         val dev = FakeBankDevice(image = Bank.userBank(listOf(sampleItem("kick", root = 60, frames = 2000))))
         val (s, ed) = session(dev)
         val d0 = s.withBankSession { ed.load() }
+        // KEPT: auto root->53 is NEW-only; patching bars keeps the slot's own root.
         val d1 = ed.patchSlot(d0, 0, bars = 2)
-        assertEquals(53, d1.slots[0].root, "bars>0 without explicit root -> LOOP_ROOT 53")
+        assertEquals(60, d1.slots[0].root, "KEPT bars>0 does not overwrite the existing root")
         val d2 = ed.patchSlot(d1, 0, root = 48, bars = 2)
         assertEquals(48, d2.slots[0].root, "explicit root wins")
         val d3 = ed.patchSlot(d2, 0, bars = 0)
@@ -549,6 +579,12 @@ class SamplesParityTest {
         assertEquals(53, d2.slots[1].root, "bars>0 on a NEW slot -> root 53")
         val d3 = ed.patchSlot(d2, 1, root = 57, bars = 1)
         assertEquals(57, d3.slots[1].root)
+        // bars back to 0 restores the name-derived root when the user did not set it explicitly.
+        val d4 = ed.patchSlot(d2, 1, bars = 0)
+        assertEquals(Bank.noteFromName(d4.slots[1].name), d4.slots[1].root, "bars->0 restores noteFromName")
+        // an explicit root is kept when bars go back to 0
+        val d5 = ed.patchSlot(d3, 1, bars = 0)
+        assertEquals(57, d5.slots[1].root, "explicit root survives bars->0")
     }
 
     @Test
@@ -568,6 +604,33 @@ class SamplesParityTest {
         val built = ed.buildCandidate(d2)
         assertNull(built.tooLong)
         assertContentEquals(good, Bank.keptOf(built.image!!)[0].cuts)
+
+        // «Без loop» (IntArray(0)) must really clear the loop for KEPT/RAW after resampling instead of
+        // falling back to the original loop; a null loop argument leaves the (rescaled) loop untouched.
+        val looped = sampleItem("looped", frames = 800, rate = 22050).copy(loop = intArrayOf(100, 700))
+        val devL = FakeBankDevice(image = Bank.userBank(listOf(looped)))
+        val (sL, edL) = session(devL)
+        val dL = sL.withBankSession { edL.load() }
+        assertEquals(100, dL.slots[0].loop!![0], "base item carries its loop")
+        val keep = edL.patchSlot(dL, 0, rate = 11025)
+        val outKeep = Bank.keptOf(edL.buildCandidate(keep).image!!)[0]
+        assertEquals(11025, outKeep.rate)
+        assertNotNull(outKeep.loop, "null loop argument keeps the original loop (rescaled with the audio)")
+        val clear = edL.patchSlot(dL, 0, rate = 11025, loop = IntArray(0))
+        assertTrue(clear.slots[0].loop!!.isEmpty(), "IntArray(0) stays as the explicit clear marker in the slot")
+        val outClear = Bank.keptOf(edL.buildCandidate(clear).image!!)[0]
+        assertNull(outClear.loop, "KEPT: IntArray(0) clears the loop after resampling")
+
+        val pcm = IntArray(800) { (8000 * sin(2 * PI * 330 * it / 16000)).roundToInt() }
+        val rawLooped = Bank.BankItem(
+            name = "rawloop", samples = pcm, root = 60, loop = intArrayOf(100, 700),
+            bars = 0, rate = 16000, flags = 0,
+        )
+        val dRaw = ed.addRawItems(d0, listOf(rawLooped))
+        val rawKeep = ed.patchSlot(dRaw, 1, rate = 11025)
+        assertNotNull(Bank.keptOf(ed.buildCandidate(rawKeep).image!!)[1].loop, "RAW null loop keeps the rescaled loop")
+        val rawClear = ed.patchSlot(dRaw, 1, rate = 11025, loop = IntArray(0))
+        assertNull(Bank.keptOf(ed.buildCandidate(rawClear).image!!)[1].loop, "RAW: IntArray(0) clears the loop after resampling")
     }
 
     @Test

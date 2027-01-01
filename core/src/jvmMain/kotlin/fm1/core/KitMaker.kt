@@ -6,16 +6,19 @@ class KitError(message: String) : Exception(message)
 /**
  * What one of the 11 black keys plays in the kit being built (the page's keysFrom()):
  * a drum model, a fixed factory sample number 0..nfact-1 (13 factory + 4 breaks rows), a user sample
- * (the [BankDraftSlot] instance of a non-factory, non-wavetable bank entry — kept by reference like
- * the page's item object, so moving the list around it does not change which sample it plays) or a
+ * (identified by the stable [BankDraftSlot.identity] of a non-factory, non-wavetable bank entry, so
+ * patchSlot copies/renames/renumbering keep pointing at the same sample) or a
  * sample that is no longer in the bank (lost — must be picked again before saving).
  */
 data class KitKeyChoice(
     val kind: Kind,
     val model: Int = -1,
     val factory: Int = -1,
-    /** The picked user sample's draft slot (identity-matched in the current draft). */
-    val userSlot: BankDraftSlot? = null,
+    /**
+     * Stable identity of the picked user sample ([BankDraftSlot.identity]): base-bank origIndex or the
+     * slot's unique uid, matched against the current draft slots (copy/patch/rename safe — no object ref).
+     */
+    val slotId: String? = null,
     /** The sample number a lost key referred to (shown in the error). */
     val lost: Int = -1,
 ) {
@@ -24,7 +27,8 @@ data class KitKeyChoice(
     companion object {
         fun model(m: Int) = KitKeyChoice(Kind.MODEL, model = m)
         fun factory(s: Int) = KitKeyChoice(Kind.FACTORY, factory = s)
-        fun user(slot: BankDraftSlot) = KitKeyChoice(Kind.USER, userSlot = slot)
+        fun user(slot: BankDraftSlot) = KitKeyChoice(Kind.USER, slotId = slot.identity)
+        fun userSlotId(slotId: String) = KitKeyChoice(Kind.USER, slotId = slotId)
         fun lost(s: Int) = KitKeyChoice(Kind.LOST, lost = s)
     }
 }
@@ -47,12 +51,16 @@ object KitMaker {
         return if (pos < 0) -1 else layout.nfact + pos
     }
 
-    /** Sample knob number for the picked slot instance, or -1 when it is gone / no longer a user sample. */
-    fun sampleNumber(layout: KitLayout, slots: List<BankDraftSlot>, userSlot: BankDraftSlot?): Int {
-        if (userSlot == null) return -1
-        val pos = ownSlots(slots).indexOfFirst { slots[it] === userSlot }
+    /** Sample knob number for the picked slot identity, or -1 when it is gone / no longer a user sample. */
+    fun sampleNumber(layout: KitLayout, slots: List<BankDraftSlot>, slotId: String?): Int {
+        if (slotId == null) return -1
+        val pos = ownSlots(slots).indexOfFirst { slots[it].identity == slotId }
         return if (pos < 0) -1 else layout.nfact + pos
     }
+
+    /** Sample knob number for a picked slot value (matched by stable identity, so copies still match). */
+    fun sampleNumber(layout: KitLayout, slots: List<BankDraftSlot>, userSlot: BankDraftSlot?): Int =
+        sampleNumber(layout, slots, userSlot?.identity)
 
     /** UI list of pickable own samples: (draft slot index, sample knob number nfact + position). */
     fun ownSampleChoices(layout: KitLayout, slots: List<BankDraftSlot>): List<Pair<Int, Int>> =
@@ -115,7 +123,7 @@ object KitMaker {
                     s = ch.factory
                 }
                 KitKeyChoice.Kind.USER -> {
-                    val pos = own.indexOfFirst { slots[it] === ch.userSlot }
+                    val pos = own.indexOfFirst { slots[it].identity == ch.slotId }
                     if (pos < 0)
                         throw KitError("Чёрная клавиша ${k + 1} ($label): выбранного сэмпла больше нет в банке — выбери другой звук.")
                     s = layout.nfact + pos
@@ -141,11 +149,12 @@ data class KitSaveResult(
 )
 
 /**
- * The whole «Save kit» flow: if the draft bank changed, the bank is committed FIRST (plan + commit through
- * the caller's [commitBank]), and only then the kit image is built from the committed order (user sample
- * numbers = nfact + position among own non-wavetable slots) and sent with KIT_PUT; then the slot is read
- * back with KIT_GET (the page's kitImage → putKit → getKit order). No device logic here: the lambdas are
- * wired to BankSession/KitClient in the app and to fakes in the tests, so the order is checked directly.
+ * The whole «Save kit» flow: the kit image is built from the draft's final order and validated first
+ * ([KitMaker.kitImage] + [KitImage.putError]); only if it is valid is the changed bank committed
+ * (plan + commit through the caller's [commitBank]), then KIT_PUT sends the image and KIT_GET reads the
+ * slot back (the page's kitImage → putKit → getKit order, with the bank commit between validation and
+ * PUT so a validation error never writes the bank). No device logic here: the lambdas are wired to
+ * BankSession/KitClient in the app and to fakes in the tests, so the order is checked directly.
  */
 class KitSaver(
     private val layout: KitLayout,
@@ -164,9 +173,10 @@ class KitSaver(
     ): KitSaveResult {
         if (slot !in 0 until KitLayout.USER_KITS)
             throw KitError("Слот кита $slot вне K1..K8 (0..${KitLayout.USER_KITS - 1})")
-        if (hasBankChanges) commitBank()
+        // Build and validate first: a lost sample / bad key / invalid image must not commit the bank.
         val image = KitMaker.kitImage(layout, base, name, keys, changed, slots)
         image.putError()?.let { throw KitError("Kit не готов к отправке: $it") }
+        if (hasBankChanges) commitBank()
         val rc = put(slot, image)
         val back = if (rc == 0) readback(slot) else null
         return KitSaveResult(image, rc, back, hasBankChanges)

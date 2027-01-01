@@ -94,12 +94,15 @@ object SampleFormats {
                 bps == 2 -> if (little) ((buf[p].toInt() and 0xFF) or ((buf[p + 1].toInt() and 0xFF) shl 8)).toShort().toInt()
                     else i16be(buf, p)
                 bps == 3 -> {
-                    val raw = if (little) ((buf[p].toInt() and 0xFF) shl 8) or ((buf[p + 1].toInt() and 0xFF) shl 16) or ((buf[p + 2].toInt() and 0xFF) shl 24)
+                    // Assemble the 24-bit sample in host order (byte 0 is the LSB for sowt), then sign-extend
+                    // 24 -> 32 and keep the top 16 bits: the high bytes survive the shift.
+                    val raw = if (little) (buf[p].toInt() and 0xFF) or ((buf[p + 1].toInt() and 0xFF) shl 8) or ((buf[p + 2].toInt() and 0xFF) shl 16)
                         else ((buf[p].toInt() and 0xFF) shl 16) or ((buf[p + 1].toInt() and 0xFF) shl 8) or (buf[p + 2].toInt() and 0xFF)
-                    raw shr 8
+                    (raw shl 8) shr 16
                 }
                 else -> {
-                    val raw = if (little) ((buf[p].toInt() and 0xFF) shl 24) or ((buf[p + 1].toInt() and 0xFF) shl 16) or ((buf[p + 2].toInt() and 0xFF) shl 8) or (buf[p + 3].toInt() and 0xFF)
+                    // 32-bit: host-order assembly (sowt = little-endian), then take the top 16 bits.
+                    val raw = if (little) (buf[p].toInt() and 0xFF) or ((buf[p + 1].toInt() and 0xFF) shl 8) or ((buf[p + 2].toInt() and 0xFF) shl 16) or ((buf[p + 3].toInt() and 0xFF) shl 24)
                         else ((buf[p].toInt() and 0xFF) shl 24) or ((buf[p + 1].toInt() and 0xFF) shl 16) or ((buf[p + 2].toInt() and 0xFF) shl 8) or (buf[p + 3].toInt() and 0xFF)
                     raw shr 16
                 }
