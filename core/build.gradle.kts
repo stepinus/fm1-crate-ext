@@ -30,4 +30,12 @@ kotlin {
         }
     }
 }
-tasks.withType<Test> { useJUnitPlatform(); environment("FM1_TEST_CATALOG", System.getenv("FM1_TEST_CATALOG") ?: "") }
+tasks.withType<Test> {
+    useJUnitPlatform()
+    environment("FM1_TEST_CATALOG", System.getenv("FM1_TEST_CATALOG") ?: "")
+    // Host-emulator scenarios (HostEmuScenariosTest): opt-in by environment, binary/result dir/live key paths.
+    for (k in listOf("FM1_HOST_EMU", "FM1_HOST_EMU_DIR", "FM1_LIVE_AGENT", "FM1_ROUTERAI_KEY_FILE")) {
+        val v = System.getenv(k)
+        if (v != null) environment(k, v)
+    }
+}

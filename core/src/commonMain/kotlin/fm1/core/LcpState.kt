@@ -65,6 +65,8 @@ data class LcpState(
     val snapshot: LcpSnapshot? = null,
     val pending: List<LcpReply> = emptyList(),
     val lastUpdate: Long = 0,
+    /** Counts DRUM_STEPS replies applied; lets callers wait for a fresh page without relying on wall-clock ms. */
+    val drumSeq: Long = 0,
 ) {
     fun param(trk: Int, pid: Int): LcpParam? = params["$trk:$pid"]
     fun currentInstTrk(): Int = selected?.instTrk ?: 0
@@ -164,6 +166,7 @@ data class LcpState(
             copy(
                 drumSteps = drumSteps + (key to LcpDrumPage(reply.trk, reply.page, reply.len, masks)),
                 lastUpdate = now,
+                drumSeq = drumSeq + 1,
             )
         }
         is LcpReply.TrackSteps -> {

@@ -49,6 +49,7 @@ class AssistantPatternGenToolsTest {
         var rejectToggle = false
         var kit0 = 0
         var lastUpdate = 0L
+        var drumSeq = 0L
         var bumpOnRead = true
         /** When false, lcpAwait never produces a fresh state -> readPage must reject the stale cache. */
         var eventuallyFresh = true
@@ -70,6 +71,7 @@ class AssistantPatternGenToolsTest {
             tracks = mapOf(0 to LcpReply.TrackInfo(1, 0, 13, 0, 0, 0, 0, 0, 0, 0, "Drums", kit0)),
             drumSteps = if (available) mapOf("0:0" to LcpDrumPage(0, 0, 16, masks.toMap())) else emptyMap(),
             lastUpdate = lastUpdate,
+            drumSeq = drumSeq,
         )
 
         override suspend fun lcpState(): LcpState = state()
@@ -80,7 +82,7 @@ class AssistantPatternGenToolsTest {
             return when (cmd) {
                 Lcp.CMD_DRUM_STEPS_GET -> {
                     drumReads++
-                    if (bumpOnRead) lastUpdate++
+                    if (bumpOnRead) { lastUpdate++; drumSeq++ }
                     LcpCommandResult(ok = true, ack = LcpReply.Ack(1, cmd, Lcp.ERR_OK, 1))
                 }
                 Lcp.CMD_DRUM_STEP_TOGGLE -> {
@@ -99,8 +101,8 @@ class AssistantPatternGenToolsTest {
         override suspend fun lcpAwait(timeoutMs: Long, predicate: (LcpState) -> Boolean): LcpState? {
             state().takeIf(predicate)?.let { return it }
             if (!eventuallyFresh) return null
-            // Simulated async reply arriving while awaiting: lastUpdate bumps, then the predicate holds.
-            lastUpdate++
+            // Simulated async reply arriving while awaiting: lastUpdate/drumSeq bump, then the predicate holds.
+            lastUpdate++; drumSeq++
             return state().takeIf(predicate)
         }
     }

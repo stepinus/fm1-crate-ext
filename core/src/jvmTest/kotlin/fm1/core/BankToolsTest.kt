@@ -493,6 +493,35 @@ class BankToolsTest {
         assertTrue(res2.contains("\"ok\":false") && res2.contains("\"status\":\"readback_mismatch\"") && res2.contains("readback mismatch"), res2)
     }
 
+    // Header padding past the entries (flash 0xFF on a real device) must not fail readback: the firmware
+    // writes only up to SMP_ENT0 + count*SMP_ENT and never reads the rest of the 2 KiB header.
+    @Test
+    fun commitReadbackIgnoresUnusedHeaderPadding() = runBlocking {
+        wavFile("sine.wav")
+        val dev = FakeBankDevice(image = Bank.userBank(listOf(sampleItem("base"))))
+        val s = set(dev)
+        val plan = s.bankPlanAdd.execute(Fm1BankPlanAddArgs(file = "sine.wav", name = "sine"))
+        val id = Regex("\"plan_id\":\"([^\"]+)\"").groupValuesFix(plan)
+        dev.tamperUploaded = { raw ->
+            raw.copyOf().also { img ->
+                val used = Bank.ENT0 + (img[6].toInt() and 0xFF) * Bank.ENT
+                for (i in used until Bank.BANK_HDR) img[i] = 0xFF.toByte()
+            }
+        }
+        val ok = s.bankCommit.execute(Fm1BankCommitArgs(planId = id, confirm = true))
+        assertTrue(ok.contains("\"ok\":true") && ok.contains("\"status\":\"ok\""), ok)
+        assertTrue(ok.contains("\"readback_warning\"").not(), ok)
+        // a real data byte still fails
+        val dev2 = FakeBankDevice(image = Bank.userBank(listOf(sampleItem("base"))))
+        val s2 = set(dev2)
+        val p2 = s2.bankPlanAdd.execute(Fm1BankPlanAddArgs(file = "sine.wav", name = "sine"))
+        val id2 = Regex("\"plan_id\":\"([^\"]+)\"").groupValuesFix(p2)
+        dev2.tamperUploaded = { raw -> raw.copyOf().also { it[Bank.BANK_HDR + 5] = (it[Bank.BANK_HDR + 5].toInt() xor 0xFF).toByte() } }
+        val bad = s2.bankCommit.execute(Fm1BankCommitArgs(planId = id2, confirm = true))
+        assertTrue(bad.contains("\"status\":\"readback_mismatch\"") || bad.contains("\"status\":\"readback_failed\"") ||
+            bad.contains("контрольная сумма") || bad.contains("readback mismatch"), bad)
+    }
+
     @Test
     fun stagedFileOver64MbIsRefusedBeforeReadBytes() = runBlocking {
         val big = File(tmpRoot, "huge_sparse.wav")

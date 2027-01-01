@@ -413,6 +413,10 @@ class BankSession(private val device: AssistantDevice, val inbox: File?) {
             }
             if (info.isCard) return@withLock commitError("LOOM-8 SD: загрузка сэмпл-банка по USB-MIDI не поддерживается (банк на SD-карте) — устройство не изменялось")
             val expectedHdr = Bank.parseHeader(plan.image.copyOfRange(0, Bank.BANK_HDR))
+            // The firmware writes only the header up to its entries (samples.c sb_end: SMP_ENT0 + count*SMP_ENT);
+            // bytes past them are 0xFF/old flash bytes there and are never read, so a byte-for-byte compare of the
+            // whole 2 KiB header would fail on a real device even when the bank is valid.
+            val hdrUsed = Bank.ENT0 + plan.count * Bank.ENT
             device.setBankBusy(true)
             var actual: String? = null
             var readbackError: String? = null
@@ -445,8 +449,11 @@ class BankSession(private val device: AssistantDevice, val inbox: File?) {
                         r.dataLen != plan.dataLen -> "readback mismatch: размер данных ${r.dataLen} B вместо ${plan.dataLen} B"
                         expectedHdr == null || r.header.entries != expectedHdr.entries ->
                             "readback mismatch: header.entries не совпадают с записанным образом (${r.items.joinToString { it.name }} вместо ${plan.entries})"
-                        r.image == null || !r.image.contentEquals(plan.image) ->
-                            "readback mismatch: содержимое банка побайтно не совпало с записанным образом"
+                        r.image == null || r.image.size != plan.image.size ||
+                            plan.image.indices.any { i ->
+                                (i < hdrUsed || i >= Bank.BANK_HDR) && r.image[i] != plan.image[i]
+                            } ->
+                            "readback mismatch: содержимое банка побайтно не совпало с записанным образом (данные и заголовок до конца записей)"
                         else -> null
                     }
                 } catch (e: Throwable) {
