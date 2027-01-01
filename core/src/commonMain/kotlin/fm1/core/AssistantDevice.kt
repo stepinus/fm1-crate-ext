@@ -108,6 +108,33 @@ fun parseDeviceFrame(frame: ByteArray, decoder: ScreenMirrorDecoder = ScreenMirr
     }
 }
 
+/** One raw MIDI note with its velocity, used for [AssistantDevice.midiNote] chords. */
+@Serializable
+data class MidiNoteSpec(
+    val note: Int,
+    val velocity: Int = 100,
+)
+
+/** Result of one raw MIDI operation (send/set): ok plus a human-readable error when it failed. */
+data class DeviceResult(
+    val ok: Boolean,
+    val error: String? = null,
+)
+
+/** One received non-SysEx MIDI message kept for `fm1_midi_listen` (channel messages, real-time, system common). */
+@Serializable
+data class MidiInMessage(
+    /** `note_on`, `note_off`, `cc`, `pitch_bend`, `program`, `channel_pressure`, `poly_pressure`, `clock`, `start`, `continue`, `stop`, `active_sense`, `reset`, `system` or `other`. */
+    val kind: String,
+    /** Raw bytes as unsigned 0..255. */
+    val bytes: List<Int> = emptyList(),
+    val channel: Int? = null,
+    val data1: Int? = null,
+    val data2: Int? = null,
+)
+
+const val MIDI_UNAVAILABLE = "raw MIDI недоступен: транспорт не умеет отправлять/принимать MIDI-сообщения (нужен USB-MIDI на FM-1)"
+
 /** Result of one LCP request/response exchange (see [AssistantDevice.lcpCommand]). */
 data class LcpCommandResult(
     val ok: Boolean,
@@ -227,4 +254,29 @@ interface AssistantDevice {
      */
     suspend fun restoreLoom8(data: ByteArray, timeoutMs: Long = 20_000L): RestoreResult =
         RestoreResult(ok = false, stage = "unsupported", error = RESTORE_UNAVAILABLE)
+
+    /**
+     * Sends one raw MIDI message over the same USB-MIDI link (channel message, real-time or SysEx).
+     * Works on x0x and LOOM-8; refused while a bank session/restore owns the wire or when not
+     * connected. The default reports raw MIDI as unavailable (fake device or transport without it).
+     */
+    suspend fun midiRaw(bytes: ByteArray): DeviceResult = DeviceResult(ok = false, error = MIDI_UNAVAILABLE)
+
+    /**
+     * Sends note-on ([on] = true, velocity from each [MidiNoteSpec]) or note-off ([on] = false) for
+     * all [notes] on a zero-based MIDI [channel] (0..15) in one block, so a chord sounds together.
+     */
+    suspend fun midiNote(notes: List<MidiNoteSpec>, channel: Int, on: Boolean): DeviceResult =
+        DeviceResult(ok = false, error = MIDI_UNAVAILABLE)
+
+    /** Sends one MIDI Control Change (0xB0 | channel, controller 0..127, value 0..127). */
+    suspend fun midiCc(channel: Int, cc: Int, value: Int): DeviceResult =
+        DeviceResult(ok = false, error = MIDI_UNAVAILABLE)
+
+    /**
+     * Returns and clears the raw MIDI messages received from the device since the last call
+     * (channel messages, real-time and system common; SysEx frames go to the normal event path and
+     * are not included). Empty when the transport does not deliver raw input.
+     */
+    suspend fun drainMidiIn(): List<MidiInMessage> = emptyList()
 }

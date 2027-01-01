@@ -7,6 +7,7 @@ import fm1.core.Bank
 import fm1.core.BankSessionGate
 import fm1.core.BankReply
 import fm1.core.DeviceDesc
+import fm1.core.DeviceResult
 import fm1.core.DeviceSnapshot
 import fm1.core.Fm1Firmware
 import fm1.core.Fm1FirmwareDetector
@@ -21,6 +22,10 @@ import fm1.core.LinkLost
 import fm1.core.Loom8ScreenState
 import fm1.core.Loom8SysEx
 import fm1.core.Loom8Backup
+import fm1.core.MidiInMessage
+import fm1.core.MidiMessage
+import fm1.core.MidiNoteSpec
+import fm1.core.MidiRaw
 import fm1.core.RESTORE_UNAVAILABLE
 import fm1.core.RestoreResult
 import fm1.core.SevenBit
@@ -120,6 +125,10 @@ class AssistantDeviceController(
     private val restoreSync = Any()
     private var restoreState: RestoreState? = null
 
+    // ---- raw MIDI IN (channel messages, real-time, system common; SysEx stays on the frame path) ----
+    private val midiInSync = Any()
+    private val midiIn = ArrayDeque<MidiInMessage>()
+
     /** Serializes every write to the shared MIDI link so poll frames and bank/LCP frames never overlap. */
     private val wireSend = Mutex()
     private suspend fun sendWire(l: SysexLink, bytes: ByteArray) {
@@ -168,6 +177,7 @@ class AssistantDeviceController(
         lastRaw = null
         lastInputKey = null
         resetLcp()
+        synchronized(midiInSync) { midiIn.clear() }
         val version = detection?.version.orEmpty()
         val name = detection?.deviceName?.takeIf { it.isNotBlank() } ?: usbName
         // LOOM-8 Control: HELLO with caps 0x9F (meter_ms=67); stock LOOM-8 ignores it and stays without LCP.
@@ -269,6 +279,7 @@ class AssistantDeviceController(
         }
         dropBank("link closed")
         dropRestore("FM-1 отключён во время restore")
+        synchronized(midiInSync) { midiIn.clear() }
         if (p != null) runCatching { p.close() } else runCatching { l?.close() }
     }
 
@@ -341,6 +352,45 @@ class AssistantDeviceController(
                 event("connection", "firmware selected: ${fw.title}")
             }
         }
+    }
+
+    // ---- raw MIDI (notes/CC/clock/SysEx) on the shared link ----
+
+    override suspend fun midiRaw(bytes: ByteArray): DeviceResult {
+        if (bytes.isEmpty()) return DeviceResult(false, "пустое MIDI-сообщение")
+        val l = link ?: return DeviceResult(false, "not connected; call fm1_connect first")
+        if (!lcpAllowed()) {
+            return DeviceResult(false, "bank session active: raw MIDI paused while a sample-bank operation or restore runs")
+        }
+        val sent = runCatching { sendWire(l, bytes) }
+        if (sent.isSuccess) return DeviceResult(true)
+        val e = sent.exceptionOrNull()
+        if (e is LinkLost) lost(l)
+        return DeviceResult(false, "MIDI send failed: ${e?.message?.take(160) ?: "unknown"}")
+    }
+
+    override suspend fun midiNote(notes: List<MidiNoteSpec>, channel: Int, on: Boolean): DeviceResult {
+        if (channel !in 0..15) return DeviceResult(false, "channel must be 0..15")
+        if (notes.isEmpty()) return DeviceResult(false, "нет нот для отправки")
+        for (n in notes) {
+            if (n.note !in 0..127) return DeviceResult(false, "note ${n.note} must be 0..127")
+            if (n.velocity !in 0..127) return DeviceResult(false, "velocity ${n.velocity} must be 0..127")
+            if (on && n.velocity !in 1..127) return DeviceResult(false, "velocity ${n.velocity} must be 1..127 for note-on")
+        }
+        return midiRaw(MidiRaw.chord(notes, channel, on))
+    }
+
+    override suspend fun midiCc(channel: Int, cc: Int, value: Int): DeviceResult {
+        if (channel !in 0..15) return DeviceResult(false, "channel must be 0..15")
+        if (cc !in 0..127) return DeviceResult(false, "cc must be 0..127")
+        if (value !in 0..127) return DeviceResult(false, "value must be 0..127")
+        return midiRaw(MidiRaw.cc(channel, cc, value))
+    }
+
+    override suspend fun drainMidiIn(): List<MidiInMessage> = synchronized(midiInSync) {
+        val out = midiIn.toList()
+        midiIn.clear()
+        out
     }
 
     // ---- LCP v1 API ----
@@ -758,7 +808,18 @@ class AssistantDeviceController(
                             }
                         }
                     }
-                    val frame = l.receive(250) ?: continue
+                    val msg = l.receiveMessage(250) ?: continue
+                    if (msg !is MidiMessage.SysEx) {
+                        // Raw channel/real-time input: keep for fm1_midi_listen; SysEx stays on the frame path.
+                        MidiRaw.describe(msg.bytes)?.let { m ->
+                            synchronized(midiInSync) {
+                                midiIn.addLast(m)
+                                while (midiIn.size > MAX_MIDI_IN) midiIn.removeFirst()
+                            }
+                        }
+                        continue
+                    }
+                    val frame = msg.bytes
                     if (restoreActive()) {
                         handleRestoreFrame(l, frame)
                         continue
@@ -887,5 +948,6 @@ class AssistantDeviceController(
         const val KEEP_MS = 1_000L
         const val MAX_EVENTS = 100
         const val MAX_RESTORE_REQUEST = 512
+        const val MAX_MIDI_IN = 200
     }
 }

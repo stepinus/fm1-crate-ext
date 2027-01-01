@@ -82,22 +82,17 @@ class WebMidi : Transport {
 
 private class WebLink(private val input: dynamic, private val output: dynamic, override val desc: DeviceDesc, private val onClose: (Promise<Any?>) -> Unit) : SysexLink {
     private val rx = Channel<ByteArray>(Channel.UNLIMITED)
+    private val rawRx = Channel<MidiMessage>(512)
     private val gone = CompletableDeferred<Unit>()
-    private val buf = ArrayList<Byte>()
-    private var inside = false
+    private val parser = MidiStreamParser()
 
     init {
         input.onmidimessage = { ev: dynamic ->
             val d = ev.data.unsafeCast<Uint8Array>()
-            for (n in 0 until d.length) {
-                val b = d[n].toInt() and 0xFF
-                when {
-                    b == 0xF0 -> { buf.clear(); buf.add(b.toByte()); inside = true }
-                    inside && b == 0xF7 -> { buf.add(b.toByte()); rx.trySend(buf.toByteArray()); inside = false }
-                    b >= 0xF8 -> {}                       // real-time bytes may come in between
-                    inside && b < 0x80 -> buf.add(b.toByte())
-                    else -> inside = false
-                }
+            val bytes = ByteArray(d.length) { i -> d[i].toByte() }
+            for (m in parser.feed(bytes)) {
+                // SysEx goes to the old path (LCP/SR/mirror/restore); channel/real-time go to rawRx.
+                if (m is MidiMessage.SysEx) rx.trySend(m.bytes) else rawRx.trySend(m)
             }
         }
     }
@@ -111,6 +106,20 @@ private class WebLink(private val input: dynamic, private val output: dynamic, o
         rx.tryReceive().getOrNull()?.let { return it }
         if (gone.isCompleted) throw LinkLost()
         val got = withTimeoutOrNull(timeoutMs) { select<ByteArray?> { rx.onReceive { it }; gone.onAwait { null } } }
+        if (got == null && gone.isCompleted) throw LinkLost()
+        return got
+    }
+    override suspend fun receiveMessage(timeoutMs: Long): MidiMessage? {
+        rx.tryReceive().getOrNull()?.let { return MidiMessage.SysEx(it) }
+        rawRx.tryReceive().getOrNull()?.let { return it }
+        if (gone.isCompleted) throw LinkLost()
+        val got = withTimeoutOrNull(timeoutMs) {
+            select<MidiMessage?> {
+                rx.onReceive { MidiMessage.SysEx(it) }
+                rawRx.onReceive { it }
+                gone.onAwait { null }
+            }
+        }
         if (got == null && gone.isCompleted) throw LinkLost()
         return got
     }

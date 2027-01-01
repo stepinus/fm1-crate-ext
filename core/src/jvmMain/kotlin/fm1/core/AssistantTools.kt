@@ -122,6 +122,12 @@ class AssistantToolSet(
     val templatePlan = Fm1TemplatePlanTool(this)
     val templateApply = Fm1TemplateApplyTool(this)
 
+    // Phase 4: raw MIDI (notes/CC/listen; LOOM-8 Control step record).
+    val midiNote = Fm1MidiNoteTool(this)
+    val midiCc = Fm1MidiCcTool(this)
+    val midiRecordSteps = Fm1MidiRecordStepsTool(this)
+    val midiListen = Fm1MidiListenTool(this)
+
     val tools: List<SimpleTool<*>> = listOf(
         connect, disconnect, status, events, button, turn, note, play, stop, master, releaseAll, wait,
         lcpStatus, lcpGetState, lcpMenu, lcpMenuAction, lcpConfirm, lcpUiNav,
@@ -134,6 +140,7 @@ class AssistantToolSet(
         bankInfo, bankRead, bankListStaged, bankPlanAdd, bankPlanRemove, bankPlanReplace, bankCommit, bankAbort,
         audioAnalyze, reviewAudio,
         templateList, templatePlan, templateApply,
+        midiNote, midiCc, midiRecordSteps, midiListen,
     )
 
     fun registry(): ToolRegistry = ToolRegistry { for (t in tools) tool(t) }
@@ -193,6 +200,7 @@ class AssistantToolSet(
             "fm1_lcp_status", "fm1_lcp_get_state", "fm1_lcp_menu",
             "fm1_lcp_drum_steps", "fm1_lcp_track_steps", "fm1_lcp_project_list",
             "fm1_lcp_param_options",
+            "fm1_midi_listen",
         )
         val json = Json { ignoreUnknownKeys = true; encodeDefaults = false; explicitNulls = false }
         fun snapshotJson(s: DeviceSnapshot): String = json.encodeToString(DeviceSnapshot.serializer(), s)

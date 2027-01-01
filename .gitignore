@@ -6,6 +6,8 @@ local.properties
 *.jks
 *.keystore
 signing.properties
+__pycache__/
+*.pyc
 target/
 .idea/
 node_modules/

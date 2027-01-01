@@ -10,7 +10,6 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.selects.select
-import java.io.ByteArrayOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
@@ -75,23 +74,18 @@ class MidiTransport(context: Context, private val aliases: () -> Set<String> = {
 
 class MidiLink(private val device: MidiDevice, private val inPort: MidiInputPort, private val outPort: MidiOutputPort, override val desc: DeviceDesc? = null) : SysexLink {
     private val rx = Channel<ByteArray>(Channel.UNLIMITED)
+    /** Non-SysEx messages (channel/system common/real-time), bounded so clock/CC floods cannot grow memory. */
+    private val rawRx = Channel<MidiMessage>(RAW_QUEUE)
     private val lostSig = CompletableDeferred<Unit>()
     @Volatile private var lost = false
-    private val buf = ByteArrayOutputStream()
-    private var inSysex = false
+    private val parser = MidiStreamParser()
 
     init {
         outPort.connect(object : MidiReceiver() {
             override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) {
-                for (i in offset until offset + count) {
-                    val b = msg[i].toInt() and 0xFF
-                    when {
-                        b == 0xF0 -> { buf.reset(); buf.write(b); inSysex = true }
-                        inSysex && b == 0xF7 -> { buf.write(b); rx.trySend(buf.toByteArray()); inSysex = false }
-                        b >= 0xF8 -> {}                       // real-time bytes may interleave; drop them
-                        inSysex && b < 0x80 -> buf.write(b)
-                        else -> inSysex = false               // any other status byte aborts the SysEx
-                    }
+                for (m in parser.feed(msg, offset, count)) {
+                    // SysEx frames keep the old path (LCP/SR/mirror/restore); everything else goes to rawRx.
+                    if (m is MidiMessage.SysEx) rx.trySend(m.bytes) else rawRx.trySend(m)
                 }
             }
         })
@@ -119,5 +113,26 @@ class MidiLink(private val device: MidiDevice, private val inPort: MidiInputPort
         return null
     }
 
+    override suspend fun receiveMessage(timeoutMs: Long): MidiMessage? {
+        rx.tryReceive().getOrNull()?.let { return MidiMessage.SysEx(it) }
+        rawRx.tryReceive().getOrNull()?.let { return it }
+        if (lost) throw LinkLost()
+        val got = withTimeoutOrNull(timeoutMs) {
+            select<MidiMessage?> {
+                rx.onReceive { MidiMessage.SysEx(it) }
+                rawRx.onReceive { it }
+                lostSig.onAwait { null }
+            }
+        }
+        if (got != null) return got
+        if (lost) throw LinkLost()
+        return null
+    }
+
     override fun close() { runCatching { outPort.close(); inPort.close(); device.close() } }
+
+    private companion object {
+        /** Buffered incoming non-SysEx messages; older ones are dropped once full. */
+        const val RAW_QUEUE = 512
+    }
 }

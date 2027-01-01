@@ -44,8 +44,8 @@ class AssistantManualTest {
         assertTrue(mentioned.isNotEmpty(), "the manual must name concrete tools")
         val unknown = mentioned - registry
         assertTrue(unknown.isEmpty(), "manual names tools that do not exist: $unknown")
-        // And the tool surface is still the expected 61 tools (12 base + 36 LCP + 8 bank + 2 audio + 3 templates).
-        assertEquals(61, registry.size, "tool registry changed: ${registry.sorted()}")
+        // And the tool surface is still the expected 65 tools (12 base + 36 LCP + 8 bank + 2 audio + 3 templates + 4 raw MIDI).
+        assertEquals(65, registry.size, "tool registry changed: ${registry.sorted()}")
     }
 
     @Test fun manualJsonExamplesDecodeAgainstRealArgsWithValidRanges() {
@@ -126,6 +126,11 @@ class AssistantManualTest {
         int("durationMs")?.let { req(it in 20..2000, "durationMs must be 20..2000") }
         int("velocity")?.let { req(it in 0..127, "velocity must be 0..127") }
         int("ms")?.let { req(it in 0..2000, "wait ms must be 0..2000") }
+        int("channel")?.let { req(it in 0..15, "MIDI channel must be 0..15") }
+        int("cc")?.let { req(it in 0..127, "cc must be 0..127") }
+        int("track")?.let { req(it in 0..7, "track must be 0..7 (T1..T8)") }
+        str("notes")?.let { if (name == "fm1_midi_note") req(it.isNotBlank(), "midi notes must be non-empty") }
+        str("chords")?.let { req(it.isNotBlank(), "midi chords must be non-empty") }
         int("note")?.let { req(it in 1..127, "Conductor note must be 1..127") }
         str("mode")?.let { if (name == "fm1_lcp_transport") req(it in setOf("play", "stop", "continue", "toggle"), "mode must be play/stop/continue/toggle") }
         str("op")?.let { req(it in setOf("SEL", "NEXT", "PREV", "HOME", "GLO", "ARP", "EDIT", "SEQ", "REC_ON", "REC_OFF", "MV_L", "MV_R", "ENG+", "ENG-", "GLO_MIX", "FX_SENDS", "ENV", "LFO", "UNDO"), "unknown ui op $it") }
@@ -153,6 +158,8 @@ class AssistantManualTest {
             "fm1_audio_analyze", "review_audio", "Аудио модель", "Self-review", "3–4 ревью",
             "fm1_template_list", "fm1_template_plan", "fm1_template_apply", "заменит слот 1; другие слоты/пресеты не трогаются",
             "awaiting_sel", "SEL", "RESTORE FROM USB?", "single-project", "полный проект с нотами/pitch/velocity",
+            "fm1_midi_note", "fm1_midi_cc", "fm1_midi_record_steps", "fm1_midi_listen",
+            "RECORD_SET(2)", "канал 13", "выбранный трек", "step record", "TRS", "BLE",
             "confirm", "planId", "allowFactoryReplace", "factory",
             "не поддерживается", "SONG_STATE", "x0x", "fm1_button", "fm1_note",
         )) {

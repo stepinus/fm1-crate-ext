@@ -1,12 +1,23 @@
 package fm1.core
 
-/** One open MIDI connection exchanging complete SysEx messages (F0 .. F7). */
+/** One open MIDI connection exchanging complete messages (SysEx frames and raw channel/real-time messages). */
 interface SysexLink : AutoCloseable {
     /** Which device this link is open to (null if the transport cannot say). */
     val desc: DeviceDesc? get() = null
     suspend fun send(message: ByteArray)
     /** Next complete SysEx message, or null on timeout. Throws [LinkLost] if the device disappeared. */
     suspend fun receive(timeoutMs: Long): ByteArray?
+
+    /**
+     * Next complete MIDI message of any kind from the device: a SysEx frame or a raw non-SysEx
+     * message (channel/system common/real-time), whichever arrives first; null on timeout. The
+     * default wraps [receive] so links that only carry SysEx keep working.
+     */
+    suspend fun receiveMessage(timeoutMs: Long): MidiMessage? =
+        receive(timeoutMs)?.let { MidiMessage.SysEx(it) }
+
+    /** Sends raw MIDI bytes as one message (note/CC/real-time/SysEx). Default: [send]. */
+    suspend fun sendRaw(bytes: ByteArray) = send(bytes)
 }
 
 class LinkLost(msg: String = "device disconnected") : Exception(msg)
