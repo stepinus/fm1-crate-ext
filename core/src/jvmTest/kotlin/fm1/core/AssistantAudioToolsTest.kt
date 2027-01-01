@@ -1,5 +1,15 @@
 package fm1.core
 
+import ai.koog.agents.core.tools.ToolDescriptor
+import ai.koog.prompt.dsl.Prompt
+import ai.koog.prompt.executor.model.PromptExecutor
+import ai.koog.prompt.llm.LLModel
+import ai.koog.prompt.message.Message
+import ai.koog.prompt.message.ResponseMetaInfo
+import ai.koog.prompt.streaming.StreamFrame
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.datetime.Clock
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -205,7 +215,7 @@ class AssistantAudioToolsTest {
 
         for (bad in listOf("../evil.wav", "sub/ok.wav", "sub\\ok.wav", "..", ".", ".hidden.wav")) {
             val out = toolSet.audioAnalyze.execute(Fm1AudioAnalyzeArgs(file = bad))
-            assertTrue(out.contains("простое имя") || out.contains("выходит за пределы"), "traversal $bad: $out")
+            assertTrue(out.contains("простым именем") || out.contains("выходит за пределы"), "traversal $bad: $out")
         }
         val txt = toolSet.audioAnalyze.execute(Fm1AudioAnalyzeArgs(file = "notes.txt"))
         assertTrue(txt.contains("не WAV"), txt)
@@ -219,6 +229,8 @@ class AssistantAudioToolsTest {
         assertTrue(tooBig.contains("64 MB"), tooBig)
         assertEquals(0, cap.calls, "invalid inputs never reach the network")
         big.delete()
+        println("AUDIO-VALIDATE-CHECKED: traversal=${listOf("../evil.wav", "sub/ok.wav", "sub\\ok.wav", "..", ".", ".hidden.wav").size} nonWav=notes.txt missing=nope.wav oversized=big.wav")
+        Unit
     }
 
     @Test fun emptyFileListsInboxAndRecordingsWithoutNetwork() = runBlocking {
@@ -347,23 +359,65 @@ class AssistantAudioToolsTest {
         assertEquals(1, cap2.calls, "the budget check happens before the network call")
     }
 
+    /** Scripted model: first asks for fm1_audio_analyze, then answers after seeing the tool result. */
+    private class AudioTurnExecutor : PromptExecutor {
+        val toolNames = ArrayList<List<String>>()
+        private val meta = ResponseMetaInfo.create(Clock.System)
+
+        override suspend fun execute(prompt: Prompt, model: LLModel, tools: List<ToolDescriptor>): List<Message.Response> {
+            toolNames += tools.map { it.name }
+            val last = prompt.messages.lastOrNull()
+            return if (last !is Message.Tool.Result) {
+                listOf(
+                    Message.Tool.Call(
+                        id = "call-audio",
+                        tool = "fm1_audio_analyze",
+                        content = """{"source":"recording","file":"take.wav","question":"опиши ритм"}""",
+                        metaInfo = meta,
+                    ),
+                )
+            } else {
+                listOf(Message.Assistant("Готово: звук проанализирован.", meta, "stop"))
+            }
+        }
+
+        override fun executeStreaming(prompt: Prompt, model: LLModel, tools: List<ToolDescriptor>): Flow<StreamFrame> = emptyFlow()
+        override suspend fun moderate(prompt: Prompt, model: LLModel): ai.koog.prompt.dsl.ModerationResult = error("not used")
+        override fun close() {}
+    }
+
     @Test fun runTurnWiresTheAudioConfigAndRecordingsDir() = runBlocking {
         val inbox = scratchDir("turn-inbox")
         val recs = scratchDir("turn-rec")
         File(recs, "take.wav").writeBytes(wav16(8000, arrayOf(sine(8000, 0.2))))
         val cap = Capture()
-        // Smoke: runTurn accepts the audio wiring parameters and builds a tool set whose audio tool has the
-        // resolved audio model/endpoint/key/recordings dir (checked through the public tool set instead).
         val settings = AssistantSettings(
             endpoint = "https://routerai.ru/api/v1", apiKey = "test-key", model = "~deepseek/deepseek-v4-flash-latest",
             audioModel = "  google/gemini-2.5-flash  ",
-        ).resolved()
-        assertEquals("google/gemini-2.5-flash", settings.audioModel)
-        val cfg = AudioAnalysisConfig(settings.audioModel, settings.endpoint, settings.apiKey, inbox, recs)
-        val toolSet = set(cfg, cap)
-        val out = toolSet.audioAnalyze.execute(Fm1AudioAnalyzeArgs(source = "recording", file = "take.wav"))
-        assertTrue(out.contains("АНАЛИЗ"), out)
+        )
+        val resolved = settings.resolved()
+        assertEquals("google/gemini-2.5-flash", resolved.audioModel)
+        val session = ChatSession(id = "audio-turn", title = "audio", messages = listOf(ChatMessage("user", "проанализируй запись", 1)))
+        val fake = AudioTurnExecutor()
+        val turn = AssistantAgent.runTurn(
+            session, "проанализируй запись", settings, NoopDevice(),
+            promptExecutor = fake, bankInbox = inbox, recordingsDir = recs, audioPost = cap.post,
+        )
+        assertEquals("Готово: звук проанализирован.", turn.answer)
+        assertTrue(fake.toolNames.first().contains("fm1_audio_analyze"), "the audio tool is offered to the model")
+        val trace = turn.traces.single()
+        assertEquals("fm1_audio_analyze", trace.tool)
+        assertTrue(trace.result.contains("АНАЛИЗ"), trace.result)
+        assertFalse(trace.args.contains("test-key") || trace.result.contains(testKey()), "the key never reaches traces")
+        assertEquals(1, cap.calls, "exactly one offline audio POST went through the injected audioPost")
+        assertEquals("https://routerai.ru/api/v1/chat/completions", cap.urls.single())
+        assertEquals("Bearer " + resolved.apiKey, cap.headers.single()["Authorization"])
         val body = Json.parseToJsonElement(cap.bodies.single()).jsonObject
-        assertEquals("google/gemini-2.5-flash", body["model"]!!.jsonPrimitive.content)
+        assertEquals(resolved.audioModel, body["model"]!!.jsonPrimitive.content, "audioModel from resolved settings reached the tool")
+        val content = body["messages"]!!.jsonArray[1].jsonObject["content"]!!.jsonArray
+        assertEquals("опиши ритм", content[0].jsonObject["text"]!!.jsonPrimitive.content)
+        assertEquals("wav", content[1].jsonObject["input_audio"]!!.jsonObject["format"]!!.jsonPrimitive.content)
     }
+
+    private fun testKey(): String = "test-key"
 }
