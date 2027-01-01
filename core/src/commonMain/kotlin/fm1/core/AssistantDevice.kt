@@ -123,6 +123,20 @@ const val LCP_HELLO_TIMEOUT_MS = 1200L
 
 const val BANK_UNAVAILABLE = "сэмпл-банк недоступен: нужна прошивка LOOM-8 (stock или LOOM-8 Control)"
 
+/** Result of a LOOM-8 backup restore over USB-MIDI (see [AssistantDevice.restoreLoom8]). */
+data class RestoreResult(
+    val ok: Boolean,
+    /** `awaiting_sel` (data sent and checked, user must confirm SEL on the FM-1), `restored`, `invalid`, `timeout`, `error` or `unsupported`. */
+    val stage: String = "error",
+    /** The FM-1 received and verified the image and now asks RESTORE FROM USB?; the user confirms SEL on the device. */
+    val awaitingSel: Boolean = false,
+    val timeout: Boolean = false,
+    val bytesSent: Int = 0,
+    val error: String? = null,
+)
+
+const val RESTORE_UNAVAILABLE = "restore .loom8 недоступен: нужен физический FM-1 с LOOM-8 (Control 0.47) по USB-MIDI"
+
 /** Result of one sample-bank SysEx request (F0 7D 46 4C cmd ... F7), see [AssistantDevice.bankRequest]. */
 data class BankReply(
     val ok: Boolean,
@@ -203,4 +217,14 @@ interface AssistantDevice {
 
     /** Upload progress hook for the UI (stage, done, total). */
     suspend fun bankProgress(planId: String, stage: String, done: Int, total: Int) {}
+
+    /**
+     * Restores one LOOM-8 LM8B v2 backup image over USB-MIDI using the fm1-base backup protocol
+     * (host request cmd 0x41, device read requests 0x30, replies 0x30, control addresses OK/ASK/FAIL).
+     * The image's CRC-32 is computed here. Returns when the data is verified and the FM-1 shows the
+     * RESTORE FROM USB? question ([RestoreResult.awaitingSel], the user confirms SEL on the device),
+     * or on error/timeout. The default reports restore as unavailable (fake device, x0x, no transport).
+     */
+    suspend fun restoreLoom8(data: ByteArray, timeoutMs: Long = 20_000L): RestoreResult =
+        RestoreResult(ok = false, stage = "unsupported", error = RESTORE_UNAVAILABLE)
 }

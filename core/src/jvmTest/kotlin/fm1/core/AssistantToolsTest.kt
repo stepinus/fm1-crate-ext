@@ -73,6 +73,7 @@ class AssistantToolsTest {
                 "fm1_lcp_song_play", "fm1_lcp_song_edit_slot", "fm1_lcp_song_action", "fm1_lcp_song_stop",
                 "fm1_bank_info", "fm1_bank_read", "fm1_bank_list_staged", "fm1_bank_plan_add_sample", "fm1_bank_plan_remove_sample", "fm1_bank_plan_replace_sample", "fm1_bank_commit", "fm1_bank_abort",
                 "fm1_audio_analyze", "review_audio",
+                "fm1_template_list", "fm1_template_plan", "fm1_template_apply",
             ),
             set.tools.map { it.name },
         )

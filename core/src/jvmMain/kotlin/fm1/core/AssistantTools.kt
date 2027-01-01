@@ -32,8 +32,11 @@ class AssistantToolSet(
     reviewDir: java.io.File? = null,
     audio: AudioAnalysisConfig? = null,
     audioPost: AudioPost? = null,
+    templates: TemplateCatalog? = null,
 ) {
     val bank = BankSession(device, bankInbox)
+    /** Bundled LOOM-8 template catalog (assets/templates); injectable for tests. */
+    val templates: TemplateCatalog = templates ?: TemplateCatalog.fromResources()
     /** Model/credentials and WAV directories for the audio tools; defaults keep old call sites source-compatible. */
     val audioConfig: AudioAnalysisConfig = audio ?: AudioAnalysisConfig(inbox = bankInbox, recordings = recordingsDir, review = reviewDir)
     /** HTTP POST used by the audio tool; injectable so tests never touch the network. */
@@ -114,6 +117,11 @@ class AssistantToolSet(
     val audioAnalyze = Fm1AudioAnalyzeTool(this)
     val reviewAudio = Fm1ReviewAudioTool(this)
 
+    // Phase 3B: original LOOM-8 templates (single-project .loom8 restore into slot 1).
+    val templateList = Fm1TemplateListTool(this)
+    val templatePlan = Fm1TemplatePlanTool(this)
+    val templateApply = Fm1TemplateApplyTool(this)
+
     val tools: List<SimpleTool<*>> = listOf(
         connect, disconnect, status, events, button, turn, note, play, stop, master, releaseAll, wait,
         lcpStatus, lcpGetState, lcpMenu, lcpMenuAction, lcpConfirm, lcpUiNav,
@@ -125,6 +133,7 @@ class AssistantToolSet(
         lcpSongPlay, lcpSongEditSlot, lcpSongAction, lcpSongStop,
         bankInfo, bankRead, bankListStaged, bankPlanAdd, bankPlanRemove, bankPlanReplace, bankCommit, bankAbort,
         audioAnalyze, reviewAudio,
+        templateList, templatePlan, templateApply,
     )
 
     fun registry(): ToolRegistry = ToolRegistry { for (t in tools) tool(t) }

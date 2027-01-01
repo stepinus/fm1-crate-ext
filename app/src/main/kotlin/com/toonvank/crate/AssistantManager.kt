@@ -16,6 +16,7 @@ import fm1.core.ChatSession
 import fm1.core.DeviceSnapshot
 import fm1.core.Fm1Firmware
 import fm1.core.SessionMeta
+import fm1.core.TemplateCatalog
 import fm1.core.Tutor
 import fm1.core.mergeSummaryInto
 import kotlinx.coroutines.CancellationException
@@ -90,6 +91,10 @@ class AssistantManager(
 ) {
     private val work = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val store = AssistantSessionStore(File(app.filesDir, "assistant/sessions"))
+    /** Bundled LOOM-8 templates from APK assets (`assets/templates/templates.json` + `.loom8` files). */
+    private val templates: TemplateCatalog = TemplateCatalog.fromLoader { name ->
+        runCatching { app.assets.open("templates/$name").use { it.readBytes() } }.getOrNull()
+    }
     /** Staged sample inbox for the bank tools (UI picks files here via SAF; tools never open pickers). */
     val samplesInbox: File = File(app.filesDir, "assistant/samples-inbox").also { it.mkdirs() }
     /** Preview recordings (`filesDir/recordings`, WAV); read-only source for fm1_audio_analyze and review_audio. */
@@ -214,7 +219,7 @@ class AssistantManager(
                 }
                 publish(started)
                 val turn = try {
-                    AssistantAgent.runTurn(started, text, settings, controller, bankInbox = samplesInbox, recordingsDir = recordingsDir, reviewDir = reviewDir)
+                    AssistantAgent.runTurn(started, text, settings, controller, bankInbox = samplesInbox, recordingsDir = recordingsDir, reviewDir = reviewDir, templates = templates)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {

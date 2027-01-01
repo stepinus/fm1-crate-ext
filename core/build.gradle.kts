@@ -24,6 +24,10 @@ kotlin {
         jvmMain.dependencies {
             implementation("ai.koog:koog-agents:0.5.4")
         }
+        // JVM tests read the bundled Android assets (tutor lessons, templates) from the classpath.
+        val jvmTest by getting {
+            resources.srcDir("../app/src/main/assets")
+        }
     }
 }
 tasks.withType<Test> { useJUnitPlatform(); environment("FM1_TEST_CATALOG", System.getenv("FM1_TEST_CATALOG") ?: "") }

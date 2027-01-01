@@ -20,6 +20,10 @@ import fm1.core.LcpState
 import fm1.core.LinkLost
 import fm1.core.Loom8ScreenState
 import fm1.core.Loom8SysEx
+import fm1.core.Loom8Backup
+import fm1.core.RESTORE_UNAVAILABLE
+import fm1.core.RestoreResult
+import fm1.core.SevenBit
 import fm1.core.MirrorProtocol
 import fm1.core.PhysicalFm1Transport
 import fm1.core.ScreenMirror
@@ -43,6 +47,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.zip.CRC32
 
 /**
  * The one owner of the USB-MIDI link while the assistant works with the FM-1.
@@ -107,6 +112,13 @@ class AssistantDeviceController(
     private var bankBusy = false
     private var bankSessionActive = false
     private val bankGate = BankSessionGate()
+
+    // ---- LOOM-8 backup restore (fm1-base backup.c: host 0x41, device read requests/replies 0x30) ----
+    private class RestoreState(val image: ByteArray, val done: CompletableDeferred<RestoreResult>) {
+        var sent: Int = 0
+    }
+    private val restoreSync = Any()
+    private var restoreState: RestoreState? = null
 
     /** Serializes every write to the shared MIDI link so poll frames and bank/LCP frames never overlap. */
     private val wireSend = Mutex()
@@ -256,6 +268,7 @@ class AssistantDeviceController(
             lcpStateRef = LcpState()
         }
         dropBank("link closed")
+        dropRestore("FM-1 отключён во время restore")
         if (p != null) runCatching { p.close() } else runCatching { l?.close() }
     }
 
@@ -444,6 +457,18 @@ class AssistantDeviceController(
             lcpStateRef = LcpState()
         }
         dropBank("link lost")
+        dropRestore("FM-1 отключён во время restore: ничего не подтверждено")
+    }
+
+    private fun restoreActive(): Boolean = synchronized(restoreSync) { restoreState != null }
+
+    private fun dropRestore(error: String) {
+        val st = synchronized(restoreSync) {
+            val cur = restoreState
+            restoreState = null
+            cur
+        }
+        st?.done?.complete(RestoreResult(ok = false, stage = "error", bytesSent = st.sent, error = error))
     }
 
     private fun dropBank(error: String) {
@@ -456,10 +481,14 @@ class AssistantDeviceController(
         bankGate.reset()
     }
 
-    private fun bankQuiet(): Boolean = synchronized(bankSync) { bankBusy || bankSessionActive || bankGate.active() }
+    private fun bankQuiet(): Boolean = synchronized(bankSync) {
+        restoreActive() || bankBusy || bankSessionActive || bankGate.active()
+    }
 
-    /** LCP is refused while any bank operation/upload is active (SR/mirror/keep-alive poll traffic is paused too). */
-    private fun lcpAllowed(): Boolean = synchronized(bankSync) { !bankBusy && !bankSessionActive && bankGate.lcpAllowed() }
+    /** LCP is refused while any bank operation/upload or restore is active (poll traffic is paused too). */
+    private fun lcpAllowed(): Boolean = synchronized(bankSync) {
+        !restoreActive() && !bankBusy && !bankSessionActive && bankGate.lcpAllowed()
+    }
 
     /**
      * Sends one poll frame (SR/mirror/keep-alive/refresh) under the shared wire mutex and re-checks the bank
@@ -525,6 +554,174 @@ class AssistantDeviceController(
         }
     }
 
+    override suspend fun restoreLoom8(data: ByteArray, timeoutMs: Long): RestoreResult {
+        val l = link ?: return RestoreResult(ok = false, stage = "error", error = "FM-1 не подключён: вызови fm1_connect и повтори")
+        if (fw != Fm1Firmware.LOOM8) {
+            return RestoreResult(ok = false, stage = "unsupported", error = "$RESTORE_UNAVAILABLE (прошивка ${fw.id})")
+        }
+        runCatching { Loom8Backup.parseSingleProject(data) }.getOrElse { e ->
+            return RestoreResult(ok = false, stage = "invalid", error = "некорректный .loom8: ${e.message?.take(160)}")
+        }
+        val crc = CRC32().apply { update(data) }.value
+        val done = CompletableDeferred<RestoreResult>()
+        val st = RestoreState(data, done)
+        synchronized(restoreSync) {
+            if (restoreState != null) return RestoreResult(ok = false, stage = "busy", error = "restore уже выполняется")
+            restoreState = st
+        }
+        val body = ByteArray(8)
+        fun le32(o: Int, v: Long) {
+            for (i in 0..3) body[o + i] = ((v ushr (8 * i)) and 0xFF).toByte()
+        }
+        le32(0, data.size.toLong())
+        le32(4, crc)
+        val sent = runCatching { sendWire(l, restoreFrame(0x41, body)) }
+        if (sent.isFailure) {
+            val err = "не удалось отправить запрос restore: ${sent.exceptionOrNull()?.message?.take(160)}"
+            finishRestore(st, RestoreResult(ok = false, stage = "error", bytesSent = st.sent, error = err))
+            if (sent.exceptionOrNull() is LinkLost) lost(l)
+            return done.await()
+        }
+        return try {
+            val res = withTimeoutOrNull(timeoutMs) { done.await() }
+            if (res == null) {
+                val err = RestoreResult(
+                    ok = false, stage = "timeout", timeout = true, bytesSent = st.sent,
+                    error = "FM-1 не запросил данные restore за ${timeoutMs / 1000} с: проверь, что он подключён, " +
+                        "остановлен (STOP) и прошивка поддерживает USB restore; ничего не подтверждено.",
+                )
+                finishRestore(st, err)
+                err
+            } else res
+        } catch (e: CancellationException) {
+            finishRestore(st, RestoreResult(ok = false, stage = "error", bytesSent = st.sent, error = "restore отменён"))
+            throw e
+        }
+    }
+
+    /** 00 59 cmd len body chk framing (ota.c), F0 ... F7 with 7-bit packing; same as fm1_install.frame. */
+    private fun restoreFrame(cmd: Int, body: ByteArray): ByteArray {
+        val msg = ByteArray(6 + body.size + 1)
+        msg[0] = 0
+        msg[1] = 0x59
+        msg[2] = cmd.toByte()
+        msg[3] = (body.size and 0xFF).toByte()
+        msg[4] = ((body.size shr 8) and 0xFF).toByte()
+        msg[5] = 0
+        System.arraycopy(body, 0, msg, 6, body.size)
+        var sum = 0
+        for (i in 6 until 6 + body.size) sum += msg[i].toInt() and 0xFF
+        msg[6 + body.size] = (sum.inv() and 0xFF).toByte()
+        return byteArrayOf(0xF0.toByte()) + SevenBit.pack(msg) + byteArrayOf(0xF7.toByte())
+    }
+
+    /** Reply to a device read request (fm1_install.response): 00 59 30 (n+8) 00 fl addr4 len3 data chk. */
+    private fun restoreResponse(addr: Long, data: ByteArray, fl: Int): ByteArray {
+        val n = data.size
+        val body = ByteArray(14 + n)
+        body[0] = 0
+        body[1] = 0x59
+        body[2] = 0x30
+        body[3] = ((n + 8) and 0xFF).toByte()
+        body[4] = (((n + 8) shr 8) and 0xFF).toByte()
+        body[5] = 0
+        body[6] = (fl and 0xFF).toByte()
+        for (i in 0..3) body[7 + i] = ((addr ushr (8 * i)) and 0xFF).toByte()
+        body[11] = (n and 0xFF).toByte()
+        body[12] = ((n shr 8) and 0xFF).toByte()
+        body[13] = 0
+        System.arraycopy(data, 0, body, 14, n)
+        var sum = 0
+        for (i in 6 until body.size) sum += body[i].toInt() and 0xFF
+        val msg = ByteArray(body.size + 1)
+        System.arraycopy(body, 0, msg, 0, body.size)
+        msg[body.size] = (sum.inv() and 0xFF).toByte()
+        return byteArrayOf(0xF0.toByte()) + SevenBit.pack(msg) + byteArrayOf(0xF7.toByte())
+    }
+
+    /** Device read request 00 59 30: -> (flags, addr, len), null when the frame is not one (bad checksum/short). */
+    private fun parseRestoreRequest(frame: ByteArray): Triple<Int, Long, Int>? {
+        if (frame.size < 2 || frame[0] != 0xF0.toByte() || frame[frame.size - 1] != 0xF7.toByte()) return null
+        val u = runCatching { SevenBit.unpack(frame.copyOfRange(1, frame.size - 1)) }.getOrNull() ?: return null
+        if (u.size != 15 || u[0].toInt() != 0 || (u[1].toInt() and 0xFF) != 0x59 || (u[2].toInt() and 0xFF) != 0x30) return null
+        var sum = 0
+        for (i in 6..13) sum += u[i].toInt() and 0xFF
+        if ((sum.inv() and 0xFF) != (u[14].toInt() and 0xFF)) return null
+        val fl = u[6].toInt() and 0xFF
+        var addr = 0L
+        for (i in 0..3) addr = addr or ((u[7 + i].toLong() and 0xFF) shl (8 * i))
+        val n = (u[11].toInt() and 0xFF) or ((u[12].toInt() and 0xFF) shl 8) or ((u[13].toInt() and 0xFF) shl 16)
+        return Triple(fl, addr, n)
+    }
+
+    private fun finishRestore(st: RestoreState, result: RestoreResult) {
+        synchronized(restoreSync) { if (restoreState === st) restoreState = null }
+        st.done.complete(result)
+    }
+
+    /**
+     * Handles one frame while a restore is active. The FM-1 asks for pieces of the image (addr < len),
+     * then reads the control address RS_ASK_ADDR (data checked, waiting for SEL on the device),
+     * RS_OK_ADDR (restored) or RS_FAIL_ADDR|code. ASK completes the call with [RestoreResult.awaitingSel]
+     * so the tool returns instead of waiting for the user's SEL; the read loop keeps running.
+     */
+    private suspend fun handleRestoreFrame(l: SysexLink, frame: ByteArray) {
+        val st = synchronized(restoreSync) { restoreState } ?: return
+        val r = parseRestoreRequest(frame) ?: return
+        val (fl, addr, n) = r
+        val top = ((addr ushr 24) and 0xFF).toInt()
+        val okBytes = "success\u0000".toByteArray(Charsets.US_ASCII)
+        when (top) {
+            0xC1 -> { // RS_ASK_ADDR: data received and verified; the device asks RESTORE FROM USB?
+                sendWire(l, restoreResponse(addr, okBytes, fl))
+                st.sent = st.image.size
+                finishRestore(st, RestoreResult(ok = true, stage = "awaiting_sel", awaitingSel = true, bytesSent = st.image.size))
+            }
+            0xC0 -> { // RS_OK_ADDR: restored and reloaded
+                sendWire(l, restoreResponse(addr, okBytes, fl))
+                st.sent = st.image.size
+                finishRestore(st, RestoreResult(ok = true, stage = "restored", bytesSent = st.image.size))
+            }
+            0xCF -> { // RS_FAIL_ADDR | code
+                sendWire(l, restoreResponse(addr, okBytes, fl))
+                val code = (addr and 0xFFFF).toInt()
+                finishRestore(st, RestoreResult(ok = false, stage = "error", bytesSent = st.sent, error = restoreErrorText(code)))
+            }
+            else -> {
+                if (n > MAX_RESTORE_REQUEST || addr < 0 || addr >= st.image.size.toLong()) {
+                    finishRestore(st, RestoreResult(
+                        ok = false, stage = "error", bytesSent = st.sent,
+                        error = "FM-1 запросил данные вне образа (${addr}+$n при ${st.image.size} B); restore прерван",
+                    ))
+                    return
+                }
+                val padded = ByteArray(n)
+                val have = minOf(n.toLong(), st.image.size - addr).toInt()
+                System.arraycopy(st.image, addr.toInt(), padded, 0, have)
+                sendWire(l, restoreResponse(addr, padded, fl))
+                st.sent = maxOf(st.sent, minOf(addr + n, st.image.size.toLong()).toInt())
+            }
+        }
+    }
+
+    private fun restoreErrorText(code: Int): String = when (code) {
+        1 -> "неверный размер файла (код 1)"
+        2 -> "сбой передачи: FM-1 не получил данные (код 2)"
+        3 -> "неверный заголовок файла: не LM8B v2 или другая прошивка (код 3)"
+        4 -> "неверный заголовок объекта (код 4)"
+        5 -> "CRC-32 объекта не совпал (код 5): файл повреждён при передаче"
+        6 -> "общий CRC-32 не совпал (код 6)"
+        7 -> "ошибка стирания flash (код 7)"
+        8 -> "ошибка записи flash (код 8)"
+        9 -> "read-back не совпал: flash не держит записанное (код 9)"
+        10 -> "FM-1 играет: STOP FIRST — останови транспорт и повтори restore (код 10)"
+        11 -> "на FM-1 выбрано «нет» (HOME), восстановление отменено, ничего не изменено (код 11)"
+        12 -> "ошибка записи заголовков (код 12)"
+        13 -> "FM-1 не получил подтверждение SEL за отведённое время (код 13), ничего не изменено"
+        14 -> "нет места в памяти FM-1 (код 14): вставь карту, перезагрузи FM-1 и повтори"
+        else -> "FM-1 не восстановил бэкап (код $code)"
+    }
+
     private fun startReadLoop(l: SysexLink, firmware: Fm1Firmware) {
         readJob?.cancel()
         readJob = scope.launch(Dispatchers.IO) {
@@ -562,6 +759,10 @@ class AssistantDeviceController(
                         }
                     }
                     val frame = l.receive(250) ?: continue
+                    if (restoreActive()) {
+                        handleRestoreFrame(l, frame)
+                        continue
+                    }
                     if (handleBankReply(frame)) continue
                     val lcpReply = Lcp.parse(frame)
                     if (lcpReply != null) {
@@ -685,5 +886,6 @@ class AssistantDeviceController(
         const val SR_POLL_MS = 1_000L
         const val KEEP_MS = 1_000L
         const val MAX_EVENTS = 100
+        const val MAX_RESTORE_REQUEST = 512
     }
 }
