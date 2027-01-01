@@ -88,10 +88,10 @@ data class LibraryBackup(
         fun fromJson(text: String): LibraryBackup {
             require(text.encodeToByteArray().size <= MAX_BYTES) { "The backup file is larger than ${MAX_BYTES / 1024} KB" }
             val obj = runCatching { Json.parseToJsonElement(text) as? kotlinx.serialization.json.JsonObject }.getOrNull()
-                ?: throw IllegalArgumentException("That is not an FM-1 Crate library backup")
-            for (k in listOf("format", "app", "kind", "library")) require(k in obj) { "That is not an FM-1 Crate library backup" }
+                ?: throw IllegalArgumentException("That is not an fm1-assistant library backup")
+            for (k in listOf("format", "app", "kind", "library")) require(k in obj) { "That is not an fm1-assistant library backup" }
             val b = json.decodeFromString<LibraryBackup>(text)
-            require(b.app == APP && b.kind == KIND) { "That is not an FM-1 Crate library backup" }
+            require(b.app == APP && b.kind == KIND) { "That is not an fm1-assistant library backup" }
             require(b.format <= FORMAT) { "This backup was made by a newer version of the app" }
             require(b.library.format <= Library.FORMAT) { "This backup was made by a newer version of the app" }
             return b

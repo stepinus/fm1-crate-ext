@@ -40,7 +40,7 @@ class InstallJournal(private val now: () -> Long, private val read: () -> String
 
     /** Plain-text report for sharing with a bug report or a helper. */
     fun report(entry: JournalEntry?, extra: List<String> = emptyList()): String = buildString {
-        appendLine("FM-1 Crate install report")
+        appendLine("fm1-assistant install report")
         if (entry != null) {
             appendLine("package: ${entry.title} (${entry.product})")
             appendLine("sha256: ${entry.sha256}")

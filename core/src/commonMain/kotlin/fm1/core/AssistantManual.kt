@@ -71,7 +71,7 @@ T1 (trk 0), паттерн 0, длина 16:
 - Цикл: запись → `review_audio` с конкретным `goal` → разбор → правки/перегенерация → новая запись → снова review. Не более 3–4 ревью подряд без действий. Не выдумывай неслышанный звук; `review_audio` не трогает FM-1, 1 операция, не REPEAT_EXEMPT, звук в RouterAI только в этом цикле.
 
 ## 9. Шаблоны LOOM-8 (`fm1_template_list`, `fm1_template_plan`, `fm1_template_apply`)
-- `fm1_template_list({"filter":"techno"})` — офлайн-список шаблонов FM1 Crate (CC0-1.0): id, название, BPM, теги, автор/лицензия. `filter` пуст = все; FM-1 и сеть не трогаются.
+- `fm1_template_list({"filter":"techno"})` — офлайн-список шаблонов fm1-assistant (CC0-1.0): id, название, BPM, теги, автор/лицензия. `filter` пуст = все; FM-1 и сеть не трогаются.
 - `fm1_template_plan({"template":"microhouse-groove"})` — офлайн-план: BPM, описание, слот 1, размер `.loom8`; предупреждает «заменит слот 1; другие слоты/пресеты не трогаются»; нужен STOP и подтверждение SEL; требуется `confirm:true`.
 - `fm1_template_apply({"template":"microhouse-groove","confirm":false})` — только план. `confirm:true` — ТОЛЬКО после явного согласия заменить слот 1: STOP, затем single-project `.loom8` по USB-MIDI restore. Ответ `awaiting_sel`: данные проверены, попроси нажать SEL на FM-1 (RESTORE FROM USB?; STOP/HOME — отмена); после перезагрузки трек в слоте 1. Слоты 2–3, пресеты/киты не трогаются; полный проект с нотами/pitch/velocity и сценами; нет устройства/x0x — честная ошибка. По Bluetooth MIDI LCP/ноты/паттерны работают, а restore .loom8/банк сэмплов/прошивка недоступны — только USB. 1 операция, не REPEAT_EXEMPT; без согласия `confirm:true` не ставь.
 

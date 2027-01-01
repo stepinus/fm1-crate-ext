@@ -318,7 +318,7 @@ private fun TextOnlyNote() {
     Panel(color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Text("Pixels are off in this firmware", style = MaterialTheme.typography.titleMedium)
         Text("The official LOOM-8 v0.46 release has its screen mirror off (mirror = false): it answers the screen-reader protocol (SR) only, so Crate shows its text state above.", style = MaterialTheme.typography.bodyMedium)
-        Text("Pixel mirroring works on fm1-base / LOOM-8 dev builds with FM1B_MIRROR=1 (mirror = true in fm1.toml) and on Big Screen firmwares. Crate never flashes a firmware by itself.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Pixel mirroring works on fm1-base / LOOM-8 dev builds with FM1B_MIRROR=1 (mirror = true in fm1.toml) and on Big Screen firmwares. fm1-assistant never flashes a firmware by itself.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -329,6 +329,6 @@ private fun UnsupportedNote(disconnected: Boolean = false) {
         Text("- fm1-base / LOOM-8 dev builds with FM1B_MIRROR=1 (mirror = true) and Big Screen firmwares stream pixels.", style = MaterialTheme.typography.bodySmall)
         Text("- The official LOOM-8 v0.46 release sends screen text only (its mirror is off).", style = MaterialTheme.typography.bodySmall)
         Text("- x0x and stock V15 firmware have no screen protocol.", style = MaterialTheme.typography.bodySmall)
-        Text("Crate never flashes a firmware automatically. Install a mirror or Big Screen build yourself if you want pixels here.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("fm1-assistant never flashes a firmware automatically. Install a mirror or Big Screen build yourself if you want pixels here.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

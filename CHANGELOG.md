@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **Renamed the app to `fm1-assistant`.** The launcher label (`@string/app_name` in
+  `res/values/strings.xml`), Discover header, About/settings screens, notification channels and
+  ongoing install notification, video overlay caption, error texts and the assistant/tutor system
+  prompts now say `fm1-assistant`. `applicationId` and the backup `app` format field stay
+  `com.toonvank.crate` / `.debug` and `fm1-crate` so updates and existing backups keep working.
+- **New adaptive icon** (`drawable/ic_launcher_background.xml`, `ic_launcher_foreground.xml`,
+  `ic_launcher_monochrome.xml`; `mipmap-anydpi-v26/ic_launcher{,_round}.xml`): a neon FM-synthesis
+  wave (cyan→lime→yellow gradient ribbon over a magenta sideband) with sparkles on an indigo/violet
+  gradient, plus a monochrome layer for Android 13+ themed icons. The notification icon
+  (`drawable/ic_stat.xml`) matches the waveform.
+- README title/description, web `<title>`/manifest, and Fastlane title updated to match.
+- **Test suite**: 549 tests passing (`:core:jvmTest`).
+
 ## 0.8.0-beta.4 (1 January 2027)
 
 - **Samples parity with the official LOOM-8 samples page.**

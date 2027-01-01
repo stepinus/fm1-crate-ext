@@ -1,6 +1,6 @@
 {
-  "name": "FM-1 Crate",
-  "short_name": "Crate",
+  "name": "fm1-assistant",
+  "short_name": "fm1-assistant",
   "description": "Find, try, collect and install community firmwares for the M-VAVE FM-1",
   "start_url": "./",
   "display": "standalone",
