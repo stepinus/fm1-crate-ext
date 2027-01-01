@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- **Drums Edge (2026, on-device) is the default drum-pattern generator in the Models tab.** OptimAI Drums Edge
+  (HuggingFace `optimainetwork/OptimAI-Drums-Edge`, 2026-12-24, Apache-2.0) is ported to pure Kotlin (`DrumsEdge.kt`,
+  no WebView/network/keys): 2-layer GRU-192 over 32 sixteenths, 9 drums, 22 styles in the header (8 recommended:
+  rock, funk, jazz, latin, hiphop, soul, afrocuban, neworleans), bpm 60..200, heat 0.1..2.0, fill, bar 1|2, and
+  velocity + microtiming. The 453,380-byte `drums.bin` is bundled in the APK as a core resource
+  (`core/src/jvmMain/resources/drums_edge/drums.bin`). The numpy `default_rng` seed (SeedSequence + PCG64) is
+  reproduced bit-exactly, so a seed deterministically fixes the groove; golden tests compare 10 style/seed/bar cases
+  stroke-for-stroke with `example.py`. Generated patterns are stored as `drumsedge-<uuid>` in `GeneratedPatternStore`
+  (mapping is the same 9 classes -> 11 FM-1 kit sounds) and applied through `fm1_template_apply` (plan, then confirm).
+- **Magenta 1 stays as legacy.** The 2021 Magenta.js MusicVAE `drums_2bar_lokl_small` generator is kept below the
+  Drums Edge panel in the Models tab (and in the assistant tool) as fallback/legacy; no checkpoint is shipped.
+- **Docs and notices.** NOTICE.md lists OptimAI Drums Edge (Apache-2.0, size + SHA-256) and credits the Groove MIDI
+  Dataset (CC BY 4.0, Google Magenta); the Apache-2.0 licence text and manual §12 / README / CHANGELOG are updated.
+- **Tests:** 509 jvmTest, 0 failures/errors/skipped.
+
 ## 0.8.0-beta.2 (1 January 2027)
 
 Reliability fixes for the Assistant against a real LOOM-8, plus an opt-in host-emulator test suite.

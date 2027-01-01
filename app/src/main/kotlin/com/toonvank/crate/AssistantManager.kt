@@ -22,6 +22,7 @@ import fm1.core.AssistantModelLab
 import fm1.core.BankPackPolicy
 import fm1.core.PackPolicy
 import fm1.core.GeneratedPattern
+import fm1.core.DrumsEdge
 import fm1.core.MagentaPattern
 import fm1.core.PatternGenerateRequest
 import fm1.core.AssistantToolSet
@@ -160,6 +161,17 @@ data class AssistantUiState(
     val patternApplyResult: String? = null,
     val patternApplyError: String? = null,
     val patternTrack: Int = 0,
+    // ---- Models lab: Drums Edge (2026, on-device, default) — separate state so Magenta legacy does not clash ----
+    val drumsEdgePattern: GeneratedPattern? = null,
+    val drumsEdgeBusy: Boolean = false,
+    val drumsEdgeError: String? = null,
+    val drumsEdgeMessage: String? = null,
+    val drumsEdgeApplyBusy: Boolean = false,
+    /** Plan JSON of confirm=false for the Drums Edge pattern. */
+    val drumsEdgeApplyPlan: String? = null,
+    val drumsEdgeApplyResult: String? = null,
+    val drumsEdgeApplyError: String? = null,
+    val drumsEdgeTrack: Int = 0,
     val textureBusy: Boolean = false,
     val textureError: String? = null,
     val textureMessage: String? = null,
@@ -1603,6 +1615,142 @@ class AssistantManager(
                 throw e
             } catch (e: Throwable) {
                 _state.update { it.copy(patternApplyBusy = false, patternApplyError = "Применение паттерна не удалось: ${(e.message ?: e::class.simpleName ?: "ошибка").take(260)}") }
+            }
+        }
+    }
+
+    // ---- Models lab: Drums Edge (2026, on-device, bundled model) — default pattern generator ----
+
+    /**
+     * Generates a 16-step drum pattern with OptimAI Drums Edge (bundled 453 KB model, pure Kotlin,
+     * deterministic numpy PCG64 seed), saves it as `drumsedge-<uuid>` in [patternStore] and shows
+     * the 9x16 masks. No download, no WebView, no network.
+     */
+    fun generateDrumsEdgePattern(style: String, bpm: Double, heat: Double, fill: Boolean, seed: Long, bar: Int) {
+        if (_state.value.drumsEdgeBusy) return
+        val styleKey = DrumsEdge.styleOf(style)
+        if (styleKey == null) {
+            _state.update { it.copy(drumsEdgeError = "неизвестный style '$style'. Допустимые: ${DrumsEdge.STYLES.joinToString(", ")}") }
+            return
+        }
+        if (!bpm.isFinite() || bpm < DrumsEdge.BPM_MIN || bpm > DrumsEdge.BPM_MAX) {
+            _state.update { it.copy(drumsEdgeError = "bpm должен быть ${DrumsEdge.BPM_MIN.toInt()}..${DrumsEdge.BPM_MAX.toInt()}, получено $bpm") }
+            return
+        }
+        if (!heat.isFinite() || heat < DrumsEdge.HEAT_MIN || heat > DrumsEdge.HEAT_MAX) {
+            _state.update { it.copy(drumsEdgeError = "heat должен быть ${DrumsEdge.HEAT_MIN}..${DrumsEdge.HEAT_MAX}, получено $heat") }
+            return
+        }
+        if (seed < 0) {
+            _state.update { it.copy(drumsEdgeError = "seed должен быть неотрицательным целым (0..${Long.MAX_VALUE}), получено $seed") }
+            return
+        }
+        if (bar !in 1..DrumsEdge.GENERATED_BARS) {
+            _state.update { it.copy(drumsEdgeError = "bar должен быть 1 или 2, получено $bar") }
+            return
+        }
+        _state.update {
+            it.copy(
+                drumsEdgeBusy = true, drumsEdgeError = null,
+                drumsEdgeMessage = "Генерация паттерна Drums Edge ($styleKey, bpm $bpm, heat $heat, fill $fill, bar $bar, seed $seed)…",
+                drumsEdgeApplyPlan = null, drumsEdgeApplyResult = null, drumsEdgeApplyError = null,
+            )
+        }
+        work.launch {
+            try {
+                val set = AssistantToolSet(deviceFacade, templates = templates, patternStore = patternStore)
+                val out = withContext(Dispatchers.IO) {
+                    AssistantModelLab.generateDrumsEdgePattern(
+                        set, style = styleKey, bpm = bpm, heat = heat, fill = fill, seed = seed, bar = bar
+                    )
+                }
+                val ok = out.contains("\"ok\":true")
+                val id = jsonString(out, "id")
+                if (!ok || id == null) {
+                    val why = jsonString(out, "error") ?: "генератор вернул ошибку"
+                    _state.update {
+                        it.copy(drumsEdgeBusy = false, drumsEdgeMessage = null, drumsEdgeError = "Генерация паттерна не удалась: ${why.take(400)}")
+                    }
+                    return@launch
+                }
+                val pattern = patternStore.load(id)
+                if (pattern == null) {
+                    _state.update {
+                        it.copy(drumsEdgeBusy = false, drumsEdgeMessage = null, drumsEdgeError = "Генерация паттерна не удалась: не удалось прочитать шаблон $id из хранилища.")
+                    }
+                    return@launch
+                }
+                _state.update {
+                    it.copy(
+                        drumsEdgeBusy = false, drumsEdgePattern = pattern, drumsEdgeError = null,
+                        drumsEdgeMessage = "Паттерн $id (Drums Edge) готов: ${MagentaPattern.totalOn(pattern.masks)} шагов ON из 16 · $styleKey, bpm $bpm, heat $heat, fill $fill, bar $bar, seed $seed",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _state.update { it.copy(drumsEdgeBusy = false, drumsEdgeMessage = null, drumsEdgeError = "Генерация паттерна не удалась: ${(e.message ?: e::class.simpleName ?: "ошибка").take(300)}") }
+            }
+        }
+    }
+
+    /** Selects the target drum track 0..7 (T1..T8) for the Drums Edge pattern (state lives in the manager). */
+    fun setDrumsEdgeTrack(t: Int) {
+        if (t !in 0..7) return
+        _state.update { it.copy(drumsEdgeTrack = t, drumsEdgeApplyPlan = null, drumsEdgeApplyResult = null, drumsEdgeApplyError = null) }
+    }
+
+    /**
+     * Applies the generated Drums Edge pattern to drum track [track] (0..7) through the same
+     * `fm1_template_apply` path: confirm=false returns only the plan; confirm=true toggles the
+     * differing drum steps over LCP and reads them back.
+     */
+    fun applyDrumsEdgePattern(track: Int, confirm: Boolean) {
+        val st = _state.value
+        val p = st.drumsEdgePattern ?: run {
+            _state.update { it.copy(drumsEdgeApplyError = "Сначала сгенерируй паттерн Drums Edge") }
+            return
+        }
+        if (st.drumsEdgeApplyBusy) return
+        if (track !in 0..7) {
+            _state.update { it.copy(drumsEdgeApplyError = "Трек должен быть 0..7 (T1..T8), получено $track") }
+            return
+        }
+        if (confirm && !st.device.connected) {
+            _state.update { it.copy(drumsEdgeApplyError = "FM-1 не подключён: подключи его (USB или Bluetooth — LCP работает и по BLE) и повтори") }
+            return
+        }
+        _state.update {
+            it.copy(
+                drumsEdgeApplyBusy = true, drumsEdgeApplyError = null, drumsEdgeTrack = track,
+                drumsEdgeApplyResult = null, drumsEdgeApplyPlan = if (!confirm) null else it.drumsEdgeApplyPlan,
+            )
+        }
+        work.launch {
+            try {
+                val set = AssistantToolSet(deviceFacade, templates = templates, patternStore = patternStore)
+                val out = AssistantModelLab.applyPattern(set, template = p.id, confirm = confirm, trk = track)
+                if (!confirm) {
+                    _state.update {
+                        it.copy(
+                            drumsEdgeApplyBusy = false, drumsEdgeApplyPlan = summarizePatternPlan(out),
+                            drumsEdgeMessage = "План для T${track + 1} готов (confirm=false): на FM-1 ничего не отправлено. Нажми «Применить», чтобы записать шаги.",
+                        )
+                    }
+                } else {
+                    val ok = out.contains("\"ok\":true")
+                    _state.update {
+                        it.copy(
+                            drumsEdgeApplyBusy = false, drumsEdgeApplyResult = summarizePatternResult(out),
+                            drumsEdgeApplyError = if (ok) null else "Применение к T${track + 1} не удалось: ${jsonString(out, "error") ?: jsonString(out, "message") ?: out.take(240)}",
+                            drumsEdgeMessage = if (ok) "Паттерн ${p.id} применён к T${track + 1} и перечитан." else it.drumsEdgeMessage,
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _state.update { it.copy(drumsEdgeApplyBusy = false, drumsEdgeApplyError = "Применение паттерна не удалось: ${(e.message ?: e::class.simpleName ?: "ошибка").take(260)}") }
             }
         }
     }

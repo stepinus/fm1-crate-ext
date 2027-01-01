@@ -518,6 +518,78 @@ class AssistantUiContractTest {
         assertTrue(ctrl.contains("BLE_RESTORE_UNAVAILABLE") && ctrl.contains("BLE_BANK_UNAVAILABLE"), "USB-only operations gated on BLE")
     }
 
+    @Test fun drumsEdgeIsTheDefaultPatternGeneratorAndMagentaIsLegacy() {
+        val screen = source("ModelsScreen.kt")
+        val manager = source("AssistantManager.kt")
+        val core = File("../core/src/jvmMain/kotlin/fm1/core/DrumsEdge.kt").readText()
+        val store = File("../core/src/jvmMain/kotlin/fm1/core/MagentaPatterns.kt").readText()
+        val lab = File("../core/src/jvmMain/kotlin/fm1/core/AssistantModelLab.kt").readText()
+
+        // Drums Edge (2026) is the default, on-device panel and sits ABOVE the legacy Magenta panel.
+        val deIdx = screen.indexOf("Drums Edge (2026, on-device)")
+        val mgIdx = screen.indexOf("Magenta 1 — legacy (2021)")
+        assertTrue(deIdx >= 0, "Drums Edge panel exists")
+        assertTrue(mgIdx > deIdx, "Drums Edge panel is rendered before (above) the legacy Magenta panel")
+        assertTrue(screen.contains("Apache-2.0") && screen.contains("453 КБ") && screen.contains("GRU 192"), "model facts and licence are on the panel")
+        assertTrue(screen.contains("PCG64"), "the UI explains the deterministic numpy PCG64 seed")
+        assertTrue(screen.contains("DrumsEdge.STYLES"), "style chips come from DrumsEdge.STYLES")
+        for (s in DrumsEdge.STYLES) assertTrue(screen.contains("\"$s\"") || screen.contains(s), "style $s reachable in UI")
+        assertTrue(screen.contains("valueRange = 60f..200f"), "bpm slider 60..200")
+        assertTrue(screen.contains("valueRange = 0.1f..1f"), "heat slider 0..1 (0.1 minimum)")
+        assertTrue(screen.contains("Fill (сбивка)") && screen.contains("без филла"), "fill toggle present")
+        assertTrue(screen.contains("1..DrumsEdge.GENERATED_BARS"), "bar chips 1..2")
+        assertTrue(screen.contains("Seed (PCG64)") && screen.contains("Случайный"), "seed field and random button")
+        assertTrue(screen.contains("Сгенерировать"), "generate button")
+        assertTrue(screen.contains("vm.assistant.generateDrumsEdgePattern("), "generate calls the manager")
+        assertTrue(screen.contains("for (c in DrumsEdge.CLASSES)"), "9x16 grid iterates DrumsEdge.CLASSES")
+        assertTrue(screen.contains("0 until DrumsEdge.STEPS_PER_BAR"), "grid has 16 step columns")
+        assertTrue(screen.contains("Маски 9 классов × 16 шагов"), "grid is described as 9x16")
+        assertTrue(screen.contains("for (t in 0..7)"), "track selector covers T1..T8")
+        assertTrue(screen.contains("vm.assistant.setDrumsEdgeTrack("), "track choice goes to the manager")
+        assertTrue(screen.contains("vm.assistant.applyDrumsEdgePattern("), "plan/apply calls the manager")
+        assertTrue(screen.contains("Применить к треку T"), "apply button names the track")
+        assertTrue(screen.contains("Применить паттерн Drums Edge к треку T"), "apply confirm dialog exists")
+        assertTrue(screen.contains("перечитает шаги"), "confirm dialog mentions the readback")
+        // TinyAudio/SA3 sections untouched.
+        assertTrue(screen.contains("TinyAudio-MF / Stable Audio 3") && screen.contains("Сгенерировать WAV"), "texture panel intact")
+        assertTrue(screen.contains("drums_2bar_lokl_small (2018)") && screen.contains("не MIDI-генератор"), "Magenta legacy note intact")
+
+        // Manager wiring: pure on-device generation + store (drumsedge-<uuid>) + existing fm1_template_apply path.
+        assertTrue(manager.contains("fun generateDrumsEdgePattern("), "manager generateDrumsEdgePattern exists")
+        assertTrue(manager.contains("AssistantModelLab.generateDrumsEdgePattern("), "manager calls the core lab generator")
+        assertTrue(manager.contains("fun setDrumsEdgeTrack("), "manager setDrumsEdgeTrack exists")
+        assertTrue(manager.contains("fun applyDrumsEdgePattern("), "manager applyDrumsEdgePattern exists")
+        assertTrue(manager.contains("AssistantModelLab.applyPattern(set, template = p.id, confirm = confirm, trk = track)"), "apply reuses fm1_template_apply via the core lab helper")
+        assertTrue(manager.contains("drumsEdgePattern") && manager.contains("drumsEdgeBusy") && manager.contains("drumsEdgeApplyPlan") && manager.contains("drumsEdgeError"), "Drums Edge state is in the manager state")
+        assertTrue(manager.contains("patternStore.load(id)"), "generated Drums Edge pattern is read back from the store")
+        assertTrue(manager.contains("DrumsEdge.BPM_MIN") && manager.contains("DrumsEdge.HEAT_MIN"), "manager enforces the core limits")
+        assertTrue(lab.contains("DrumsEdge.generate("), "lab calls the on-device generator")
+        assertTrue(lab.contains("set.patternStore.newDrumsEdgeId()"), "lab stores patterns with the drumsedge-<uuid> prefix")
+        assertTrue(lab.contains("put(\"engine\", \"drumsedge\")"), "lab JSON marks the engine")
+        assertTrue(lab.contains("putJsonObject(\"velocities\")") && lab.contains("putJsonObject(\"lateness\")") && lab.contains("putJsonObject(\"masks32\")"), "JSON carries velocity, microtiming and 32-step masks")
+
+        // Core port: no network/WebView, bundled model in jvmMain resources, PCG64 + SeedSequence port.
+        assertTrue(core.contains("class DrumsEdgeRng"), "RNG port exists")
+        assertTrue(core.contains("seedSequence") && core.contains("PCG64"), "numpy SeedSequence + PCG64 port")
+        assertTrue(core.contains("fun generate(") && core.contains("fun play("), "generate/play API exists")
+        assertTrue(core.contains("RESOURCE_PATH = \"drums_edge/drums.bin\""), "model loaded from classpath resource")
+        val coreCode = core.lines().filterNot { it.trimStart().startsWith("*") || it.trimStart().startsWith("//") }.joinToString("\n")
+        assertFalse(coreCode.contains("java.net.") || coreCode.contains("HttpClient") || coreCode.contains("WebView") || coreCode.contains("Socket"), "Drums Edge is offline and has no WebView")
+        val model = File("../core/src/jvmMain/resources/drums_edge/drums.bin")
+        assertTrue(model.isFile && model.length() == 453_380L, "drums.bin (453 380 bytes) is bundled as a core resource (inside the APK)")
+        assertTrue(store.contains("(magenta|drumsedge)-"), "GeneratedPatternStore accepts drumsedge- ids")
+        assertTrue(store.contains("newDrumsEdgeId"), "store has a drumsedge id factory")
+
+        // NOTICE: OptimAI Drums Edge Apache-2.0 + Groove MIDI Dataset CC BY 4.0 attribution; Magenta stays.
+        val notice = File("../NOTICE.md").readText()
+        assertTrue(notice.contains("OptimAI Drums Edge"), "NOTICE names OptimAI Drums Edge")
+        assertTrue(notice.contains("Apache-2.0") && notice.contains("huggingface.co/optimainetwork/OptimAI-Drums-Edge"), "NOTICE has licence and source")
+        assertTrue(notice.contains("453 380") && notice.contains("4f1a18679d81de5937037cdf87c0526f29490fdd1a418a1bda40075880f11ac3"), "NOTICE has size and SHA-256")
+        assertTrue(notice.contains("Groove MIDI Dataset") && notice.contains("CC BY 4.0"), "NOTICE credits the Groove MIDI Dataset (CC BY 4.0)")
+        assertTrue(notice.contains("Magenta.js") && notice.contains("drums_2bar_lokl_small"), "Magenta stays in NOTICE as legacy")
+        assertTrue(File("../app/src/main/assets/licenses/Apache-2.0-OptimAI-Drums-Edge.txt").isFile, "Apache-2.0 licence text for Drums Edge is bundled")
+    }
+
     @Test fun onDemandTinyAudioModelAndCloudSfxSettingsAreWired() {
         val screen = source("AssistantScreen.kt")
         assertTrue(screen.contains("Скачать TinyAudio-MF (эксперим.,"), "TinyAudio-MF download button exists with size label")

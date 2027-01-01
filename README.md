@@ -23,7 +23,8 @@
 - **LOOM-8 templates.** Five original `.loom8` single-project templates (`microhouse-groove`, `hypnotic-roller`, `dub-minimal`, `romanian-minimal`, `va-starter`) ship in the app; the assistant can restore one into slot 1 over USB-MIDI, leaving slots 2–3, presets and kits untouched.
 - **Raw MIDI.** Notes, chords, CC, step recording and MIDI listening through a separate non-SysEx transport channel (`fm1_midi_note`, `fm1_midi_cc`, `fm1_midi_record_steps`, `fm1_midi_listen`); 68 assistant tools in total.
 - **tinygroove sample generator and pack upload.** On-device ONNX drum/one-shot generation into the Samples inbox, a pack generator UI, and upload of a generated pack to a connected FM-1.
-- **Magenta.js patterns.** On-device MusicVAE `drums_2bar_lokl_small` pattern generation that can be applied as a template.
+- **Drums Edge (2026, on-device) — default pattern generator.** OptimAI Drums Edge (Apache-2.0) is ported to pure Kotlin (`DrumsEdge.kt`); its 453 KB `drums.bin` is bundled in the APK and generates 2 bars × 9 drums with velocity and microtiming, 8 styles (plus 14 more in the header), bpm/heat/fill/seed/bar. Deterministic numpy PCG64 seeds reproduce `example.py` bit-exactly. The Models tab shows Drums Edge first; patterns are stored as `drumsedge-<uuid>` and applied through `fm1_template_apply`.
+- **Magenta.js patterns (legacy).** On-device MusicVAE `drums_2bar_lokl_small` pattern generation that can be applied as a template; kept below Drums Edge in the Models tab as legacy.
 - **TinyAudio-MF textures (experimental) and Stable Audio 3 cloud.** Text-to-sound textures either on the phone (TinyAudio-MF ONNX) or via an external `sa3cpp` LAN/localhost server / `fal.ai` API.
 - **Bluetooth MIDI (MVP).** Scan and connect an FM-1 over BLE MIDI with a reduced LCP profile. LCP control, notes/CC and pattern tools work over BLE; **`.loom8` restore and sample-bank operations require USB** (the firmware does not carry those frames over BLE).
 
@@ -34,8 +35,9 @@ APKs are built by GitHub Actions on every tag and attached to
 The APK is roughly 122–127 MB because ONNX Runtime is bundled for on-device generation.
 Generative models (tinygroove ~13.6 MB, Magenta MusicVAE checkpoint ~18.5 MB, TinyAudio-MF
 ~128 MB) are **not** in the APK: they are downloaded on demand from their project pages into
-app-private storage, and Stable Audio 3 is used only through an external service. Licences
-and model sources are listed in `NOTICE.md`.
+app-private storage, and Stable Audio 3 is used only through an external service. The Drums Edge
+drummer model (453 KB, Apache-2.0) IS bundled in the APK and works offline without any download.
+Licences and model sources are listed in `NOTICE.md`.
 
 ## Upstream FM-1 Crate
 

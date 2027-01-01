@@ -145,6 +145,15 @@ data class GeneratedPattern(
     val masks: Map<String, Int> = emptyMap(),
     val seedNote: String? = null,
     val createdAt: Long = 0,
+    /** Generator engine: null/"magenta" = legacy MusicVAE, "drumsedge" = on-device OptimAI Drums Edge (2026). */
+    val engine: String? = null,
+    val bpm: Double? = null,
+    val heat: Double? = null,
+    val fill: Boolean? = null,
+    /** Class -> 16 per-step MIDI velocities (0 = off); empty for legacy Magenta patterns. */
+    val velocities: Map<String, List<Int>> = emptyMap(),
+    /** Class -> 16 per-step lateness values as a share of a sixteenth; empty for legacy Magenta patterns. */
+    val lateness: Map<String, List<Double>> = emptyMap(),
 )
 
 /**
@@ -157,9 +166,16 @@ class GeneratedPatternStore(private val dir: File? = null) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false; explicitNulls = false }
 
     private fun safeId(id: String): String? =
-        id.trim().takeIf { it.matches(Regex("magenta-[A-Za-z0-9-]{1,64}")) }
+        id.trim().takeIf { it.matches(Regex("(magenta|drumsedge)-[A-Za-z0-9-]{1,64}")) }
 
-    fun newId(): String = "magenta-${UUID.randomUUID()}"
+    /** Legacy Magenta id (default) or a Drums Edge id when [prefix] is "drumsedge". */
+    fun newId(prefix: String = "magenta"): String {
+        val p = if (prefix == "drumsedge") "drumsedge" else "magenta"
+        return "$p-${UUID.randomUUID()}"
+    }
+
+    /** New id for a Drums Edge (2026, on-device) generated pattern. */
+    fun newDrumsEdgeId(): String = newId("drumsedge")
 
     /** Persists [p]; returns false when the id is invalid or the file could not be written. */
     @Synchronized

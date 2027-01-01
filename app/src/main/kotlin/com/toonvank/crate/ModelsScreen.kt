@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import fm1.core.DrumsEdge
 import fm1.core.MagentaManifest
 import fm1.core.MagentaPattern
 import fm1.core.TinyAudioManifest
@@ -37,7 +38,18 @@ fun ModelsScreen(vm: CrateViewModel) {
     val scroll = rememberScrollState()
     val p = st.magentaPattern
 
-    // Magenta controls
+    // Drums Edge (2026, on-device, default) controls
+    var dStyle by remember { mutableStateOf("funk") }
+    var dBpm by remember { mutableStateOf(110f) }
+    var dHeat by remember { mutableStateOf(0.9f) }
+    var dFill by remember { mutableStateOf(false) }
+    var dBar by remember { mutableStateOf(1) }
+    var dSeedText by remember { mutableStateOf(Random.nextInt(1, 999_999).toString()) }
+    var confirmDrumsApply by remember { mutableStateOf(false) }
+    val de = st.drumsEdgePattern
+    val dTrack = st.drumsEdgeTrack.coerceIn(0, 7)
+
+    // Magenta controls (legacy)
     var style by remember { mutableStateOf("groove") }
     var bars by remember { mutableStateOf(1) }
     var seedText by remember { mutableStateOf(Random.nextInt(1, 999_999).toString()) }
@@ -67,7 +79,145 @@ fun ModelsScreen(vm: CrateViewModel) {
             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        // ================= Magenta drums =================
+        // ================= Drums Edge (2026, on-device) — default =================
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        Text("Drums Edge (2026, on-device) — по умолчанию", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "OptimAI Drums Edge (HuggingFace 2026, Apache-2.0): вся модель — один файл drums.bin 453 КБ (2-слойный GRU 192 + головы hit/feel) " +
+                "внутри APK, чистый Kotlin-порт, без сети/ключей/WebView. 32 шага (2 такта 4/4) × 9 барабанов, velocity и микротайминг; " +
+                "seed — детерминированный numpy PCG64 (одинаковый seed/style/bpm/heat/fill/bar = тот же паттерн). " +
+                "Стили rock/funk/jazz/latin/hiphop/soul/afrocuban/neworleans; Magenta 1 оставлена ниже как legacy.",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text("Стиль", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            for (row in DrumsEdge.STYLES.chunked(4)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                    for (s in row) {
+                        FilterChip(selected = dStyle == s, onClick = { dStyle = s }, label = { Text(s, style = MaterialTheme.typography.labelSmall) })
+                    }
+                }
+            }
+        }
+        Text("BPM: ${dBpm.toInt()} (60..200)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+        Slider(value = dBpm, onValueChange = { dBpm = it }, valueRange = 60f..200f, modifier = Modifier.fillMaxWidth())
+        Text("Heat: ${"%.2f".format(dHeat)} (ниже — безопаснее, выше — рискованнее; 0.1..1.0)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Slider(value = dHeat, onValueChange = { dHeat = it }, valueRange = 0.1f..1f, modifier = Modifier.fillMaxWidth())
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Fill", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FilterChip(selected = !dFill, onClick = { dFill = false }, label = { Text("без филла", style = MaterialTheme.typography.labelSmall) })
+            FilterChip(selected = dFill, onClick = { dFill = true }, label = { Text("Fill (сбивка)", style = MaterialTheme.typography.labelSmall) })
+        }
+        Text("Бар (какой такт 2-барной генерации оставить: 1 или 2)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            for (b in 1..DrumsEdge.GENERATED_BARS) {
+                FilterChip(selected = dBar == b, onClick = { dBar = b }, label = { Text("$b бар", style = MaterialTheme.typography.labelSmall) })
+            }
+            Text("16 шагов = 1 бар", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedTextField(
+                dSeedText, { dSeedText = it.filter { c -> c.isDigit() }.take(19) },
+                Modifier.weight(1f), singleLine = true, shape = RoundedCornerShape(16.dp),
+                label = { Text("Seed (PCG64)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            )
+            OutlinedButton(onClick = { dSeedText = Random.nextInt(1, 999_999).toString() }) { Text("Случайный") }
+        }
+        Button(
+            onClick = {
+                val seed = dSeedText.trim().toLongOrNull()
+                if (seed == null) localError = "Seed должен быть неотрицательным целым (например 12345)"
+                else {
+                    localError = null
+                    vm.assistant.generateDrumsEdgePattern(dStyle, dBpm.toDouble(), dHeat.toDouble(), dFill, seed, dBar)
+                }
+            },
+            enabled = !st.drumsEdgeBusy,
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        ) { Text(if (st.drumsEdgeBusy) "Генерация Drums Edge…" else "Сгенерировать") }
+        if (st.drumsEdgeBusy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 4.dp))
+        st.drumsEdgeMessage?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp)) }
+        st.drumsEdgeError?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 2.dp)) }
+
+        if (de != null) {
+            Surface(Modifier.fillMaxWidth().padding(top = 6.dp), RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "Паттерн ${de.id} · Drums Edge · ${de.style} · bpm ${de.bpm} · heat ${de.heat} · fill ${de.fill} · bar ${de.bars} · seed ${de.seed} · шагов ON: ${MagentaPattern.totalOn(de.masks)}/16",
+                        style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace,
+                    )
+                    Text("Маски 9 классов × 16 шагов (x = шаг включён; velocity 1..127 и lateness сохранены в шаблоне):", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    // 9 x 16 grid
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text("класс", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(76.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        for (step in 0 until DrumsEdge.STEPS_PER_BAR) {
+                            Text(
+                                "%x".format(step % 16),
+                                style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
+                        }
+                    }
+                    for (c in DrumsEdge.CLASSES) {
+                        val mask = de.masks[c] ?: 0
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(1.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(c, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, modifier = Modifier.width(76.dp), maxLines = 1)
+                            for (step in 0 until DrumsEdge.STEPS_PER_BAR) {
+                                val on = ((mask shr step) and 1) == 1
+                                Box(
+                                    Modifier.weight(1f).height(16.dp).clip(RoundedCornerShape(2.dp))
+                                        .background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        "Kit-маппинг: " + DrumsEdge.CLASSES.joinToString(", ") { "$it→${MagentaPattern.KIT_MAP.getValue(it)}" },
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(de.seedNote ?: DrumsEdge.SEED_NOTE, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                    Text("Трек назначения (drum track)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.fillMaxWidth()) {
+                        for (t in 0..7) {
+                            FilterChip(
+                                selected = dTrack == t,
+                                onClick = { vm.assistant.setDrumsEdgeTrack(t) },
+                                label = { Text("T${t + 1}", style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                        OutlinedButton(
+                            onClick = { vm.assistant.applyDrumsEdgePattern(dTrack, false) },
+                            enabled = !st.drumsEdgeApplyBusy && !st.drumsEdgeBusy,
+                        ) { Text(if (st.drumsEdgeApplyBusy && st.drumsEdgeApplyPlan == null) "План…" else "План") }
+                        Button(
+                            onClick = { confirmDrumsApply = true },
+                            enabled = !st.drumsEdgeApplyBusy && !st.drumsEdgeBusy && st.device.connected,
+                        ) { Text(if (st.drumsEdgeApplyBusy) "Применение…" else "Применить к треку T${dTrack + 1}") }
+                    }
+                    if (!st.device.connected) Text(
+                        "FM-1 не подключён: для «Применить» подключи его (USB или Bluetooth — LCP работает и по BLE).",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error,
+                    )
+                    st.drumsEdgeApplyPlan?.let {
+                        Text(it, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                    st.drumsEdgeApplyResult?.let {
+                        Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    st.drumsEdgeApplyError?.let {
+                        Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
+
+        // ================= Magenta drums (legacy) =================
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         Text("Magenta 1 — legacy (2021), временно только для проверки", style = MaterialTheme.typography.titleSmall)
         Text(
@@ -289,6 +439,22 @@ fun ModelsScreen(vm: CrateViewModel) {
         }
 
         Spacer(Modifier.height(24.dp))
+    }
+
+    if (confirmDrumsApply && de != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDrumsApply = false },
+            title = { Text("Применить паттерн Drums Edge к треку T${dTrack + 1}?") },
+            text = {
+                Text(
+                    "Паттерн ${de.id} (Drums Edge, ${de.style}, bpm ${de.bpm}, bar ${de.bars}, seed ${de.seed}). Будут переключены только отличающиеся drum-шаги звуков кита " +
+                        "на треке T${dTrack + 1} (страница 0, шаги 0..15); прочие звуки, треки и сэмплы не трогаются. " +
+                        "После записи тул перечитает шаги и проверит совпадение с масками.",
+                )
+            },
+            confirmButton = { Button({ confirmDrumsApply = false; vm.assistant.applyDrumsEdgePattern(dTrack, true) }) { Text("Применить") } },
+            dismissButton = { TextButton({ confirmDrumsApply = false }) { Text("Отмена") } },
+        )
     }
 
     if (confirmApply && p != null) {

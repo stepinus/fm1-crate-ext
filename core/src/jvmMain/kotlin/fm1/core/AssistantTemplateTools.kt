@@ -278,6 +278,10 @@ internal object GeneratedPatternTooling {
         put("temperature", p.temperature)
         put("bars", p.bars)
         put("seed", p.seed)
+        p.engine?.let { put("engine", it) }
+        p.bpm?.let { put("bpm", it) }
+        p.heat?.let { put("heat", it) }
+        p.fill?.let { put("fill", it) }
         putJsonArray("classes") { for (c in MagentaPattern.CLASSES) add(JsonPrimitive(c)) }
         put("steps", MagentaPattern.STEPS_PER_BAR)
         putJsonObject("masks") {

@@ -39,6 +39,17 @@ It is not affiliated with M-VAVE, The Firmware Hub or any firmware maker.
   The MusicVAE checkpoint `drums_2bar_lokl_small` (Google Magenta, Apache-2.0, ~18.5 MB, 8 files) is NOT in the APK:
   the user downloads it on demand from Google Cloud Storage
   (`storage.googleapis.com/magentadata/js/checkpoints/music_vae/drums_2bar_lokl_small/`) into `filesDir/models/magenta`.
+  Kept as legacy (2021 model / 2018 checkpoint) below the Drums Edge panel in the Models tab.
+- **OptimAI Drums Edge** (c) 2026 OptimAI, Apache-2.0, https://huggingface.co/optimainetwork/OptimAI-Drums-Edge
+  (HuggingFace, 2026-12-24). Model file `drums.bin` (453 380 bytes, SHA-256
+  `4f1a18679d81de5937037cdf87c0526f29490fdd1a418a1bda40075880f11ac3`) IS bundled unchanged in the APK
+  (`core/src/jvmMain/resources/drums_edge/drums.bin`) and runs fully on-device through the Kotlin port
+  `DrumsEdge.kt` (no download, no network, no WebView). It learned from the **Groove MIDI Dataset** by Google
+  Magenta (https://magenta.tensorflow.org/datasets/groove), licensed under CC BY 4.0
+  (https://creativecommons.org/licenses/by/4.0/); no recording or MIDI file from the dataset is in this repository
+  or the APK. Credit: Jon Gillick, Adam Roberts, Jesse Engel, Douglas Eck, and David Bamman,
+  "Learning to Groove with Inverse Sequence Transformations", International Conference on Machine Learning (ICML), 2019.
+  Licence text: `app/src/main/assets/licenses/Apache-2.0-OptimAI-Drums-Edge.txt`.
 - **TinyAudio-MF (2 s int8 ONNX community export)** (c) 2026 junxiliu / TinyAudio (MIT), community export
   `emojiiii98/magekit-tinyaudio-mf-2s-webgpu-onnx` (MIT), https://huggingface.co/emojiiii98/magekit-tinyaudio-mf-2s-webgpu-onnx.
   Runs experimental on-device text-to-sound (`TinyAudioEngine.kt`, `TinyAudio.kt`, Ettin BPE tokenizer port from `tokenizer.json`, MIT).
