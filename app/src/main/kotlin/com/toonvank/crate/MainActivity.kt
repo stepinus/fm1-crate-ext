@@ -91,6 +91,7 @@ fun Root(vm: CrateViewModel) {
                 is Screen.Tutor -> TutorScreen(vm, s.id)
                 Screen.Dig -> DigScreen(vm)
                 Screen.Settings -> SettingsScreen(vm)
+                Screen.Pack -> DrumPackScreen(vm)
             }
         }
         Box(Modifier.fillMaxSize().navigationBarsPadding(), Alignment.BottomCenter) { SnackbarHost(snack) }

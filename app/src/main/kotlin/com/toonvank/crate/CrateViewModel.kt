@@ -45,6 +45,7 @@ sealed interface Screen {
     data class Tutor(val id: String) : Screen
     data object Dig : Screen
     data object Settings : Screen
+    data object Pack : Screen
 }
 
 const val SOURCES_OFF = "sources_off"

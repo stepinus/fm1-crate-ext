@@ -140,32 +140,24 @@ object TinyGroovePromptParser {
 
     private fun containsPhrase(padded: String, phrase: String): Boolean = padded.contains(" $phrase ")
 
-    /**
-     * Parses [prompt] into a [TinyGroovePrompt]. [forcedCategory] (the explicit `kind` argument)
-     * overrides category detection from the prompt. Returns null when no valid category is found.
-     */
-    fun parse(prompt: String, forcedCategory: String? = null): TinyGroovePrompt? {
-        val category = forcedCategory ?: categoryOf(prompt) ?: return null
-        if (category !in TinyGrooveCatalog.CATEGORIES) return null
-        val norm = normalize(prompt)
-        val padded = " $norm "
+    private data class ExactHit(val index: Int, val len: Int, val tag: String)
 
-        // 1) Exact tag vocabulary matches (longest non-overlapping phrases first).
-        data class Hit(val index: Int, val len: Int, val tag: String)
-        val hits = ArrayList<Hit>()
+    /** Exact tag vocabulary matches: longest non-overlapping phrases first, sorted by text position. */
+    private fun exactHits(padded: String): List<ExactHit> {
+        val hits = ArrayList<ExactHit>()
         for ((alias, tag) in TAG_ALIASES) {
             val needle = " $alias "
             var from = 0
             while (true) {
                 val i = padded.indexOf(needle, from)
                 if (i < 0) break
-                hits += Hit(i + 1, alias.length, tag)
+                hits += ExactHit(i + 1, alias.length, tag)
                 from = i + 1
             }
         }
         hits.sortWith(compareBy({ -it.len }, { it.index }))
         val occupied = BooleanArray(padded.length)
-        val accepted = ArrayList<Hit>()
+        val accepted = ArrayList<ExactHit>()
         for (h in hits) {
             if (h.index < 0 || h.index + h.len > occupied.size) continue
             var clash = false
@@ -175,15 +167,58 @@ object TinyGroovePromptParser {
             accepted += h
         }
         accepted.sortBy { it.index }
+        return accepted
+    }
+
+    /** Exact tag vocabulary matches in [text] (no category, no modifier knobs), at most [limit]. */
+    fun tagsIn(text: String, limit: Int = 4): List<String> {
+        val padded = " ${normalize(text)} "
+        val tags = ArrayList<String>()
+        for (h in exactHits(padded)) if (h.tag !in tags) tags += h.tag
+        return tags.take(limit)
+    }
+
+    /**
+     * A modifier word only applies when at least one occurrence of its phrase is NOT absorbed by a
+     * longer exact tag match. So "deep house" stays `genre:deep house` (no pitch=low) and
+     * "high-pass filtered" stays `processing:high-pass filtered` (no pitch=high), while "tight",
+     * whose exact tag is the same single word, still drives the decay knob.
+     */
+    private fun modifierApplies(padded: String, phrase: String, absorbed: List<ExactHit>): Boolean {
+        val needle = " $phrase "
+        var from = 0
+        while (true) {
+            val i = padded.indexOf(needle, from)
+            if (i < 0) return false
+            val start = i + 1
+            val end = start + phrase.length
+            val blocked = absorbed.any { it.index < end && start < it.index + it.len && it.len > phrase.length }
+            if (!blocked) return true
+            from = i + 1
+        }
+    }
+
+    /**
+     * Parses [prompt] into a [TinyGroovePrompt]. [forcedCategory] (the explicit `kind` argument)
+     * overrides category detection from the prompt. Returns null when no valid category is found.
+     */
+    fun parse(prompt: String, forcedCategory: String? = null): TinyGroovePrompt? {
+        val category = forcedCategory ?: categoryOf(prompt) ?: return null
+        if (category !in TinyGrooveCatalog.CATEGORIES) return null
+        val padded = " ${normalize(prompt)} "
+
+        // 1) Exact tag vocabulary matches (longest non-overlapping phrases first).
+        val accepted = exactHits(padded)
         val tags = ArrayList<String>()
         for (h in accepted) if (h.tag !in tags) tags += h.tag
 
-        // 2) Modifier words: add a matching real tag and set the standardized knob.
+        // 2) Modifier words: add a matching real tag and set the standardized knob, unless the word
+        //    was absorbed by a longer exact tag ("deep house", "high-pass filtered", ...).
         var decay: Float? = null
         var brightness: Float? = null
         var pitch: Float? = null
         for (m in MODIFIERS) {
-            if (!containsPhrase(padded, m.phrase)) continue
+            if (!modifierApplies(padded, m.phrase, accepted)) continue
             m.tag?.let { t -> if (t !in tags) tags += t }
             if (decay == null) decay = m.decay
             if (brightness == null) brightness = m.brightness
@@ -264,7 +299,7 @@ class Fm1SampleGenerateTool(set: AssistantToolSet) : AssistantArgsTool<Fm1Sample
             val why = res.error?.take(400)?.ifBlank { null } ?: "генератор вернул пустой звук"
             return@withContext "Генерация не удалась: $why"
         }
-        val processed = postProcess(res.samples, res.sampleRate)
+        val processed = SampleWav.postProcess(res.samples, res.sampleRate)
             ?: return@withContext "Генерация не удалась: генератор вернул пустой/бессмысленный звук (нет сигнала)."
         val inbox = set.audioConfig.inbox
         if (inbox == null || (!inbox.isDirectory && !inbox.mkdirs())) {
@@ -273,7 +308,7 @@ class Fm1SampleGenerateTool(set: AssistantToolSet) : AssistantArgsTool<Fm1Sample
         val seedPart = if (args.seed < 0) "m${-args.seed}" else args.seed.toString()
         val base = "tg_${parsed.category}_${seedPart}"
         val file = try {
-            writeNewWav(inbox, base, processed.wavBytes)
+            SampleWav.writeNewWav(inbox, base, processed.wavBytes)
         } catch (e: Throwable) {
             return@withContext "не удалось записать WAV в Samples inbox: ${(e.message ?: e::class.simpleName ?: "ошибка").take(200)}"
         }
@@ -299,89 +334,10 @@ class Fm1SampleGenerateTool(set: AssistantToolSet) : AssistantArgsTool<Fm1Sample
         }.toString()
     }
 
-    private data class Processed(val wavBytes: ByteArray, val rate: Int, val frames: Int, val durationMs: Double)
-
-    /** Trim trailing silence, resample to 22.05 kHz, normalize to 0.89 peak, 2 ms fade-in + 10 ms fade-out. */
-    private fun postProcess(samples: DoubleArray, srcRate: Int): Processed? {
-        if (srcRate !in 1..384000) return null
-        var peak = 0.0
-        for (v in samples) if (v.isFinite()) peak = max(peak, abs(v))
-        if (peak <= 1e-5) return null
-        val threshold = max(peak * 0.001, 1e-4)
-        var last = -1
-        for (i in samples.indices) {
-            val v = if (samples[i].isFinite()) samples[i] else 0.0
-            if (abs(v) > threshold) last = i
-        }
-        if (last < 0) return null
-        val keepTail = max(1, srcRate * 10 / 1000) // keep a 10 ms tail for the fade-out
-        val end = minOf(samples.size, last + 1 + keepTail)
-        val trimmed = DoubleArray(end) { val v = samples[it]; if (v.isFinite()) v else 0.0 }
-
-        val rate = TARGET_RATE
-        val resampled = Bank.resample(trimmed, srcRate, rate)
-        if (resampled.isEmpty()) return null
-        var p2 = 0.0
-        for (v in resampled) p2 = max(p2, abs(v))
-        if (p2 <= 1e-6) return null
-        val norm = DoubleArray(resampled.size) { resampled[it] / p2 * TARGET_PEAK }
-        val fadeIn = max(1, rate * FADE_IN_MS / 1000)
-        val fadeOut = max(1, rate * FADE_OUT_MS / 1000)
-        for (i in norm.indices) {
-            var s = norm[i]
-            if (i < fadeIn) s *= i.toDouble() / fadeIn
-            val fromEnd = norm.size - 1 - i
-            if (fromEnd < fadeOut) s *= (norm.size - i).toDouble() / fadeOut.coerceAtLeast(1)
-            norm[i] = s
-        }
-        val pcm = IntArray(norm.size) { (norm[it] * 32767.0).roundToInt().coerceIn(-32768, 32767) }
-        val wav = wav16(pcm, rate)
-        return Processed(wav, rate, pcm.size, pcm.size * 1000.0 / rate)
-    }
-
-    private fun wav16(pcm: IntArray, rate: Int): ByteArray {
-        val dataLen = pcm.size * 2
-        val out = ByteArray(44 + dataLen)
-        fun ascii(o: Int, s: String) { for (i in s.indices) out[o + i] = s[i].code.toByte() }
-        fun le16(o: Int, v: Int) { out[o] = (v and 0xFF).toByte(); out[o + 1] = ((v shr 8) and 0xFF).toByte() }
-        fun le32(o: Int, v: Int) {
-            out[o] = (v and 0xFF).toByte(); out[o + 1] = ((v shr 8) and 0xFF).toByte()
-            out[o + 2] = ((v shr 16) and 0xFF).toByte(); out[o + 3] = ((v shr 24) and 0xFF).toByte()
-        }
-        ascii(0, "RIFF"); le32(4, 36 + dataLen); ascii(8, "WAVE")
-        ascii(12, "fmt "); le32(16, 16); le16(20, 1); le16(22, 1)
-        le32(24, rate); le32(28, rate * 2); le16(32, 2); le16(34, 16)
-        ascii(36, "data"); le32(40, dataLen)
-        var p = 44
-        for (v in pcm) { le16(p, v and 0xFFFF); p += 2 }
-        return out
-    }
-
-    /** Claims a fresh file name (never overwrites an existing file) and writes the WAV into [dir]. */
-    private fun writeNewWav(dir: File, base: String, bytes: ByteArray): File {
-        var n = 1
-        while (true) {
-            val f = File(dir, "${base}_$n.wav")
-            if (!f.exists()) {
-                if (f.createNewFile()) {
-                    try {
-                        f.writeBytes(bytes)
-                    } catch (e: Throwable) {
-                        f.delete()
-                        throw e
-                    }
-                    return f
-                }
-            }
-            n++
-            if (n > 10_000) throw IllegalStateException("не удалось подобрать свободное имя файла для $base")
-        }
-    }
-
     companion object {
-        const val TARGET_RATE = 22_050
-        const val TARGET_PEAK = 0.89
-        const val FADE_IN_MS = 2
-        const val FADE_OUT_MS = 10
+        const val TARGET_RATE = SampleWav.TARGET_RATE
+        const val TARGET_PEAK = SampleWav.TARGET_PEAK
+        const val FADE_IN_MS = SampleWav.FADE_IN_MS
+        const val FADE_OUT_MS = SampleWav.FADE_OUT_MS
     }
 }

@@ -71,13 +71,20 @@ class TinyGrooveEngine(private val modelDir: File) : SampleGenerator {
             setIntraOpNumThreads(4)
         }
         val e = OrtEnvironment.getEnvironment()
-        val fl = e.createSession(dirFiles[0].absolutePath, o)
+        val fl = try {
+            e.createSession(dirFiles[0].absolutePath, o)
+        } catch (t: Throwable) {
+            runCatching { o.close() }
+            throw t
+        }
         val de = try {
             e.createSession(dirFiles[1].absolutePath, o)
         } catch (t: Throwable) {
             runCatching { fl.close() }
+            runCatching { o.close() }
             throw t
         }
+        runCatching { o.close() }
         env = e
         flow = fl
         decoder = de
@@ -175,6 +182,10 @@ class TinyGrooveEngine(private val modelDir: File) : SampleGenerator {
                 decResult.close()
             }
 
+            // Same as the reference demo: 4th-order Butterworth high-pass at 25 Hz strips sub-20 Hz
+            // decoder artifacts and DC drift BEFORE peak normalization so kicks keep mix headroom.
+            cleanSub(w, m.sr)
+
             // Normalize to 0.89 peak and fade the last 10 ms (same as the reference demo).
             var peak = 1e-6f
             for (s in w) if (s.isFinite() && abs(s) > peak) peak = abs(s)
@@ -190,6 +201,41 @@ class TinyGrooveEngine(private val modelDir: File) : SampleGenerator {
         } finally {
             for (t in tensors) runCatching { t.close() }
         }
+    }
+
+    /** 4th-order Butterworth high-pass (two cascaded biquads, fc = 25 Hz), in place. */
+    private fun cleanSub(y: FloatArray, sr: Int, fc: Double = 25.0) {
+        if (sr <= 0 || y.isEmpty()) return
+        val w0 = 2.0 * Math.PI * fc / sr
+        val c = kotlin.math.cos(w0)
+        val s = kotlin.math.sin(w0)
+        fun stage(q: Double): DoubleArray {
+            val a = s / (2.0 * q)
+            val a0 = 1.0 + a
+            return doubleArrayOf((1.0 + c) / 2.0 / a0, -(1.0 + c) / a0, (1.0 + c) / 2.0 / a0, -2.0 * c / a0, (1.0 - a) / a0)
+        }
+        val st1 = stage(0.5 / kotlin.math.cos(Math.PI / 8.0))
+        val st2 = stage(0.5 / kotlin.math.cos(3.0 * Math.PI / 8.0))
+        var z1 = 0.0; var z2 = 0.0; var w1 = 0.0; var w2 = 0.0
+        for (i in y.indices) {
+            val x = if (y[i].isFinite()) y[i].toDouble() else 0.0
+            val o1 = st1[0] * x + z1
+            z1 = st1[1] * x - st1[3] * o1 + z2
+            z2 = st1[2] * x - st1[4] * o1
+            val o2 = st2[0] * o1 + w1
+            w1 = st2[1] * o1 - st2[3] * o2 + w2
+            w2 = st2[2] * o1 - st2[4] * o2
+            y[i] = o2.toFloat()
+        }
+    }
+
+    /** Closes the ONNX sessions (called when the AssistantManager is closed). Safe to call twice. */
+    fun close() {
+        runCatching { flow?.close() }
+        runCatching { decoder?.close() }
+        flow = null
+        decoder = null
+        meta = null
     }
 
     /** Standardized knob scale from meta.json: 0..0.5 mixes lo..mid, 0.5..1 mixes mid..hi. */

@@ -170,6 +170,66 @@ class AssistantUiContractTest {
         assertFalse(assets.walkTopDown().any { it.isFile && it.name.endsWith(".onnx") }, "no .onnx model is bundled in the APK assets")
     }
 
+    @Test fun drumPackGeneratorScreenAndUploadAreWired() {
+        val screen = source("DrumPackScreen.kt")
+        val main = source("MainActivity.kt")
+        val vm = source("CrateViewModel.kt")
+        val assistant = source("AssistantScreen.kt")
+        val manager = source("AssistantManager.kt")
+        val engine = source("TinyGrooveEngine.kt")
+        val packCore = File("../core/src/jvmMain/kotlin/fm1/core/TinyGroovePack.kt").readText()
+
+        // Navigation: Screen.Pack renders DrumPackScreen and is reachable from Assistant and Settings.
+        assertTrue(vm.contains("data object Pack : Screen"), "Screen.Pack exists")
+        assertTrue(main.contains("Screen.Pack -> DrumPackScreen(vm)"), "DrumPackScreen is rendered for Screen.Pack")
+        assertTrue(assistant.contains("vm.open(Screen.Pack)"), "Assistant top bar opens the pack generator")
+        assertTrue(assistant.contains("Открыть генератор драм-пака"), "Settings has an open-pack-generator button")
+        assertTrue(screen.contains("fun DrumPackScreen("), "screen composable exists")
+        // 4x4 grid with all 16 categories and per-pad Play/Stop + status.
+        for (c in TinyGrooveCatalog.CATEGORIES) assertTrue(screen.contains("\"$c\""), "pad category $c present")
+        assertTrue(screen.contains("PACK_LAYOUT") && screen.contains("chunked(4)"), "4x4 grid layout")
+        assertTrue(screen.contains("playPackPad("), "per-pad Play/Stop calls playPackPad")
+        assertTrue(screen.contains("Icons.Rounded.PlayArrow") && screen.contains("Icons.Rounded.Stop"), "Play/Stop buttons exist")
+        // Controls: genre/source pickers, prompt/tags field, seed + randomize, 3 sliders + reset, generate.
+        assertTrue(screen.contains("Жанр (genre)") && screen.contains("Источник (source / machine)"), "genre/source pickers")
+        assertTrue(screen.contains("genre:") && screen.contains("source:"), "tags are built from meta prefixes")
+        assertTrue(screen.contains("Теги / описание"), "prompt/tags field")
+        assertTrue(screen.contains("Случайный seed"), "random seed button")
+        assertTrue(screen.contains("Decay (length)") && screen.contains("Brightness (tone)") && screen.contains("Pitch"), "three knob sliders")
+        assertTrue(screen.contains("valueRange = 0f..1f"), "sliders are 0..1")
+        assertTrue(screen.contains("Сбросить контролы"), "reset to defaults")
+        assertTrue(screen.contains("Сгенерировать пак"), "generate pack button")
+        assertTrue(screen.contains("Перегенерировать пэд"), "single-pad regeneration")
+        assertTrue(screen.contains("generatePack("), "generate calls the manager")
+        // Model state: status + download when missing.
+        assertTrue(screen.contains("Модель tinygroove не скачана"), "missing-model status")
+        assertTrue(screen.contains("vm.assistant.downloadModel()"), "download button when model missing")
+        assertTrue(assistant.contains("Проверить модель") && assistant.contains("vm.assistant.checkModel()"), "re-download label replaced by check model")
+        assertFalse(assistant.contains("Скачать tinygroove заново"), "misleading re-download label is gone")
+        // Upload to FM-1 through the existing bank pipeline, with plan preview + honest errors.
+        assertTrue(screen.contains("Загрузить пак на FM-1"), "upload button")
+        assertTrue(screen.contains("vm.assistant.preparePackUpload()"), "builds a bank plan first")
+        assertTrue(screen.contains("vm.assistant.confirmPackUpload()"), "confirms and commits the plan")
+        assertTrue(screen.contains("Будет перезаписан весь банк"), "plan preview explains what is replaced")
+        assertTrue(screen.contains("план банка", ignoreCase = true) || screen.contains("План банка"), "plan preview block")
+        assertTrue(manager.contains("fun generatePack("), "manager generatePack exists")
+        assertTrue(manager.contains("fun playPackPad(") && manager.contains("fun stopPackPad("), "manager preview playback exists")
+        assertTrue(manager.contains("fun preparePackUpload(") && manager.contains("fun confirmPackUpload("), "manager upload plan/commit exists")
+        assertTrue(manager.contains("TinyGroovePack.generatePack("), "manager uses the core pack helper")
+        assertTrue(manager.contains("planAddPack(files)"), "manager uses BankSession.planAddPack")
+        assertTrue(manager.contains("session.commit(plan.planId, confirm = true)"), "manager commits through the existing bank pipeline")
+        assertTrue(manager.contains("FM-1 не подключён"), "honest not-connected error")
+        assertTrue(manager.contains("Пак не помещается в банк FM-1"), "honest too-big error")
+        assertTrue(manager.contains("tinyGroove.close()"), "engine sessions are closed")
+        // Core helper + engine high-pass.
+        assertTrue(packCore.contains("object TinyGroovePack"), "TinyGroovePack core helper exists")
+        assertTrue(packCore.contains("pack_") && packCore.contains("noSuffixOnFirst = true"), "pack_<seed>_<cat>.wav naming")
+        assertTrue(packCore.contains("SampleWav.postProcess"), "reuses shared WAV post-processing")
+        assertTrue(engine.contains("cleanSub("), "4th-order 25 Hz high-pass before normalization")
+        assertTrue(engine.contains("Butterworth"), "high-pass is a Butterworth filter")
+        assertTrue(engine.contains("fun close()"), "engine close() exists")
+    }
+
     @Test fun assistantHasNoProactiveGuideLoop() {
         // v1 is reactive: the manager starts LLM turns only from send(); events are read on demand.
         val manager = source("AssistantManager.kt")

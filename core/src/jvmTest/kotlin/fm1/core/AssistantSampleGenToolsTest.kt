@@ -155,6 +155,37 @@ class AssistantSampleGenToolsTest {
         }
     }
 
+    @Test fun modifiersDoNotOverrideWordsAbsorbedByExactTags() {
+        val deep = TinyGroovePromptParser.parse("deep house kick")
+        assertNotNull(deep)
+        assertEquals("kick", deep.category)
+        assertTrue("genre:deep house" in deep.tags, deep.tags.toString())
+        assertNull(deep.pitch, "'deep' is part of genre:deep house, not pitch=low: ${deep.tags}")
+
+        val hp = TinyGroovePromptParser.parse("high-pass filtered snare")
+        assertNotNull(hp)
+        assertTrue("processing:high-pass filtered" in hp.tags, hp.tags.toString())
+        assertNull(hp.pitch, "'high' is part of processing:high-pass filtered")
+
+        val lp = TinyGroovePromptParser.parse("low-pass filtered clap")
+        assertNotNull(lp)
+        assertTrue("processing:low-pass filtered" in lp.tags, lp.tags.toString())
+        assertNull(lp.pitch, "'low' is part of processing:low-pass filtered")
+
+        val body = TinyGroovePromptParser.parse("deep sub body kick")
+        assertNotNull(body)
+        assertTrue("body:deep sub body" in body.tags, body.tags.toString())
+        assertNull(body.pitch, "'deep' is part of body:deep sub body")
+
+        // Standalone modifiers (and single-word exact tags like "tight") still drive the knobs.
+        assertEquals(0.30f, TinyGroovePromptParser.parse("tight kick")?.decay)
+        assertEquals(0.25f, TinyGroovePromptParser.parse("low kick")?.pitch)
+        assertEquals(0.25f, TinyGroovePromptParser.parse("deep kick")?.pitch)
+        // Exact-only tag extraction for the pack UI prompt field (no category, no modifier knobs).
+        assertEquals(setOf("genre:deep house", "source:TR-909"), TinyGroovePromptParser.tagsIn("909 deep house").toSet())
+        assertEquals(2, TinyGroovePromptParser.tagsIn("909 deep house").size)
+    }
+
     @Test fun kindOverridesPromptAndInvalidKindListsCategories() = runBlocking {
         val inbox = dir("kind")
         val gen = FakeGen(okTone(0.2))

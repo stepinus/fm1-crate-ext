@@ -29,6 +29,23 @@ data class StagedSample(
     val error: String? = null,
 )
 
+/** Result of a drum-pack bank plan: summary for the UI preview (nothing is written until commit). */
+data class BankPackPlan(
+    val planId: String,
+    val json: String,
+    val operation: String,
+    val target: String,
+    val samples: Int,
+    val userSamples: Int,
+    val factorySamples: Int,
+    val dataBytes: Int,
+    val freeBytes: Int,
+    val chosenRate: Int,
+    val entries: List<String>,
+    val existingEntries: List<String>,
+    val warnings: List<String>,
+)
+
 /** Decoded staged sample used only inside a plan call; never stored in AssistantManager state. */
 private data class LoadedStaged(val file: String, val sizeBytes: Long, val wav: Bank.Wav)
 
@@ -314,6 +331,35 @@ class BankSession(private val device: AssistantDevice, val inbox: File?) {
         if (Bank.isFactory(item)) throw BankError("new sample cannot be a factory slot")
         val p = mkPlan("add", st.file, items, if (rate == 0) null else rate, warns)
         return planJson(p, "План добавления готов. На устройство ничего не записано. Спросите пользователя и вызывайте fm1_bank_commit(plan_id, confirm=true) только с его согласия.")
+    }
+
+    /**
+     * Builds ONE plan that adds a whole pack of staged WAVs on top of the current bank (existing
+     * slots are preserved; nothing is written to the device until commit(planId, confirm=true)).
+     * Throws [BankError] honestly when the device is unreachable, a staged WAV is invalid, the
+     * 32 user-slot limit is exceeded or the pack does not fit the 202752-byte bank.
+     */
+    suspend fun planAddPack(files: List<String>, names: List<String> = emptyList(), rate: Int = 0): BankPackPlan {
+        if (files.isEmpty()) throw BankError("список файлов пака пуст: сначала сгенерируйте пак")
+        val items = readBase().toMutableList()
+        val existing = items.map { it.name }
+        val warns = ArrayList<String>()
+        for ((i, f) in files.withIndex()) {
+            val st = staged(f)
+            val item = buildItem(st, names.getOrElse(i) { "" }, -1, 0, -1, -1, "", rate, -1, 0)
+            if (Bank.isFactory(item)) throw BankError("новый сэмпл не может быть factory-слотом")
+            if (rate == 0 && st.wav.rate != 22050) warns.add("источник ${st.wav.rate} Hz: нужный rate выберет build (AUTO 22050→16000→11025)")
+            items.add(item)
+        }
+        val p = mkPlan("add_pack", "${files.size} files", items, if (rate == 0) null else rate, warns)
+        val msg = "План добавления пака готов (${files.size} сэмплов, существующие слоты сохраняются; банк пересобирается целиком). " +
+            "На устройство ничего не записано; fm1_bank_commit(plan_id, confirm=true) только с согласия пользователя."
+        return BankPackPlan(
+            planId = p.id, json = planJson(p, msg), operation = p.op, target = p.target,
+            samples = p.count, userSamples = p.own, factorySamples = p.factory,
+            dataBytes = p.dataLen, freeBytes = p.freeBytes, chosenRate = p.chosenRate,
+            entries = p.entries, existingEntries = existing, warnings = p.warnings,
+        )
     }
 
     suspend fun planRemove(slot: Int, name: String): String {

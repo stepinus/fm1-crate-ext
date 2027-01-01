@@ -72,6 +72,7 @@ fun AssistantScreen(vm: CrateViewModel) {
                     maxLines = 1,
                 )
             }
+            IconButton({ vm.open(Screen.Pack) }) { Icon(Icons.Rounded.GraphicEq, "Генератор драм-пака") }
             IconButton({ showSamples = !showSamples }) { Icon(Icons.Rounded.LibraryMusic, "Samples") }
             IconButton({ vm.assistant.newSession() }, enabled = !st.busy) { Icon(Icons.Rounded.AddComment, "New chat") }
             IconButton({ vm.open(Screen.Settings) }) { Icon(Icons.Rounded.Settings, "Settings") }
@@ -364,14 +365,18 @@ fun AssistantSettingsPanel(vm: CrateViewModel, onSaved: (() -> Unit)? = null) {
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = { vm.assistant.downloadModel() }, enabled = !st.modelBusy) {
+            Button(
+                onClick = { if (st.modelReady) vm.assistant.checkModel() else vm.assistant.downloadModel() },
+                enabled = !st.modelBusy,
+            ) {
                 Text(
                     if (st.modelBusy) "Загрузка…"
-                    else if (st.modelReady) "Скачать tinygroove заново (${TinyGrooveManifest.SIZE_LABEL})"
+                    else if (st.modelReady) "Проверить модель"
                     else "Скачать tinygroove (${TinyGrooveManifest.SIZE_LABEL})"
                 )
             }
             if (st.modelBusy) OutlinedButton(onClick = { vm.assistant.cancelModelDownload() }) { Text("Отмена") }
+            OutlinedButton(onClick = { vm.open(Screen.Pack) }) { Text("Открыть генератор драм-пака") }
         }
         Text(
             if (st.modelReady) "Готово: модель tinygroove скачана и проверена (размер и SHA-256)"
