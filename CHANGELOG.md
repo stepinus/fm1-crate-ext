@@ -1,8 +1,25 @@
 # Changelog
 
-## Unreleased
+## 0.8.0-beta.3 (1 January 2027)
 
-- **Drums Edge (2026, on-device) is the default drum-pattern generator in the Models tab.** OptimAI Drums Edge
+- **Fixed "банк с таким айди не найден".** Bank plans now live in a process-wide shared `BankPlanStore`
+  (survives across sessions, tool calls and assistant turns) and record the base bank count/CRC/data length.
+  Commit re-reads the current bank identity first and refuses with an honest error, without `BEGIN`/`ERASE`,
+  if the FM-1 bank changed underneath the plan; a failed upload keeps the plan for retry.
+- **Separate Samples tab.** A dedicated **Samples** tab replaces the old pack screen: «Прочитать банк» loads
+  the 32-slot user bank plus factory/wavetable entries (name ≤ 11 chars, facts: rate, kB, BPM), with a cell
+  editor (move ↑↓ / remove / replace from a SAF file or pack entry, Root/Quality/Loop/Bars/Slices, cell
+  checkboxes, summary line and `tooLong` warnings) and «Записать на FM-1» enabled only when the draft changed
+  and fits (plan → confirm → commit through the shared `BankPlanStore`).
+- **Pack overwrite policies.** Applying a pack to the bank offers three policies: append to the end,
+  replace selected cells (`REPLACE_SELECTED`), or replace the whole bank with the pack (`REPLACE_ALL`), with
+  a diff preview and overwrite/renumber warnings. tinygroove generation moved into the Samples tab: 4×4 pads,
+  genre/source/tags/seed/decay/brightness/pitch, the pack accumulates up to 32 entries (16+16), a regenerated
+  pad replaces its entry, and Play/Stop decode via `PackAudio`.
+- **Temporary Models tab** («Лаборатория моделей (временно)») collects the generative models: Magenta 1 is
+  marked legacy (2021 MusicVAE `drums_2bar_lokl_small`, with a note on Magenta RealTime 3), while Drums Edge
+  is the default; TinyAudio-MF / Stable Audio 3 texture generation lives here too.
+- **Drums Edge (2026, on-device) is the default drum-pattern generator.** OptimAI Drums Edge
   (HuggingFace `optimainetwork/OptimAI-Drums-Edge`, 2026-12-24, Apache-2.0) is ported to pure Kotlin (`DrumsEdge.kt`,
   no WebView/network/keys): 2-layer GRU-192 over 32 sixteenths, 9 drums, 22 styles in the header (8 recommended:
   rock, funk, jazz, latin, hiphop, soul, afrocuban, neworleans), bpm 60..200, heat 0.1..2.0, fill, bar 1|2, and
@@ -11,11 +28,13 @@
   reproduced bit-exactly, so a seed deterministically fixes the groove; golden tests compare 10 style/seed/bar cases
   stroke-for-stroke with `example.py`. Generated patterns are stored as `drumsedge-<uuid>` in `GeneratedPatternStore`
   (mapping is the same 9 classes -> 11 FM-1 kit sounds) and applied through `fm1_template_apply` (plan, then confirm).
+- **`fm1_pattern_generate` now supports Drums Edge.** The assistant tool drives Drums Edge (default) and can
+  fall back to Magenta 1 legacy; generated Drums Edge patterns are stored and applied through templates.
 - **Magenta 1 stays as legacy.** The 2021 Magenta.js MusicVAE `drums_2bar_lokl_small` generator is kept below the
   Drums Edge panel in the Models tab (and in the assistant tool) as fallback/legacy; no checkpoint is shipped.
 - **Docs and notices.** NOTICE.md lists OptimAI Drums Edge (Apache-2.0, size + SHA-256) and credits the Groove MIDI
   Dataset (CC BY 4.0, Google Magenta); the Apache-2.0 licence text and manual §12 / README / CHANGELOG are updated.
-- **Tests:** 509 jvmTest, 0 failures/errors/skipped.
+- **Tests:** 515 jvmTest, 0 failures/errors/skipped.
 
 ## 0.8.0-beta.2 (1 January 2027)
 
