@@ -33,6 +33,12 @@ It is not affiliated with M-VAVE, The Firmware Hub or any firmware maker.
 - **tinygroove** (c) 2026 totomanov, MIT, https://github.com/totomanov/tinygroove.
   Model files (`flow.onnx`, `decoder.onnx`, `meta.json`) are NOT in the APK: the user downloads them on demand
   from the project's GitHub demo/models into `filesDir/models/tinygroove`.
+- **Magenta.js / @magenta/music** (c) 2018 Google LLC and contributors, Apache-2.0,
+  https://github.com/magenta/magenta-js, v1.23.1 (`app/src/main/assets/magenta/magentamusic.js`,
+  `app/src/main/assets/licenses/Apache-2.0-Magenta.txt`). Runs the MusicVAE drums model (`MagentaPatternEngine.kt`).
+  The MusicVAE checkpoint `drums_2bar_lokl_small` (Google Magenta, Apache-2.0, ~18.5 MB, 8 files) is NOT in the APK:
+  the user downloads it on demand from Google Cloud Storage
+  (`storage.googleapis.com/magentadata/js/checkpoints/music_vae/drums_2bar_lokl_small/`) into `filesDir/models/magenta`.
 - **Libraries:** AndroidX, Material 3, Kotlin, kotlinx, Compose (JetBrains), Coil and OkHttp, Apache-2.0. The jni crate, MIT / Apache-2.0.
   The desktop version contains Electron (MIT) and Chromium (BSD and others, see `LICENSES.chromium.html` next to the program).
 

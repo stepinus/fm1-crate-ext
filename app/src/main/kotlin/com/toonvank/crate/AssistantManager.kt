@@ -18,6 +18,9 @@ import fm1.core.ChatMessage
 import fm1.core.ChatSession
 import fm1.core.DeviceSnapshot
 import fm1.core.Fm1Firmware
+import fm1.core.GeneratedPatternStore
+import fm1.core.MagentaManifest
+import fm1.core.MagentaModelStore
 import fm1.core.SessionMeta
 import fm1.core.TemplateCatalog
 import fm1.core.TinyGrooveCatalog
@@ -74,6 +77,11 @@ data class AssistantUiState(
     val modelReady: Boolean = false,
     val modelMessage: String? = null,
     val modelError: String? = null,
+    /** On-demand Magenta drums checkpoint download (18.5 MB, Settings → Assistant → Генеративные модели). */
+    val magentaModelBusy: Boolean = false,
+    val magentaModelReady: Boolean = false,
+    val magentaModelMessage: String? = null,
+    val magentaModelError: String? = null,
     /** Drum pack generator (TinyGroovePack): 16 pads generated in the background into the Samples inbox. */
     val packBusy: Boolean = false,
     val packDone: Int = 0,
@@ -142,7 +150,14 @@ class AssistantManager(
     val modelDir: File = File(app.filesDir, TinyGrooveManifest.DIR).also { it.mkdirs() }
     val modelStore = TinyGrooveModelStore(modelDir)
     val tinyGroove = TinyGrooveEngine(modelDir)
+    /** On-demand Magenta drums checkpoint: filesDir/models/magenta, never shipped in the APK. */
+    val magentaModelDir: File = File(app.filesDir, MagentaManifest.DIR).also { it.mkdirs() }
+    val magentaModelStore = MagentaModelStore(magentaModelDir)
+    val magentaEngine = MagentaPatternEngine(app, magentaModelDir)
+    /** Generated pattern templates (magenta-<uuid>) shared between turns for fm1_template_apply. */
+    val patternStore = GeneratedPatternStore(File(app.filesDir, "assistant/generated-patterns"))
     private var modelJob: kotlinx.coroutines.Job? = null
+    private var magentaModelJob: kotlinx.coroutines.Job? = null
     private var packJob: kotlinx.coroutines.Job? = null
     private var packTrack: AudioTrack? = null
     private var packPlayJob: kotlinx.coroutines.Job? = null
@@ -188,6 +203,7 @@ class AssistantManager(
         }
         refreshStaged()
         work.launch { refreshModelState() }
+        work.launch { refreshMagentaModelState() }
         deviceJob = work.launch { controller.state.collect { d -> _state.update { it.copy(device = d) } } }
         work.launch { loadInitial() }
     }
@@ -265,7 +281,7 @@ class AssistantManager(
                 }
                 publish(started)
                 val turn = try {
-                    AssistantAgent.runTurn(started, text, settings, controller, bankInbox = samplesInbox, recordingsDir = recordingsDir, reviewDir = reviewDir, templates = templates, sampleGenerator = tinyGroove)
+                    AssistantAgent.runTurn(started, text, settings, controller, bankInbox = samplesInbox, recordingsDir = recordingsDir, reviewDir = reviewDir, templates = templates, sampleGenerator = tinyGroove, patternGenerator = magentaEngine, patternStore = patternStore)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
@@ -514,6 +530,85 @@ class AssistantManager(
                     modelMessage = if (ready) "Проверено: модель tinygroove на месте (размер и SHA-256 совпали)"
                     else "Модель tinygroove не найдена или повреждена — скачай её",
                     modelError = null,
+                )
+            }
+        }
+    }
+
+    /** Re-checks the downloaded Magenta drums checkpoint (size + SHA-256) off the main thread. */
+    private suspend fun refreshMagentaModelState() {
+        val ready = withContext(Dispatchers.IO) { runCatching { magentaModelStore.ready() }.getOrDefault(false) }
+        _state.update { it.copy(magentaModelReady = ready) }
+    }
+
+    /**
+     * Downloads the Magenta drums_2bar_lokl_small checkpoint on demand into filesDir/models/magenta
+     * (size + SHA-256 verified, `.part` staging, old valid files untouched on failure/cancel).
+     */
+    fun downloadMagentaModel() {
+        if (_state.value.magentaModelBusy) return
+        _state.update { it.copy(magentaModelBusy = true, magentaModelError = null, magentaModelMessage = "Загрузка Magenta drums…") }
+        magentaModelJob = work.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    magentaModelStore.ensure(
+                        progress = { done, total, name ->
+                            val pct = if (total > 0) (done * 100 / total).toInt() else 0
+                            _state.update { it.copy(magentaModelMessage = "Загрузка Magenta drums: $pct% ($name)") }
+                        },
+                        cancelled = { !isActive },
+                    )
+                }
+                val ready = withContext(Dispatchers.IO) { magentaModelStore.ready() }
+                _state.update {
+                    it.copy(
+                        magentaModelBusy = false,
+                        magentaModelReady = ready,
+                        magentaModelMessage = if (ready) "Готово: Magenta drums скачана (${MagentaManifest.SIZE_LABEL}) и готова к генерации офлайн" else null,
+                        magentaModelError = if (ready) null else "Файлы Magenta drums не прошли проверку размера/SHA-256 — повтори загрузку.",
+                    )
+                }
+            } catch (e: CancellationException) {
+                _state.update {
+                    it.copy(
+                        magentaModelBusy = false,
+                        magentaModelReady = runCatching { magentaModelStore.present() }.getOrDefault(false),
+                        magentaModelMessage = "Загрузка Magenta drums отменена",
+                        magentaModelError = null,
+                    )
+                }
+                throw e
+            } catch (e: Throwable) {
+                val ready = withContext(Dispatchers.IO) { runCatching { magentaModelStore.ready() }.getOrDefault(false) }
+                _state.update {
+                    it.copy(
+                        magentaModelBusy = false,
+                        magentaModelReady = ready,
+                        magentaModelMessage = null,
+                        magentaModelError = "Не удалось скачать Magenta drums: ${(e.message ?: e::class.simpleName ?: "ошибка").take(240)}. Повтори загрузку; уже скачанные файлы не повреждены.",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Cancels an in-flight Magenta checkpoint download; the `.part` file is deleted by the store. */
+    fun cancelMagentaModelDownload() {
+        magentaModelJob?.cancel()
+    }
+
+    /** Re-verifies the on-device Magenta checkpoint (size + SHA-256) and reports the result. */
+    fun checkMagentaModel() {
+        if (_state.value.magentaModelBusy) return
+        _state.update { it.copy(magentaModelError = null, magentaModelMessage = null) }
+        work.launch {
+            refreshMagentaModelState()
+            val ready = _state.value.magentaModelReady
+            _state.update {
+                it.copy(
+                    magentaModelMessage = if (ready) "Проверено: модель Magenta drums на месте (размер и SHA-256 совпали)"
+                    else "Модель Magenta drums не найдена или повреждена — скачай её",
+                    magentaModelError = null,
                 )
             }
         }
@@ -771,7 +866,9 @@ class AssistantManager(
         packJob?.cancel()
         deviceJob?.cancel()
         modelJob?.cancel()
+        magentaModelJob?.cancel()
         runCatching { tinyGroove.close() }
+        runCatching { magentaEngine.close() }
         // Cleanup on a fresh scope so the disconnect is not cancelled with `work`.
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { runCatching { controller.disconnect() } }
         work.cancel()

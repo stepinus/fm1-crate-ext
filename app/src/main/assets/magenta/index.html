@@ -1,0 +1,103 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>FM1 Crate Magenta drums</title>
+<script src="magentamusic.js"></script>
+<script>
+(function () {
+  var CLS = ["kick", "snare", "hat_closed", "hat_open", "tom_low", "tom_mid", "tom_high", "crash", "ride"];
+  var MODEL_URL = "https://magenta.local/ckpt";
+  var vae = null;
+
+  function hashSeed(str) {
+    var h = 0x811c9dc5;
+    for (var i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    return h >>> 0;
+  }
+
+  function makePrng(seedInt) {
+    var a = (seedInt | 0) >>> 0;
+    return function () {
+      a = (a + 0x6D2B79F5) >>> 0;
+      var t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t = (t + Math.imul(t ^ (t >>> 7), t | 61)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // Deterministic latent z[256] from the seed: standard normal pairs via Box-Muller.
+  function makeZ(seedStr, n) {
+    var rnd = makePrng(hashSeed(seedStr) ^ 0x9e3779b9);
+    var z = new Array(n);
+    for (var i = 0; i < n; i += 2) {
+      var u = 0, v = 0;
+      while (u === 0) u = rnd();
+      while (v === 0) v = rnd();
+      var r = Math.sqrt(-2.0 * Math.log(u));
+      z[i] = r * Math.cos(2.0 * Math.PI * v);
+      if (i + 1 < n) z[i + 1] = r * Math.sin(2.0 * Math.PI * v);
+    }
+    return z;
+  }
+
+  // DrumsConverter.toTensor(seq) -> int32[32,10]; columns 0..8 are the 9 drum classes, col 9 no-hit.
+  function masks32FromSequence(seq) {
+    var conv = new mm.data.DrumsConverter({ numSteps: 32 });
+    var t = conv.toTensor(seq);
+    return t.data().then(function (arr) {
+      var out = {};
+      for (var c = 0; c < CLS.length; c++) out[CLS[c]] = new Array(32).fill(0);
+      for (var i = 0; i < 32; i++) {
+        for (var c = 0; c < CLS.length; c++) {
+          if (arr[i * 10 + c] > 0) out[CLS[c]][i] = 1;
+        }
+      }
+      t.dispose();
+      return out;
+    }, function (e) {
+      try { t.dispose(); } catch (_) {}
+      throw e;
+    });
+  }
+
+  window.magentaGenerate = async function (temperature, seedStr) {
+    try {
+      if (!vae) vae = new window.mm.MusicVAE(MODEL_URL);
+      if (!vae.initialized) await vae.initialize();
+      var z = makeZ(String(seedStr), 256);
+      var zt = window.mm.tf.tensor2d([z], [1, 256], "float32");
+      var origRandom = Math.random;
+      // Best-effort: TF.js decoder sampling at temperature>0 draws random numbers; reseed Math.random
+      // during decode so the same seed tends to give the same pattern on this device/backend.
+      Math.random = makePrng(hashSeed(String(seedStr)) ^ 0x51ed270b);
+      var seq = null;
+      try {
+        var seqs = await vae.decode(zt, temperature);
+        seq = seqs[0];
+      } finally {
+        Math.random = origRandom;
+        try { zt.dispose(); } catch (_) {}
+      }
+      var masks32 = await masks32FromSequence(seq);
+      window.MagentaAndroid.onResult(JSON.stringify({
+        ok: true,
+        masks32: masks32,
+        note: "seed детерминированно задаёт латент z и пересидирует Math.random на время decode; " +
+              "собственное сэмплирование TF.js при temperature>0 может всё же различаться между вызовами/бэкендами."
+      }));
+    } catch (e) {
+      var msg = String(e && e.message ? e.message : e);
+      window.MagentaAndroid.onError(msg);
+    }
+  };
+  window.magentaReady = true;
+})();
+</script>
+</head>
+<body></body>
+</html>

@@ -34,6 +34,7 @@ import fm1.core.ChatSession
 import fm1.core.DeviceSnapshot
 import fm1.core.Fm1Firmware
 import fm1.core.SessionMeta
+import fm1.core.MagentaManifest
 import fm1.core.TinyGrooveManifest
 
 /**
@@ -386,6 +387,33 @@ fun AssistantSettingsPanel(vm: CrateViewModel, onSaved: (() -> Unit)? = null) {
         )
         st.modelError?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
         st.modelMessage?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
+        Text(
+            "Magenta drums — генерация 16-шаговых драм-паттернов на телефоне (Magenta.js MusicVAE drums_2bar_lokl_small, ${MagentaManifest.SIZE_LABEL}, Apache-2.0, офлайн после скачивания). " +
+                "Чекпоинт скачивается по требованию в filesDir/models/magenta и НЕ входит в APK; JS-движок лежит в assets/magenta. " +
+                "Паттерны (9 классов kick, snare, hat_closed, hat_open, tom_low, tom_mid, tom_high, crash, ride × 16 шагов) создаёт tool fm1_pattern_generate и применяет fm1_template_apply.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(
+                onClick = { if (st.magentaModelReady) vm.assistant.checkMagentaModel() else vm.assistant.downloadMagentaModel() },
+                enabled = !st.magentaModelBusy,
+            ) {
+                Text(
+                    if (st.magentaModelBusy) "Загрузка…"
+                    else if (st.magentaModelReady) "Проверить модель Magenta"
+                    else "Скачать Magenta drums (${MagentaManifest.SIZE_LABEL})"
+                )
+            }
+            if (st.magentaModelBusy) OutlinedButton(onClick = { vm.assistant.cancelMagentaModelDownload() }) { Text("Отмена") }
+        }
+        Text(
+            if (st.magentaModelReady) "Готово: модель Magenta drums скачана и проверена (размер и SHA-256)"
+            else "Не скачано: fm1_pattern_generate честно скажет, что модель не скачана",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (st.magentaModelReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        st.magentaModelError?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
+        st.magentaModelMessage?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
     }
 }
 @Composable

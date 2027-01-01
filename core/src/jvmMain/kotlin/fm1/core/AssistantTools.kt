@@ -34,10 +34,16 @@ class AssistantToolSet(
     audioPost: AudioPost? = null,
     templates: TemplateCatalog? = null,
     sampleGenerator: SampleGenerator? = null,
+    patternGenerator: PatternGenerator? = null,
+    patternStore: GeneratedPatternStore? = null,
 ) {
     val bank = BankSession(device, bankInbox)
     /** On-device drum sample generator (app TinyGrooveEngine); null when not wired (honest tool error). */
     val sampleGenerator: SampleGenerator? = sampleGenerator
+    /** On-device Magenta drum pattern generator (app MagentaPatternEngine); null when not wired. */
+    val patternGenerator: PatternGenerator? = patternGenerator
+    /** Session store of generated patterns (magenta-<uuid>) readable by fm1_template_apply. */
+    val patternStore: GeneratedPatternStore = patternStore ?: GeneratedPatternStore(null)
     /** Bundled LOOM-8 template catalog (assets/templates); injectable for tests. */
     val templates: TemplateCatalog = templates ?: TemplateCatalog.fromResources()
     /** Model/credentials and WAV directories for the audio tools; defaults keep old call sites source-compatible. */
@@ -134,6 +140,9 @@ class AssistantToolSet(
     // Phase 3a (on-device): tinygroove ONNX drum sample generation into the Samples inbox.
     val sampleGenerate = Fm1SampleGenerateTool(this)
 
+    // Phase 3b (on-device): Magenta.js MusicVAE drums_2bar_lokl_small pattern generation.
+    val patternGenerate = Fm1PatternGenerateTool(this)
+
     val tools: List<SimpleTool<*>> = listOf(
         connect, disconnect, status, events, button, turn, note, play, stop, master, releaseAll, wait,
         lcpStatus, lcpGetState, lcpMenu, lcpMenuAction, lcpConfirm, lcpUiNav,
@@ -148,6 +157,7 @@ class AssistantToolSet(
         templateList, templatePlan, templateApply,
         midiNote, midiCc, midiRecordSteps, midiListen,
         sampleGenerate,
+        patternGenerate,
     )
 
     fun registry(): ToolRegistry = ToolRegistry { for (t in tools) tool(t) }

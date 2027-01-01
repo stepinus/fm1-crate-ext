@@ -185,10 +185,12 @@ data class Fm1TemplatePlanArgs(
 
 @Serializable
 data class Fm1TemplateApplyArgs(
-    @property:LLMDescription("Template id from fm1_template_list.")
+    @property:LLMDescription("Template id from fm1_template_list, or a generated pattern id (magenta-<uuid>) from fm1_pattern_generate.")
     val template: String,
-    @property:LLMDescription("Must be true only after the user explicitly agreed to replace slot 1. False/omitted only returns the plan and sends nothing.")
+    @property:LLMDescription("Must be true only after the user explicitly agreed to replace slot 1 (bundled .loom8) or to change drum steps (generated pattern). False/omitted only returns the plan and sends nothing.")
     val confirm: Boolean = false,
+    @property:LLMDescription("Target drum track 0..7 for a generated pattern (default 0 = T1). Ignored for bundled .loom8 templates.")
+    val trk: Int = 0,
 ) : ToolArgs
 
 /** Shared catalog access, plan JSON and the offline validation used by the three template tools. */
@@ -253,6 +255,206 @@ internal object TemplateTooling {
 
     fun contentInfo(e: TemplateEntry): String =
         "«${e.title}», ${e.bpm} BPM, слот 1, полный проект с нотами/velocity/сценами"
+}
+
+/**
+ * Application of a generated Magenta pattern (`magenta-<uuid>`) through the same
+ * `fm1_template_apply` tool: confirm=false returns only the plan (no device/LCP access at all);
+ * confirm=true reads the current drum masks of bar page 0 on the target drum track over LCP,
+ * toggles ONLY the steps that differ for the mapped kit sounds (never other tracks/sounds),
+ * then reads the masks back and verifies.
+ */
+internal object GeneratedPatternTooling {
+    private fun classesPerSound(): Map<Int, List<String>> {
+        val out = sortedMapOf<Int, MutableList<String>>()
+        for (c in MagentaPattern.CLASSES) out.getOrPut(MagentaPattern.KIT_MAP.getValue(c)) { ArrayList() } += c
+        return out
+    }
+
+    fun planObject(p: GeneratedPattern, trk: Int): JsonObject = buildJsonObject {
+        put("template", p.id)
+        put("kind", "generated-pattern")
+        put("style", p.style)
+        put("temperature", p.temperature)
+        put("bars", p.bars)
+        put("seed", p.seed)
+        putJsonArray("classes") { for (c in MagentaPattern.CLASSES) add(JsonPrimitive(c)) }
+        put("steps", MagentaPattern.STEPS_PER_BAR)
+        putJsonObject("masks") {
+            for (c in MagentaPattern.CLASSES) {
+                putJsonArray(c) { for (v in MagentaPattern.stepsOf(p.masks[c] ?: 0)) add(JsonPrimitive(v)) }
+            }
+        }
+        val perSound = classesPerSound()
+        putJsonObject("kit") {
+            for (c in MagentaPattern.CLASSES) {
+                val sound = MagentaPattern.KIT_MAP.getValue(c)
+                putJsonObject(c) {
+                    put("sound", sound)
+                    put("name", MagentaPattern.kitName(sound))
+                    put("note", MagentaPattern.MAPPING_NOTES[c] ?: "")
+                }
+            }
+        }
+        putJsonObject("targetTrack") {
+            put("trk", trk)
+            put("name", "T${trk + 1}")
+            put("page", 0)
+            put("steps", "0..15")
+        }
+        val targets = MagentaPattern.kitTargets(p.masks)
+        putJsonObject("targetSounds") {
+            for ((sound, mask) in targets) {
+                val on = Integer.bitCount(mask and 0xFFFF)
+                putJsonObject("$sound") {
+                    put("name", MagentaPattern.kitName(sound))
+                    putJsonArray("classes") { for (c in perSound[sound].orEmpty()) add(JsonPrimitive(c)) }
+                    putJsonArray("mask") { for (v in MagentaPattern.stepsOf(mask)) add(JsonPrimitive(v)) }
+                    put("stepsOn", on)
+                    put("stepsOff", MagentaPattern.STEPS_PER_BAR - on)
+                }
+            }
+        }
+        val on = targets.values.sumOf { Integer.bitCount(it and 0xFFFF) }
+        put("stepsOn", on)
+        put("stepsOff", targets.size * MagentaPattern.STEPS_PER_BAR - on)
+        putJsonArray("mappedSounds") { for (s in targets.keys) add(JsonPrimitive(s)) }
+        put("confirmRequired", true)
+        put("confirm", false)
+        put("sent", false)
+        put("warning", "меняет только звуки кита ${targets.keys.joinToString(", ")} на треке T${trk + 1} (страница 0, шаги 0..15); другие звуки, треки и сэмплы не трогаются")
+        put("note", "confirm=false: только план, без LCP-команд. При confirm=true тул прочитает текущие drum-маски по LCP, переключит только отличающиеся шаги " +
+            "(недостающие включит, лишние на этих звуках выключит), перечитает маски и проверит результат.")
+    }
+
+    private fun errorJson(p: GeneratedPattern, trk: Int, status: String, error: String, extra: Map<String, JsonPrimitive> = emptyMap()): String =
+        JsonObject(
+            buildJsonObject {
+                put("template", p.id)
+                put("kind", "generated-pattern")
+                put("trk", trk)
+                put("status", status)
+                put("ok", false)
+                put("error", error.take(400))
+            } + extra
+        ).toString()
+
+    private suspend fun readPage(set: AssistantToolSet, trk: Int): Pair<LcpDrumPage?, String?> {
+        val res = set.device.lcpCommand(Lcp.CMD_DRUM_STEPS_GET, LcpCmd.drumStepsGet(trk, Lcp.NONE_7, 0), 900)
+        LcpH.ackError(res)?.let { return null to it }
+        set.device.lcpAwait(1200) { it.drum(trk, 0) != null }
+        val page = set.device.lcpState().drum(trk, 0)
+            ?: return null to "не удалось прочитать drum-шаги трека T${trk + 1} (нет ответа DRUM_STEPS)"
+        return page to null
+    }
+
+    suspend fun apply(set: AssistantToolSet, p: GeneratedPattern, args: Fm1TemplateApplyArgs): String {
+        val trk = args.trk
+        if (trk !in 0..7) {
+            return JsonObject(planObject(p, trk) + mapOf(
+                "status" to JsonPrimitive("error"),
+                "ok" to JsonPrimitive(false),
+                "error" to JsonPrimitive("drum trk должен быть 0..7 (T1..T8), получено $trk"),
+            )).toString()
+        }
+        if (!args.confirm) {
+            return JsonObject(planObject(p, trk) + mapOf(
+                "status" to JsonPrimitive("not_sent"),
+                "sent" to JsonPrimitive(false),
+                "message" to JsonPrimitive(
+                    "confirm=false: ничего не отправлено и не прочитано. Покажи план пользователю и вызови fm1_template_apply с confirm=true " +
+                        "только после его явного согласия изменить drum-шаги трека T${trk + 1}."
+                ),
+            )).toString()
+        }
+        val state = set.device.lcpState()
+        if (!state.available) {
+            return errorJson(p, trk, "unavailable", "$LCP_UNAVAILABLE. Генеративный паттерн — это drum-шаги по LCP: нужна LOOM-8 Control (0.47).")
+        }
+        val info = state.tracks[trk]
+        if (info != null && info.kit0 == Lcp.NONE_7) {
+            return errorJson(p, trk, "error", "трек T${trk + 1} не drum-трек (нет кита): выбери drum-трек 0..7 (T1..T8).")
+        }
+        val (cur, readErr) = readPage(set, trk)
+        if (cur == null) return errorJson(p, trk, "error", readErr ?: "не удалось прочитать drum-шаги")
+        val initial = cur.masks.mapValues { it.value and 0xFFFF }
+        val targets = MagentaPattern.kitTargets(p.masks)
+        data class Toggle(val sound: Int, val step: Int, val on: Boolean)
+        val toggles = ArrayList<Toggle>()
+        for ((sound, want) in targets) {
+            val have = initial[sound] ?: 0
+            for (step in 0 until MagentaPattern.STEPS_PER_BAR) {
+                val hb = (have shr step) and 1
+                val wb = (want shr step) and 1
+                if (hb != wb) toggles += Toggle(sound, step, wb == 1)
+            }
+        }
+        var sent = 0
+        for (t in toggles) {
+            val res = try {
+                set.device.lcpCommand(Lcp.CMD_DRUM_STEP_TOGGLE, LcpCmd.drumStepToggle(trk, t.sound, t.step), 900)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                return errorJson(p, trk, "error",
+                    "ошибка DRUM_STEP_TOGGLE (sound ${t.sound}, step ${t.step}) после ${sent} переключений: ${(e.message ?: e::class.simpleName ?: "ошибка").take(200)}; шаги могли измениться частично, перечитай fm1_lcp_drum_steps",
+                    mapOf("sent" to JsonPrimitive(true), "togglesSent" to JsonPrimitive(sent)))
+            }
+            val ackErr = LcpH.ackError(res)
+            if (ackErr != null) {
+                return errorJson(p, trk, "error",
+                    "DRUM_STEP_TOGGLE (sound ${t.sound}, step ${t.step}) отклонён: $ackErr; шаги могли измениться частично, перечитай fm1_lcp_drum_steps",
+                    mapOf("sent" to JsonPrimitive(true), "togglesSent" to JsonPrimitive(sent)))
+            }
+            sent++
+        }
+        val (after, verifyErr) = readPage(set, trk)
+        if (after == null) {
+            return errorJson(p, trk, "verify_failed",
+                "переключения отправлены ($sent), но readback не удался: ${verifyErr ?: "нет ответа DRUM_STEPS"}",
+                mapOf("sent" to JsonPrimitive(true), "togglesSent" to JsonPrimitive(sent)))
+        }
+        val finalMasks = after.masks.mapValues { it.value and 0xFFFF }
+        val mismatches = ArrayList<String>()
+        for ((sound, want) in targets) if ((finalMasks[sound] ?: 0) != want) mismatches += "sound $sound (${MagentaPattern.kitName(sound)})"
+        val others = (initial.keys + finalMasks.keys).filter { it !in targets }.distinct().sorted()
+        val othersChanged = others.filter { (initial[it] ?: 0) != (finalMasks[it] ?: 0) }
+        val verified = mismatches.isEmpty()
+        val enabled = toggles.count { it.on }
+        val disabled = toggles.size - enabled
+        return buildJsonObject {
+            put("template", p.id)
+            put("kind", "generated-pattern")
+            put("status", if (verified) "applied" else "verify_failed")
+            put("ok", verified)
+            put("sent", true)
+            put("trk", trk)
+            put("page", 0)
+            put("togglesSent", sent)
+            put("stepsEnabled", enabled)
+            put("stepsDisabled", disabled)
+            put("verified", verified)
+            put("othersPreserved", othersChanged.isEmpty())
+            putJsonObject("masks") {
+                for ((sound, mask) in finalMasks.toSortedMap()) {
+                    putJsonArray("$sound") { for (v in MagentaPattern.stepsOf(mask)) add(JsonPrimitive(v)) }
+                }
+            }
+            put("style", p.style)
+            put("temperature", p.temperature)
+            put("bars", p.bars)
+            put("seed", p.seed)
+            if (verified) {
+                put("message", "Паттерн ${p.id} применён к треку T${trk + 1} (страница 0): переключено $sent шагов (включено $enabled, выключено $disabled); " +
+                    "readback совпал с масками. Другие звуки кита, треки и сэмплы не тронуты.")
+            } else {
+                put("error", "readback не совпал с целевыми масками: ${mismatches.joinToString(", ")}. Перечитай fm1_lcp_drum_steps и повтори/поправь вручную.")
+            }
+            if (othersChanged.isNotEmpty()) {
+                put("warning", "звуки вне маппинга изменились на устройстве: ${othersChanged.joinToString(", ")} — тул их не переключал.")
+            }
+        }.toString()
+    }
 }
 
 @LLMDescription("Lists the bundled original LOOM-8 templates (id, title, BPM, tags, source author/license). Offline: does not touch the FM-1 or the network. Optional filter by tag or id/title text.")
@@ -326,17 +528,22 @@ class Fm1TemplateApplyTool(set: AssistantToolSet) : AssistantArgsTool<Fm1Templat
     override val argsSerializer: KSerializer<Fm1TemplateApplyArgs> = Fm1TemplateApplyArgs.serializer()
     override val name: String = "fm1_template_apply"
     override val description: String =
-        "Applies a LOOM-8 template (full project: BPM, notes/velocity, scenes) to slot 1 over USB-MIDI restore. " +
-            "Requires confirm=true and the user's explicit agreement: it replaces slot 1, other slots and user presets are left untouched. " +
-            "Call fm1_template_plan first and ask the user; with confirm=false it only returns the plan without device or network access. " +
-            "The user must STOP the transport and confirm SEL on the FM-1 screen after the data is sent."
+        "Applies a LOOM-8 template (full project: BPM, notes/velocity, scenes) to slot 1 over USB-MIDI restore, " +
+            "OR a generated pattern (magenta-<uuid> from fm1_pattern_generate) to drum steps of trk 0..7 over LCP. " +
+            "Requires confirm=true and the user's explicit agreement: bundled templates replace slot 1 (other slots/presets untouched); " +
+            "generated patterns toggle only differing drum steps on the mapped kit sounds of the target track and read them back. " +
+            "Call fm1_template_plan (bundled) or confirm=false first and ask the user; with confirm=false only the plan is returned, without device or network access. " +
+            "Bundled templates: user must STOP the transport and confirm SEL on the FM-1 screen after the data is sent."
 
     override fun summary(args: Fm1TemplateApplyArgs): String = buildJsonObject {
         put("template", args.template.trim().take(60))
         put("confirm", args.confirm)
+        if (args.trk != 0) put("trk", args.trk)
     }.toString()
 
     override suspend fun run(args: Fm1TemplateApplyArgs): String {
+        val gen = set.patternStore.load(args.template.trim())
+        if (gen != null) return GeneratedPatternTooling.apply(set, gen, args)
         val (e, err) = TemplateTooling.resolve(set, args.template)
         if (e == null) return err ?: "шаблон не найден"
         val (bytes, bad) = TemplateTooling.loadValidated(set, e)
