@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0-beta.4 (1 January 2027)
 
 - **Samples parity with the official LOOM-8 samples page.**
   - **RAW slots** in the bank draft: `BankDraftSlot.Kind.RAW` carries a ready `BankItem` (adpcm/ckb/n/flags/rate/
@@ -48,6 +48,7 @@
 - **New tests** `SamplesParityTest` (17): RAW roundtrip, factory byte-for-byte, breaks metadata, wavetable golden,
   KEPT resample, AIFF PCM 8/16/24/32 mono/stereo + sowt 24/32 exact, add multiple + batch fitting errors, discard,
   summary wavetable count, NEW auto-root→53 vs KEPT root kept, loop clearing after resampling, even slices.
+- **Test suite**: 549 tests passing (`:core:jvmTest`).
 
 ## 0.8.0-beta.3 (1 January 2027)
 
