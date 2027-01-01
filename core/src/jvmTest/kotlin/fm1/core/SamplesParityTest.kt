@@ -593,10 +593,12 @@ class SamplesParityTest {
         val dev = FakeBankDevice(image = baseImg)
         val (s, ed) = session(dev)
         val d0 = s.withBankSession { ed.load() }
-        // Valid at 800 frames (last slice 68 samples), too short after resampling to 11025.
-        val d1 = ed.patchSlot(d0, 0, rate = 11025, cuts = intArrayOf(0, 60000))
-        val e = assertFailsWith<Bank.BankError> { ed.buildCandidate(d1) }
-        assertTrue(e.message!!.contains("slices are not valid"), e.message)
+        // Valid at 800 frames (last slice 68 samples), too short after resampling to 11025:
+        // the editor now rejects the cuts already at patchSlot (and buildCandidate would refuse too).
+        val e = runCatching {
+            ed.buildCandidate(ed.patchSlot(d0, 0, rate = 11025, cuts = intArrayOf(0, 60000)))
+        }.exceptionOrNull() as Bank.BankError
+        assertTrue(e.message!!.contains("slices") && e.message!!.contains("not valid"), e.message)
         // Even slices computed for the resampled length are accepted.
         val len = Bank.resampledLength(800, 22050, 11025)
         val good = Bank.evenCuts(4, len)!!

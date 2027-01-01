@@ -5,8 +5,12 @@ package com.toonvank.crate
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,8 +23,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -38,8 +47,21 @@ import fm1.core.PackPolicy
 import fm1.core.TinyGrooveCatalog
 import fm1.core.TinyGrooveManifest
 import fm1.core.TinyGroovePromptParser
+import fm1.core.Waveform
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.random.Random
+
+/** Global NEW-slot quality options (same values as the official samples page select). */
+private val DEFAULT_RATE_OPTIONS: List<Pair<Int, String>> = listOf(
+    0 to "Auto",
+    32000 to "32000 Гц",
+    22050 to "22050 Гц",
+    16000 to "16000 Гц",
+    11025 to "11025 Гц",
+)
+
+private fun defaultRateLabel(rate: Int?): String = DEFAULT_RATE_OPTIONS.firstOrNull { it.first == (rate ?: 0) }?.second ?: "Auto"
 
 /** Official tinygroove demo pad layout: 4 rows x 4 pads. */
 private val PACK_LAYOUT: List<String> = listOf(
@@ -207,6 +229,28 @@ fun SamplesScreen(vm: CrateViewModel) {
                         Text("Пересчёт черновика…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 2.dp))
                     }
+                    // ---- global quality default for NEW slots (official page select) ----
+                    var rateMenu by remember { mutableStateOf(false) }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Качество новых слотов:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        Box {
+                            OutlinedButton(onClick = { rateMenu = true }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)) {
+                                Text(defaultRateLabel(draft.defaultRate), style = MaterialTheme.typography.labelMedium)
+                            }
+                            DropdownMenu(expanded = rateMenu, onDismissRequest = { rateMenu = false }) {
+                                for ((r, lbl) in DEFAULT_RATE_OPTIONS) {
+                                    DropdownMenuItem(
+                                        text = { Text(lbl, style = MaterialTheme.typography.labelMedium) },
+                                        onClick = { rateMenu = false; vm.assistant.draftSetDefaultRate(r) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        "Дефолт для всех NEW-слотов (импорт, пэды пака); per-slot quality в редакторе слота переопределяет.",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
             st.draftError?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp)) }
@@ -235,8 +279,10 @@ fun SamplesScreen(vm: CrateViewModel) {
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedButton(onClick = { vm.assistant.draftDiscard() }) { Text("Сбросить изменения", style = MaterialTheme.typography.labelMedium) }
-                        Text("WAV, AIFF/AIFC и прочее аудио (один или несколько файлов)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        OutlinedButton(onClick = { vm.assistant.draftDiscard() }, enabled = !st.bankLoading) {
+                            Text(if (st.bankLoading) "Перечитывание банка…" else "Сбросить изменения (перечитать с FM-1)", style = MaterialTheme.typography.labelMedium)
+                        }
+                        Text("Сброс перечитывает банк с FM-1; без подключения — возврат к последнему прочитанному снимку", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -306,7 +352,7 @@ fun SamplesScreen(vm: CrateViewModel) {
                                     )
                                     Text(s.name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
-                                Text(slotFactsLine(s, sum?.chosenRate ?: 0), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                Text(slotFactsLine(s, draft.defaultRate ?: sum?.chosenRate ?: 0), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                             }
                             IconButton({ vm.assistant.playDraftSlot(i) }, Modifier.size(34.dp)) {
                                 Icon(if (playing) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, if (playing) "Стоп" else "Играть")
@@ -333,8 +379,14 @@ fun SamplesScreen(vm: CrateViewModel) {
                 var eCuts by remember(selSlot) { mutableStateOf(selSlot.cuts?.joinToString(",") ?: "") }
                 var eRate by remember(selSlot) { mutableStateOf(selSlot.rate ?: 0) }
                 var eErr by remember(selSlot) { mutableStateOf<String?>(null) }
+                var dragLoop by remember(selSlot) { mutableStateOf<IntArray?>(null) }
+                var dragCuts by remember(selSlot) { mutableStateOf<IntArray?>(null) }
                 val wt = selSlot.isWavetable
                 val framesHint = (selSlot.srcFrames ?: selSlot.original?.n?.toLong() ?: selSlot.raw?.n?.toLong()).let { if (it != null && it > 0) "0..$it" else "сэмплы" }
+                val cutFrames = Waveform.cutFrames(selSlot, draft.defaultRate, sum?.chosenRate ?: 0)
+                LaunchedEffect(selIdx, selSlot.identity, selSlot.kind, selSlot.file, selSlot.rate, selSlot.srcRate, selSlot.original?.n, selSlot.raw?.n) {
+                    vm.assistant.loadDraftWave(selIdx)
+                }
 
                 Surface(Modifier.fillMaxWidth().padding(top = 6.dp), RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -374,9 +426,131 @@ fun SamplesScreen(vm: CrateViewModel) {
                             }
                             if (selSlot.kind == BankDraftSlot.Kind.NEW)
                                 Text(
-                                    "auto = 22050→16000→11025 Гц (первое, во что сэмпл влезает по размеру); 32k выбирается вручную",
+                                    "auto = 22050→16000→11025 Гц (первое, во что сэмпл влезает по размеру) или глобальный дефолт: ${defaultRateLabel(draft.defaultRate)}; 32k выбирается вручную",
                                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                            // ---- visual waveform editor: loop start/end + slice points ----
+                            val wave = st.draftWave
+                            val peakColor = MaterialTheme.colorScheme.primary
+                            val loopColor = MaterialTheme.colorScheme.tertiary
+                            val cutColor = MaterialTheme.colorScheme.error
+                            val waveBg = MaterialTheme.colorScheme.surfaceContainerLowest
+                            Text("Волна / loop / срезы", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (wave == null) {
+                                Text("Загрузка волны сэмпла…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            } else {
+                                Text(
+                                    "Тяни линии loop (L — начало, конец) и маркеры срезов (C); тап по волне добавляет точку среза. Кадров: ${wave.frames} · срезов: ${selSlot.cuts?.size ?: 0}",
+                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Canvas(
+                                    Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(8.dp)).background(waveBg)
+                                        .pointerInput(selIdx, selSlot.identity, selSlot.rate, selSlot.file, selSlot.loop?.contentHashCode(), selSlot.cuts?.contentHashCode(), wave.frames, cutFrames, draft.defaultRate) {
+                                            awaitEachGesture {
+                                                val down = awaitFirstDown(requireUnconsumed = false)
+                                                val width = size.width.toFloat().coerceAtLeast(1f)
+                                                val x0 = down.position.x
+                                                val lp = dragLoop ?: selSlot.loop?.takeIf { it.size == 2 }
+                                                val cuts0 = dragCuts ?: selSlot.cuts ?: intArrayOf(0)
+                                                val touch = 24.dp.toPx()
+                                                var bestDist = Float.MAX_VALUE
+                                                var hitType = 0 // 1 loop start, 2 loop end, 3 cut
+                                                var hitIdx = -1
+                                                if (lp != null && wave.frames > 0) {
+                                                    val d0 = abs(x0 - Waveform.frameToX(lp[0], wave.frames, width))
+                                                    val d1 = abs(x0 - Waveform.frameToX(lp[1], wave.frames, width))
+                                                    if (d0 <= touch && d0 < bestDist) { bestDist = d0; hitType = 1; hitIdx = 0 }
+                                                    if (d1 <= touch && d1 < bestDist) { bestDist = d1; hitType = 2; hitIdx = 1 }
+                                                }
+                                                for (k in 1 until cuts0.size) {
+                                                    val d = abs(x0 - Waveform.cutToX(cuts0[k], width))
+                                                    if (d <= touch && d < bestDist) { bestDist = d; hitType = 3; hitIdx = k }
+                                                }
+                                                var moved = false
+                                                var lastX = x0
+                                                if (hitType != 0) {
+                                                    drag(down.id) { change ->
+                                                        moved = true
+                                                        lastX = change.position.x.coerceIn(0f, width)
+                                                        when (hitType) {
+                                                            1, 2 -> {
+                                                                val frame = Waveform.xToFrame(lastX, width, wave.frames)
+                                                                val nl = Waveform.moveLoop(lp, hitType - 1, frame, wave.frames)
+                                                                if (nl != null) dragLoop = nl
+                                                            }
+                                                            else -> {
+                                                                val frac = Waveform.xToCut(lastX, width)
+                                                                val nc = Waveform.moveCut(cuts0, hitIdx, frac.toDouble(), cutFrames)
+                                                                if (nc != null) dragCuts = nc
+                                                            }
+                                                        }
+                                                        change.consume()
+                                                    }
+                                                    if (moved) {
+                                                        when (hitType) {
+                                                            1, 2 -> vm.assistant.draftMoveLoopEdge(
+                                                                selIdx, hitType - 1, Waveform.xToFrame(lastX, width, wave.frames)
+                                                            )
+                                                            else -> vm.assistant.draftMoveCut(selIdx, hitIdx, Waveform.xToCut(lastX, width))
+                                                        }
+                                                    }
+                                                } else {
+                                                    drag(down.id) { change ->
+                                                        if (abs(change.position.x - x0) > 12.dp.toPx()) moved = true
+                                                        lastX = change.position.x
+                                                        change.consume()
+                                                    }
+                                                    if (!moved) vm.assistant.draftAddCut(selIdx, Waveform.xToCut(lastX, width))
+                                                }
+                                                dragLoop = null
+                                                dragCuts = null
+                                            }
+                                        }
+                                ) {
+                                    val w = size.width
+                                    val h = size.height
+                                    val peaks = wave.peaks
+                                    if (peaks.isNotEmpty() && w > 0f) {
+                                        val bw = w / peaks.size
+                                        for (i in peaks.indices) {
+                                            val ph = (peaks[i] * h).coerceAtLeast(1.dp.toPx())
+                                            drawRect(peakColor, Offset(i * bw, (h - ph) / 2f), Size(bw.coerceAtLeast(1f), ph))
+                                        }
+                                    }
+                                    val lp = dragLoop ?: selSlot.loop?.takeIf { it.size == 2 }
+                                    if (lp != null && wave.frames > 0) {
+                                        val xs = Waveform.frameToX(lp[0], wave.frames, w)
+                                        val xe = Waveform.frameToX(lp[1], wave.frames, w)
+                                        drawRect(loopColor.copy(alpha = 0.14f), Offset(xs, 0f), Size((xe - xs).coerceAtLeast(0f), h))
+                                        drawLine(loopColor, Offset(xs, 0f), Offset(xs, h), 2.dp.toPx())
+                                        drawLine(loopColor, Offset(xe, 0f), Offset(xe, h), 2.dp.toPx())
+                                        drawCircle(loopColor, 4.dp.toPx(), Offset(xs, 8.dp.toPx()))
+                                        drawCircle(loopColor, 4.dp.toPx(), Offset(xe, 8.dp.toPx()))
+                                    }
+                                    val cs = dragCuts ?: selSlot.cuts
+                                    if (cs != null) {
+                                        for ((k, f) in cs.withIndex()) {
+                                            val x = Waveform.cutToX(f, w)
+                                            if (k == 0) {
+                                                drawLine(cutColor, Offset(0f, 0f), Offset(0f, h), 1.5.dp.toPx())
+                                                continue
+                                            }
+                                            drawLine(cutColor, Offset(x, 0f), Offset(x, h), 2.dp.toPx(), cap = StrokeCap.Round)
+                                            drawCircle(cutColor, 4.dp.toPx(), Offset(x, 8.dp.toPx()))
+                                        }
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    val lastCut = selSlot.cuts?.lastOrNull() ?: 0
+                                    OutlinedButton(onClick = {
+                                        vm.assistant.draftAddCut(selIdx, lastCut + (65536 - lastCut) / 2)
+                                    }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("Добавить срез", style = MaterialTheme.typography.labelSmall) }
+                                    OutlinedButton(onClick = {
+                                        val cs = selSlot.cuts
+                                        if (cs != null && cs.size >= 2) vm.assistant.draftRemoveCut(selIdx, cs.size - 1)
+                                    }, enabled = (selSlot.cuts?.size ?: 0) >= 2, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("Удалить срез", style = MaterialTheme.typography.labelSmall) }
+                                }
+                            }
                             Text("Loop / bars", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 OutlinedTextField(

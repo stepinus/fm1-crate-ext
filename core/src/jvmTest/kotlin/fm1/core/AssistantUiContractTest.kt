@@ -277,6 +277,22 @@ class AssistantUiContractTest {
             assertTrue(screen.contains(lbl), "editor field $lbl exists")
         }
         for (r in listOf("\"auto\"", "\"32k\"", "\"22k\"", "\"16k\"", "\"11k\"")) assertTrue(screen.contains(r), "rate option $r exists")
+        // Global quality default for NEW slots (official select Auto / 32000 / 22050 / 16000 / 11025) + waveform editor.
+        assertTrue(screen.contains("Качество новых слотов:") && screen.contains("draftSetDefaultRate("), "global NEW-slot quality select exists")
+        for (r in listOf("0 to \"Auto\"", "32000 to \"32000 Гц\"", "22050 to \"22050 Гц\"", "16000 to \"16000 Гц\"", "11025 to \"11025 Гц\""))
+            assertTrue(screen.contains(r), "global quality option $r exists")
+        assertTrue(manager.contains("fun draftSetDefaultRate(") && manager.contains("ed.setDefaultRate("), "global default rate entry point exists")
+        assertTrue(screen.contains("Canvas(") && screen.contains("Waveform.cutToX(") && screen.contains("Waveform.frameToX("), "waveform Canvas with loop/cut markers")
+        assertTrue(screen.contains("awaitEachGesture") && screen.contains("hitType"), "waveform markers are draggable / tappable")
+        assertTrue(manager.contains("fun draftMoveLoopEdge(") && manager.contains("fun draftAddCut(") && manager.contains("fun draftMoveCut(") && manager.contains("fun draftRemoveCut("), "waveform loop/cut editing entry points exist")
+        assertTrue(screen.contains("vm.assistant.draftAddCut(") && screen.contains("vm.assistant.draftRemoveCut("), "waveform editor has Add/Remove slice buttons")
+        assertTrue(screen.contains("vm.assistant.loadDraftWave(") && manager.contains("fun loadDraftWave("), "waveform peaks are loaded from the core helper")
+        // Discard re-reads the bank from the FM-1 instead of restoring the old snapshot blindly.
+        assertTrue(screen.contains("Сбросить изменения"), "discard button exists")
+        assertTrue(screen.contains("перечитать с FM-1") && manager.contains("session.withBankSession { BankDraftEditor(session).load() }"), "discard re-reads the bank with a fresh readBank")
+        assertTrue(manager.contains("Перечитать банк нельзя") && manager.contains("fallback"), "discard is honest when the device is unavailable (fallback to snapshot)")
+        assertTrue(manager.contains("Изменения сброшены: банк перечитан с FM-1"), "discard confirms the fresh re-read")
+        assertTrue(manager.contains("fun draftEvenCuts(") && manager.contains("Waveform.cutFrames("), "even slices use the slot's rate-aware cut frames")
         assertTrue(screen.contains("draftPatch("), "field apply calls draftPatch")
         assertTrue(manager.contains("fun draftPatch("), "manager draftPatch exists")
         assertTrue(manager.contains("ed.patchSlot("), "draftPatch delegates to BankDraftEditor.patchSlot")

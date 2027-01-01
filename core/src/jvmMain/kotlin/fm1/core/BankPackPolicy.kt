@@ -31,6 +31,8 @@ data class BankDraftSummary(
     val diff: BankDraftDiff = BankDraftDiff(emptyList(), emptyList(), emptyList(), emptyList(), emptyList()),
     val warnings: List<String> = emptyList(),
     val wavetableCount: Int = 0,
+    /** Global quality default for NEW slots (null = Auto); mirrors [BankDraft.defaultRate]. */
+    val defaultRate: Int? = null,
 )
 
 /** Pure helpers for the bank draft UI: warnings, summary line, cell labels and slot facts. */
@@ -47,17 +49,19 @@ object BankDraftUi {
         for (rm in diff.removed) if (rm.factory)
             warns.add("удаляется factory-слот '${rm.name}': его нельзя восстановить из банка (только перепрошивка/пересборка с эталона)")
         for (s in draft.slots) {
-            if (s.kind == BankDraftSlot.Kind.NEW && s.rate == null && s.srcRate != null && s.srcRate != 22050)
+            if (s.kind == BankDraftSlot.Kind.NEW && s.rate == null && s.srcRate != null && s.srcRate != 22050 &&
+                draft.defaultRate == null)
                 warns.add("источник ${s.srcRate} Hz (${s.name}): нужный rate выберет build (AUTO 22050→16000→11025)")
         }
         return warns
     }
 
-    /** «Своих N/32 · factory M · данные X КБ · свободно Y КБ · rate … · wavetable K». */
+    /** «Своих N/32 · factory M · данные X КБ · свободно Y КБ · rate … · wavetable K · новые: …». */
     fun summaryLine(s: BankDraftSummary): String {
         val rate = if (s.chosenRate > 0) "${s.chosenRate} Гц" else "auto"
+        val def = s.defaultRate?.let { "дефолт $it Гц" } ?: "дефолт auto"
         return "Своих ${s.userCount}/${Bank.BANK_N} · factory ${s.factoryCount} · данные ${s.dataBytes / 1024} КБ · " +
-            "свободно ${s.freeBytes / 1024} КБ · rate $rate · wavetable ${s.wavetableCount}"
+            "свободно ${s.freeBytes / 1024} КБ · rate $rate · wavetable ${s.wavetableCount} · новые: $def"
     }
 
     /** Short label of a slot: `user N`, `factory` or `table U N` (wavetable occupies a user cell). */
@@ -134,6 +138,7 @@ fun BankDraftBuild.toSummary(draft: BankDraft): BankDraftSummary = BankDraftSumm
     diff = diff,
     warnings = BankDraftUi.warnings(draft, diff),
     wavetableCount = draft.slots.count { it.isWavetable },
+    defaultRate = draft.defaultRate,
 )
 
 /**
@@ -174,7 +179,7 @@ object BankPackPolicy {
                 d
             }
             PackPolicy.REPLACE_ALL -> {
-                val empty = BankDraft(draft.base, emptyList())
+                val empty = BankDraft(draft.base, emptyList(), defaultRate = draft.defaultRate)
                 editor.addFiles(empty, files, rate = rate)
             }
         }
