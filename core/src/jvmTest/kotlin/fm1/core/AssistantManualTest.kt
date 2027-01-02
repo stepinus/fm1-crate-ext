@@ -45,7 +45,7 @@ class AssistantManualTest {
         val unknown = mentioned - registry
         assertTrue(unknown.isEmpty(), "manual names tools that do not exist: $unknown")
         // And the tool surface is still the expected 68 tools (12 base + 36 LCP + 8 bank + 2 audio + 3 templates + 4 raw MIDI + 1 sample gen + 1 pattern gen + 1 texture gen).
-        assertEquals(71, registry.size, "tool registry changed: ${registry.sorted()}") // + fm1_manual_outline/read/search (beta.8)
+        assertEquals(74, registry.size, "tool registry changed: ${registry.sorted()}") // + fm1_manual_outline/read/search (beta.8), + fm1_midi_loop_generate/play/stop (beta.9)
     }
 
     @Test fun manualJsonExamplesDecodeAgainstRealArgsWithValidRanges() {
@@ -92,6 +92,7 @@ class AssistantManualTest {
         dbl("bpm")?.let { req(it in 40.0..220.0, "bpm must be 40..220") }
         dbl("heat")?.let { req(it in 0.1..2.0, "heat must be 0.1..2.0") }
         str("engine")?.let { if (name == "fm1_pattern_generate") req(it in setOf("auto", "drumsedge", "magenta"), "pattern engine must be auto/drumsedge/magenta") }
+        str("model")?.let { if (name == "fm1_midi_loop_generate") req(it in setOf("drumsedge", "midimus-v2"), "loop model must be drumsedge/midimus-v2 (manual choice only)") }
         if (name == "fm1_lcp_tempo") req(dbl("bpm") != null, "tempo needs bpm")
         int("scene")?.let {
             val lo = if (name == "fm1_lcp_song_edit_slot") -1 else 0
@@ -167,6 +168,7 @@ class AssistantManualTest {
             "Drums Edge", "drumsedge-<uuid>", "\"engine\":\"drumsedge\"", "rock, funk", "0.1..2.0", "только шаги", "velocity",
             "fm1_texture_generate", "TinyAudio-MF", "Stable Audio 3", "sa3cpp", "durationMs", "engine", "txt_<slug>_<seed>_<n>.wav", "a heavy door slams shut in a stone hallway",
             "909 techno kick, tight decay", "microhouse rimshot, dry", "warehouse clap",
+            "fm1_midi_loop_generate", "fm1_midi_loop_play", "fm1_midi_loop_stop", "midimus-v2", "loop-<uuid>",
             "RECORD_SET(2)", "канал 13", "выбранный трек", "step record", "TRS", "BLE",
             "confirm", "planId", "allowFactoryReplace", "factory",
             "не поддерживается", "SONG_STATE", "x0x", "fm1_button", "fm1_note",
@@ -216,14 +218,14 @@ class AssistantManualTest {
         }
         // Manual prompt and full system prompt stay within the size budget.
         val manual = AssistantManual.PROMPT.length
-        assertTrue(manual in 4000..18000, "manual size $manual chars")
+        assertTrue(manual in 4000..19000, "manual size $manual chars")
         val total = AssistantAgent.DEFAULT_SYSTEM.length + manual
-        assertTrue(total < 22000, "system prompt is $total chars")
+        assertTrue(total < 23000, "system prompt is $total chars")
     }
 
     @Test fun promptStaysCompact() {
         val total = AssistantAgent.DEFAULT_SYSTEM.length + AssistantManual.PROMPT.length
-        assertTrue(AssistantManual.PROMPT.length in 4000..18000, "manual size ${AssistantManual.PROMPT.length} chars")
-        assertTrue(total < 22000, "system prompt is $total chars; look at trimming before it grows further")
+        assertTrue(AssistantManual.PROMPT.length in 4000..19000, "manual size ${AssistantManual.PROMPT.length} chars")
+        assertTrue(total < 23000, "system prompt is $total chars; look at trimming before it grows further")
     }
 }

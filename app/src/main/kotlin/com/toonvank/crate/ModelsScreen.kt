@@ -87,6 +87,9 @@ fun ModelsScreen(vm: CrateViewModel, embedded: Boolean = false) {
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp),
         )
 
+        // ================= Лупы (MIDI) — stage 2 (beta.9) =================
+        MidiLoopsSection(vm)
+
         // ================= Drums Edge (2026, on-device) — default =================
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         Text("Drums Edge (2026, on-device) — по умолчанию", style = MaterialTheme.typography.titleSmall)

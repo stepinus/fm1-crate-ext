@@ -79,6 +79,7 @@ class AssistantToolsTest {
                 "fm1_sample_generate",
                 "fm1_pattern_generate",
                 "fm1_texture_generate",
+                "fm1_midi_loop_generate", "fm1_midi_loop_play", "fm1_midi_loop_stop",
             ),
             set.tools.map { it.name },
         )

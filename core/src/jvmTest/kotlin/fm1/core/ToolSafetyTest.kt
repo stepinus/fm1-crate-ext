@@ -46,6 +46,8 @@ class ToolSafetyTest {
         assertEquals(set.tools.size, names.size, "tool names are unique")
         assertTrue(names.containsAll(ToolSafety.DESTRUCTIVE), "destructive registry entries exist: missing ${ToolSafety.DESTRUCTIVE - names}")
         assertTrue(names.containsAll(ToolSafety.READ), "read registry entries exist: missing ${ToolSafety.READ - names}")
+        assertTrue(names.containsAll(ToolSafety.REVERSIBLE), "reversible registry entries exist: missing ${ToolSafety.REVERSIBLE - names}")
+        assertTrue((ToolSafety.READ intersect ToolSafety.REVERSIBLE).isEmpty(), "no tool is both read and reversible")
         assertTrue((ToolSafety.READ intersect ToolSafety.DESTRUCTIVE).isEmpty(), "no tool is both read and destructive")
         for (n in names) {
             assertNotNull(ToolSafety.classOf(n))

@@ -32,6 +32,20 @@ import fm1.core.ManualLibrary
 import fm1.core.ManualReadCache
 import fm1.core.ManualStore
 import fm1.core.Fm1TextureGenerateArgs
+import fm1.core.MidiLoop
+import fm1.core.MidiLoopCatalog
+import fm1.core.MidiLoopGenerateRequest
+import fm1.core.MidiLoopJson
+import fm1.core.MidiLoopLibrary
+import fm1.core.MidiLoopModels
+import fm1.core.MidiLoopOps
+import fm1.core.MidiLoopSequencer
+import fm1.core.MidiLoopSynth
+import fm1.core.MidiMusGenerator
+import fm1.core.MidiMusModelStore
+import fm1.core.MidiLoopModel
+import fm1.core.DrumsEdgeLoopModel
+import fm1.core.MidiNoteSpec
 import fm1.core.TransportKind
 import fm1.core.BankPackPlan
 import fm1.core.BankSession
@@ -231,6 +245,25 @@ data class AssistantUiState(
     val safetyBusy: Boolean = false,
     val safetyMessage: String? = null,
     val safetyError: String? = null,
+    // ---- Stage 2 (beta.9): on-device MIDI loops (Drums Edge + MidiMus-GPT v2), manual model choice ----
+    val midiMusModelBusy: Boolean = false,
+    val midiMusModelReady: Boolean = false,
+    val midiMusModelMessage: String? = null,
+    val midiMusModelError: String? = null,
+    val midiLoopBusy: Boolean = false,
+    val midiLoopProgress: Float = 0f,
+    val midiLoopMessage: String? = null,
+    val midiLoopError: String? = null,
+    /** Loop currently shown in the preview/piano-roll and used by «Играть на FM-1» / export. */
+    val midiLoopCurrent: MidiLoop? = null,
+    val midiLoopLibrary: List<MidiLoop> = emptyList(),
+    /** Local loop preview playback (AudioTrack, loop toggle off by default). */
+    val midiLoopPreviewPlaying: Boolean = false,
+    val midiLoopPreviewLooped: Boolean = false,
+    /** Loop notes are being sent to the FM-1 over raw MIDI (loop until stopped). */
+    val midiLoopSending: Boolean = false,
+    val midiLoopSendMessage: String? = null,
+    val midiLoopSendError: String? = null,
 )
 
 /** One pad of the generated pack as shown in the UI (file name inside the Samples inbox). */
@@ -295,6 +328,22 @@ class AssistantManager(
     val tinyAudioEngine = TinyAudioEngine(tinyAudioModelDir, tinyAudioModelStore)
     /** Generated pattern templates (magenta-<uuid>) shared between turns for fm1_template_apply. */
     val patternStore = GeneratedPatternStore(File(app.filesDir, "assistant/generated-patterns"))
+    /** On-demand MidiMus-GPT v2 ONNX (48 MB, Apache-2.0): filesDir/models/midimus-v2, never in APK. */
+    val midiMusModelDir: File = File(app.filesDir, "models/${"midimus-v2"}").also { it.mkdirs() }
+    val midiMusModelStore = MidiMusModelStore(midiMusModelDir)
+    val midiMusEngine = MidiMusOnnxEngine(midiMusModelDir, midiMusModelStore)
+    val midiMusGenerator = MidiMusGenerator(midiMusEngine)
+    /** Local MIDI loop library (filesDir/assistant/midi-loops, JSON + .mid). */
+    val midiLoopLibrary = MidiLoopLibrary(File(app.filesDir, "assistant/midi-loops"))
+    /** Export/import folders for .mid files: app-private exports + adb-pushable external import folder. */
+    val midiLoopExportsDir: File = File(app.filesDir, "exports").also { it.mkdirs() }
+    val midiLoopImportDir: File = File(app.getExternalFilesDir(null) ?: app.filesDir, "import").also { it.mkdirs() }
+    private var midiMusModelJob: kotlinx.coroutines.Job? = null
+    private var midiLoopJob: kotlinx.coroutines.Job? = null
+    private var midiLoopPreviewJob: kotlinx.coroutines.Job? = null
+    private var midiLoopSendJob: kotlinx.coroutines.Job? = null
+    private var midiLoopPreviewTrack: AudioTrack? = null
+    private var midiLoopSendSeq: MidiLoopSequencer? = null
     /** Wiki manuals (LOOM-8, FM-1, SHRUB): remote first, disk cache here, bundled APK copies as fallback. */
     val manualCacheDir: File = File(app.filesDir, "assistant/manuals")
     private val manualStore = ManualStore(manualCacheDir, bundled = { bundledManuals() })
@@ -359,6 +408,8 @@ class AssistantManager(
         work.launch { refreshModelState() }
         work.launch { refreshMagentaModelState() }
         work.launch { refreshTinyAudioModelState() }
+        work.launch { refreshMidiMusModelState() }
+        work.launch { refreshMidiLoopLibrary() }
         deviceJob = work.launch { controller.state.collect { d -> _state.update { it.copy(device = d) } } }
         work.launch {
             ble.scanState.collect { s ->
@@ -549,6 +600,7 @@ class AssistantManager(
                         textureGenerator = tinyAudioEngine, textureLocalReady = localReady,
                         sfxBackend = buildSfxBackend(settings),
                         manuals = manuals, manualCache = manualReadCache,
+                        loopLibrary = midiLoopLibrary, midiLoopGenerator = midiMusGenerator,
                     )
                 } catch (e: CancellationException) {
                     throw e
@@ -582,6 +634,16 @@ class AssistantManager(
                             else -> it.bankPlan
                         },
                     )
+                }
+                // Chat tools may have generated a MIDI loop (fm1_midi_loop_generate) — surface it in
+                // the «Лупы (MIDI)» section/library.
+                work.launch {
+                    refreshMidiLoopLibrary()
+                    val lid = turn.tools?.lastLoopId
+                    if (lid != null) {
+                        val l = midiLoopLibrary.load(lid)
+                        if (l != null) _state.update { cur -> cur.copy(midiLoopCurrent = l, midiLoopMessage = "Луп из чата: ${l.name} (${l.noteCount} нот)") }
+                    }
                 }
                 // Auto-summary runs after busy=false, in the background; only when the threshold is
                 // crossed, and never fails the turn. Its result is merged into the *current* stored
@@ -2576,6 +2638,461 @@ class AssistantManager(
                 return@launch
             }
             playPcm(key, pcm) { msg -> _state.update { it.copy(textureError = msg) } }
+        }
+    }
+
+    // ---- Stage 2 (beta.9): on-device MIDI loops (Drums Edge + MidiMus-GPT v2) ----
+    // Manual model choice only: every entry point takes an explicit modelId (no auto-selection,
+    // no benchmark/latency ranking anywhere in the UI or manager).
+
+    private suspend fun refreshMidiMusModelState() {
+        val ready = withContext(Dispatchers.IO) { runCatching { midiMusModelStore.ready() }.getOrDefault(false) }
+        _state.update { it.copy(midiMusModelReady = ready) }
+    }
+
+    private suspend fun refreshMidiLoopLibrary() {
+        val list = withContext(Dispatchers.IO) { runCatching { midiLoopLibrary.list() }.getOrDefault(emptyList()) }
+        _state.update { it.copy(midiLoopLibrary = list) }
+    }
+
+    /** Re-verifies the downloaded MidiMus-GPT v2 ONNX file (size + SHA-256). */
+    fun checkMidiMusModel() {
+        if (_state.value.midiMusModelBusy) return
+        _state.update { it.copy(midiMusModelError = null, midiMusModelMessage = null) }
+        work.launch {
+            refreshMidiMusModelState()
+            val ready = _state.value.midiMusModelReady
+            _state.update {
+                it.copy(
+                    midiMusModelMessage = if (ready) "Проверено: модель MidiMus-GPT v2 на месте (размер и SHA-256 совпали)"
+                    else "Модель MidiMus-GPT v2 не скачана или повреждена — скачай её",
+                    midiMusModelError = null,
+                )
+            }
+        }
+    }
+
+    /** Downloads the MidiMus-GPT v2 ONNX (48 МБ, Apache-2.0) on demand; SHA-256 verified, cancelable. */
+    fun downloadMidiMusModel() {
+        if (_state.value.midiMusModelBusy) return
+        _state.update { it.copy(midiMusModelBusy = true, midiMusModelError = null, midiMusModelMessage = "Загрузка MidiMus-GPT v2…") }
+        midiMusModelJob = work.launch {
+            try {
+                val need = MidiLoopCatalog.MIDIMUS_ONNX_BYTES * 2
+                withContext(Dispatchers.IO) {
+                    val free = runCatching { midiMusModelDir.usableSpace }.getOrDefault(Long.MAX_VALUE)
+                    if (free < need) {
+                        throw IllegalStateException(
+                            "недостаточно свободного места: нужно не меньше ${need / (1024 * 1024)} МБ (2× от 48 МБ), свободно ${free / (1024 * 1024)} МБ"
+                        )
+                    }
+                    midiMusModelStore.ensure(
+                        progress = { done, total, name ->
+                            val pct = if (total > 0) (done * 100 / total).toInt() else 0
+                            _state.update { it.copy(midiMusModelMessage = "Загрузка MidiMus-GPT v2: $pct% ($name)") }
+                        },
+                        cancelled = { !isActive },
+                    )
+                }
+                val ready = withContext(Dispatchers.IO) { midiMusModelStore.ready() }
+                _state.update {
+                    it.copy(
+                        midiMusModelBusy = false,
+                        midiMusModelReady = ready,
+                        midiMusModelMessage = if (ready) "Готово: MidiMus-GPT v2 скачана (48 МБ) и готова к генерации офлайн" else null,
+                        midiMusModelError = if (ready) null else "Файл MidiMus-GPT v2 не прошёл проверку размера/SHA-256 — повтори загрузку.",
+                    )
+                }
+            } catch (e: CancellationException) {
+                _state.update {
+                    it.copy(
+                        midiMusModelBusy = false,
+                        midiMusModelReady = runCatching { midiMusModelStore.ready() }.getOrDefault(false),
+                        midiMusModelMessage = "Загрузка MidiMus-GPT v2 отменена",
+                        midiMusModelError = null,
+                    )
+                }
+                throw e
+            } catch (e: Throwable) {
+                val ready = withContext(Dispatchers.IO) { runCatching { midiMusModelStore.ready() }.getOrDefault(false) }
+                _state.update {
+                    it.copy(
+                        midiMusModelBusy = false,
+                        midiMusModelReady = ready,
+                        midiMusModelMessage = null,
+                        midiMusModelError = "Не удалось скачать MidiMus-GPT v2: ${(e.message ?: e::class.simpleName ?: "ошибка").take(240)}. Повтори загрузку; уже скачанные файлы не повреждены.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelMidiMusModelDownload() {
+        midiMusModelJob?.cancel()
+    }
+
+    /**
+     * Generates a loop with the model the user explicitly picked ([modelId]: `drumsedge` or
+     * `midimus-v2`). Runs in the background with progress and cancel; one MIDI model in memory at
+     * a time (MidiMus ONNX session is closed right after generation); the result is saved to the
+     * local loop library (JSON + .mid).
+     */
+    fun generateMidiLoop(
+        modelId: String,
+        bars: Int,
+        bpm: Int,
+        key: String,
+        scale: String,
+        style: String,
+        prompt: String,
+        instrument: String,
+        noteCount: Int,
+        seed: Long,
+        heat: Double = DrumsEdge.DEFAULT_HEAT,
+        fill: Boolean = false,
+    ) {
+        if (_state.value.midiLoopBusy) return
+        val caps = MidiLoopCatalog.capabilities(modelId) ?: run {
+            _state.update { it.copy(midiLoopError = "Модель '$modelId' не поддерживается", midiLoopMessage = null) }
+            return
+        }
+        val request = MidiLoopGenerateRequest(
+            modelId = caps.modelId, bars = bars, bpm = bpm, key = key.trim(), scale = scale.trim(),
+            style = style.trim(), prompt = prompt.trim(), instrument = instrument.trim(),
+            noteCount = noteCount, seed = seed, heat = heat, fill = fill,
+        )
+        val pre = MidiLoopCatalog.validate(request, caps)
+        if (pre != null) {
+            _state.update { it.copy(midiLoopError = pre, midiLoopMessage = null) }
+            return
+        }
+        stopMidiLoopPreview()
+        _state.update {
+            it.copy(
+                midiLoopBusy = true, midiLoopProgress = 0f, midiLoopError = null,
+                midiLoopMessage = if (caps.requiresDownload && !_state.value.midiMusModelReady) "Нужна модель MidiMus-GPT v2 — скачай её (48 МБ)" else "Генерация лупа (${caps.title})…",
+            )
+        }
+        midiLoopJob = work.launch {
+            try {
+                val model: MidiLoopModel = when (caps.modelId) {
+                    MidiLoopModels.DRUMS_EDGE -> DrumsEdgeLoopModel
+                    MidiLoopModels.MIDIMUS_V2 -> midiMusGenerator
+                    else -> throw IllegalArgumentException("модель не поддерживается")
+                }
+                val res = model.generate(
+                    request,
+                    progress = { p -> _state.update { it.copy(midiLoopProgress = p.coerceIn(0f, 1f)) } },
+                    cancelled = { !isActive },
+                )
+                val generated = res.loop
+                if (!res.ok || generated == null) {
+                    _state.update {
+                        it.copy(midiLoopBusy = false, midiLoopProgress = 0f, midiLoopMessage = null, midiLoopError = res.error ?: "генерация не удалась")
+                    }
+                    return@launch
+                }
+                val id = "loop-${java.util.UUID.randomUUID()}"
+                val loop = generated.copy(
+                    id = id,
+                    name = generated.name.ifBlank { "${caps.title} ${generated.bars} такта, ${generated.bpm} BPM, seed ${generated.seed}" },
+                    createdAt = System.currentTimeMillis(),
+                )
+                val saved = withContext(Dispatchers.IO) { runCatching { midiLoopLibrary.save(loop) }.getOrNull() }
+                val list = withContext(Dispatchers.IO) { runCatching { midiLoopLibrary.list() }.getOrDefault(emptyList()) }
+                _state.update {
+                    it.copy(
+                        midiLoopBusy = false, midiLoopProgress = 1f,
+                        midiLoopCurrent = saved ?: loop,
+                        midiLoopLibrary = list,
+                        midiLoopMessage = "Луп готов: ${loop.noteCount} нот, ${loop.bars} такта, ${loop.bpm} BPM, seed ${loop.seed}" +
+                            (if (saved != null) " — сохранён в библиотеку (${loop.id})" else " — не удалось сохранить в библиотеку"),
+                        midiLoopError = if (saved != null) null else "Не удалось сохранить луп в библиотеку",
+                    )
+                }
+            } catch (e: CancellationException) {
+                _state.update {
+                    it.copy(midiLoopBusy = false, midiLoopProgress = 0f, midiLoopMessage = "Генерация отменена", midiLoopError = null)
+                }
+                throw e
+            } catch (e: Throwable) {
+                _state.update {
+                    it.copy(
+                        midiLoopBusy = false, midiLoopProgress = 0f, midiLoopMessage = null,
+                        midiLoopError = "Генерация не удалась: ${(e.message ?: e::class.simpleName ?: "ошибка").take(260)}",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Cancels an in-flight loop generation; the ONNX session is closed in the generator's finally. */
+    fun cancelMidiLoopGeneration() {
+        midiLoopJob?.cancel()
+    }
+
+    /** Repeats the current loop's exact request (same model/params/seed) → same MIDI. */
+    fun repeatMidiLoop() {
+        val cur = _state.value.midiLoopCurrent ?: return
+        generateMidiLoop(
+            modelId = cur.modelId, bars = cur.bars, bpm = cur.bpm, key = cur.key, scale = cur.scale,
+            style = cur.style, prompt = cur.prompt, instrument = cur.instrument,
+            noteCount = cur.requestedNotes, seed = cur.seed, heat = cur.heat, fill = cur.fill,
+        )
+    }
+
+    fun selectMidiLoop(id: String) {
+        val loop = midiLoopLibrary.load(id) ?: _state.value.midiLoopLibrary.firstOrNull { it.id == id } ?: return
+        stopMidiLoopPreview()
+        _state.update { it.copy(midiLoopCurrent = loop, midiLoopMessage = null, midiLoopError = null) }
+    }
+
+    fun deleteMidiLoop(id: String) {
+        work.launch {
+            val ok = withContext(Dispatchers.IO) { runCatching { midiLoopLibrary.delete(id) }.getOrDefault(false) }
+            val list = withContext(Dispatchers.IO) { runCatching { midiLoopLibrary.list() }.getOrDefault(emptyList()) }
+            _state.update { cur ->
+                cur.copy(
+                    midiLoopLibrary = list,
+                    midiLoopCurrent = if (cur.midiLoopCurrent?.id == id) null else cur.midiLoopCurrent,
+                    midiLoopMessage = if (ok) "Луп удалён из библиотеки" else "Не удалось удалить луп",
+                )
+            }
+        }
+    }
+
+    /** Updates the current loop's name/tags and persists them in the local library (JSON + .mid). */
+    fun saveMidiLoopMeta(name: String, tags: List<String>) {
+        val cur = _state.value.midiLoopCurrent ?: return
+        val updated = cur.copy(name = name.trim().ifBlank { cur.name }, tags = tags.map { it.trim() }.filter { it.isNotBlank() }.distinct())
+        work.launch {
+            val saved = withContext(Dispatchers.IO) { runCatching { midiLoopLibrary.save(updated) }.getOrNull() }
+            val list = withContext(Dispatchers.IO) { runCatching { midiLoopLibrary.list() }.getOrDefault(emptyList()) }
+            _state.update {
+                it.copy(
+                    midiLoopCurrent = saved ?: updated,
+                    midiLoopLibrary = list,
+                    midiLoopMessage = if (saved != null) "Сохранено в библиотеку: «${updated.name}»" else null,
+                    midiLoopError = if (saved != null) null else "Не удалось сохранить луп",
+                )
+            }
+        }
+    }
+
+    private fun cleanupLoopPreview(track: AudioTrack?) {
+        if (track != null) {
+            runCatching { track.stop() }
+            runCatching { track.release() }
+        }
+    }
+
+    /** Starts/stops local preview of the current loop through AudioTrack (simple Kotlin synth). */
+    fun toggleMidiLoopPreview(looped: Boolean = false) {
+        if (_state.value.midiLoopPreviewPlaying) {
+            stopMidiLoopPreview()
+            return
+        }
+        val loop = _state.value.midiLoopCurrent ?: return
+        midiLoopPreviewJob?.cancel()
+        midiLoopPreviewJob = work.launch {
+            val pcm = withContext(Dispatchers.IO) { MidiLoopSynth.render(loop) }
+            val track = runCatching {
+                AudioTrack.Builder()
+                    .setAudioAttributes(
+                        android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        android.media.AudioFormat.Builder()
+                            .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(MidiLoopSynth.SAMPLE_RATE)
+                            .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(pcm.size * 2)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+            }.getOrNull()
+            if (track == null) {
+                _state.update { it.copy(midiLoopPreviewPlaying = false, midiLoopError = "AudioTrack недоступен на этом устройстве") }
+                return@launch
+            }
+            midiLoopPreviewTrack = track
+            try {
+                runCatching { track.write(pcm, 0, pcm.size) }
+                if (looped) runCatching { track.setLoopPoints(0, pcm.size, -1) }
+                runCatching { track.play() }
+                _state.update { it.copy(midiLoopPreviewPlaying = true, midiLoopPreviewLooped = looped, midiLoopError = null) }
+                if (looped) {
+                    kotlinx.coroutines.awaitCancellation()
+                } else {
+                    delay(loop.durationMs.coerceAtLeast(60L) + 200L)
+                }
+            } finally {
+                if (midiLoopPreviewTrack === track) midiLoopPreviewTrack = null
+                cleanupLoopPreview(track)
+                _state.update { if (it.midiLoopCurrent?.id == loop.id) it.copy(midiLoopPreviewPlaying = false, midiLoopPreviewLooped = false) else it }
+            }
+        }
+    }
+
+    fun stopMidiLoopPreview() {
+        val job = midiLoopPreviewJob
+        val track = midiLoopPreviewTrack
+        midiLoopPreviewTrack = null
+        midiLoopPreviewJob = null
+        job?.cancel()
+        cleanupLoopPreview(track)
+        if (_state.value.midiLoopPreviewPlaying) _state.update { it.copy(midiLoopPreviewPlaying = false, midiLoopPreviewLooped = false) }
+    }
+
+    /**
+     * «Играть на FM-1»: sends the current loop's notes over raw MIDI in tempo on [channel]
+     * (13 = selected track in LOOM-8 Control, 9 = GM drums), looping until «Стоп FM-1».
+     * Honest error when the FM-1 isn't connected; note-off is always sent on stop/cancel.
+     */
+    fun playMidiLoopOnFm1(channel: Int = 13) {
+        if (_state.value.midiLoopSending) return
+        val loop = _state.value.midiLoopCurrent ?: run {
+            _state.update { it.copy(midiLoopSendError = "Нет лупа для отправки — сгенерируй или выбери луп") }
+            return
+        }
+        stopMidiLoopPreview()
+        _state.update { it.copy(midiLoopSending = true, midiLoopSendError = null, midiLoopSendMessage = "Играю луп на FM-1 (канал $channel, loop)…") }
+        midiLoopSendJob = work.launch {
+            var seq: MidiLoopSequencer? = null
+            try {
+                val snap = deviceFacade.snapshot()
+                if (!snap.connected) {
+                    throw IllegalStateException("FM-1 не подключён: подключи FM-1 (USB-MIDI или BLE) и повтори. Ноты идут на канал $channel (для LOOM-8 Control — выбранный трек).")
+                }
+                val s = MidiLoopSequencer(loop, channel) { notes, ch, on -> deviceFacade.midiNote(notes, ch, on) }
+                seq = s
+                midiLoopSendSeq = s
+                while (isActive) {
+                    val stats = s.playOnce()
+                    if (!stats.ok) throw IllegalStateException(stats.error ?: "ошибка отправки MIDI")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _state.update {
+                    it.copy(midiLoopSendMessage = null, midiLoopSendError = (e.message ?: "ошибка отправки MIDI").take(300))
+                }
+            } finally {
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    runCatching { seq?.releaseSounding() }
+                }
+                if (midiLoopSendSeq === seq) midiLoopSendSeq = null
+                _state.update {
+                    it.copy(
+                        midiLoopSending = false,
+                        midiLoopSendMessage = if (it.midiLoopSendError == null) "Остановлено: ноты отпущены (note-off отправлен)" else it.midiLoopSendMessage,
+                    )
+                }
+            }
+        }
+    }
+
+    fun stopMidiLoopOnFm1() {
+        midiLoopSendJob?.cancel()
+        midiLoopSendJob = null
+    }
+
+    /** Writes the loop's Standard MIDI File bytes to a user-picked SAF document (export .mid). */
+    fun exportMidiLoopToUri(id: String, uri: Uri) {
+        work.launch {
+            try {
+                val bytes = withContext(Dispatchers.IO) { midiLoopLibrary.exportMidi(id) } ?: throw IllegalStateException("луп не найден")
+                withContext(Dispatchers.IO) {
+                    app.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: throw IllegalStateException("не удалось открыть файл для записи")
+                }
+                _state.update { it.copy(midiLoopMessage = "Экспортировано .mid (${bytes.size} Б)", midiLoopError = null) }
+            } catch (e: Throwable) {
+                _state.update { it.copy(midiLoopError = "Экспорт .mid не удался: ${(e.message ?: "ошибка").take(200)}") }
+            }
+        }
+    }
+
+    /** Writes the loop's `.mid` into the app exports folder (filesDir/exports) and reports the path. */
+    fun exportMidiLoopToFolder(id: String) {
+        work.launch {
+            try {
+                val loop = _state.value.midiLoopCurrent?.takeIf { it.id == id } ?: midiLoopLibrary.load(id) ?: throw IllegalStateException("луп не найден")
+                val bytes = withContext(Dispatchers.IO) { midiLoopLibrary.exportMidi(id) } ?: MidiLoopOps.toMidiBytes(loop)
+                val safe = loop.name.replace(Regex("[^A-Za-z0-9._-]+"), "_").trim('_').ifBlank { id }.take(48)
+                val file = File(midiLoopExportsDir, "$safe.mid")
+                withContext(Dispatchers.IO) { file.writeBytes(bytes) }
+                _state.update { it.copy(midiLoopMessage = "Экспортировано .mid: ${file.absolutePath} (${bytes.size} Б)", midiLoopError = null) }
+            } catch (e: Throwable) {
+                _state.update { it.copy(midiLoopError = "Экспорт .mid не удался: ${(e.message ?: "ошибка").take(200)}") }
+            }
+        }
+    }
+
+    private suspend fun importLoopBytes(bytes: ByteArray, name: String) {
+        val imported = withContext(Dispatchers.IO) {
+            runCatching { midiLoopLibrary.importMidi(bytes, name.ifBlank { "imported" }, createdAt = System.currentTimeMillis()) }.getOrNull()
+        }
+        if (imported != null) {
+            val list = withContext(Dispatchers.IO) { runCatching { midiLoopLibrary.list() }.getOrDefault(emptyList()) }
+            _state.update {
+                it.copy(
+                    midiLoopLibrary = list, midiLoopCurrent = imported,
+                    midiLoopMessage = "Импортировано .mid: ${imported.name} (${imported.noteCount} нот, ${imported.bars} такта, ${imported.bpm} BPM)", midiLoopError = null,
+                )
+            }
+        } else {
+            _state.update { it.copy(midiLoopError = "Не удалось импортировать .mid: файл не является валидным Standard MIDI File") }
+        }
+    }
+
+    /** Imports a `.mid` picked through SAF into the local loop library. */
+    fun importMidiLoopFromUri(uri: Uri) {
+        work.launch {
+            try {
+                val bytes = withContext(Dispatchers.IO) {
+                    app.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("не удалось прочитать файл")
+                }
+                val name = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.')?.take(60).orEmpty()
+                importLoopBytes(bytes, name)
+            } catch (e: Throwable) {
+                _state.update { it.copy(midiLoopError = "Импорт .mid не удался: ${(e.message ?: "ошибка").take(200)}") }
+            }
+        }
+    }
+
+    /** Imports every `.mid` from the app's external import folder (`Android/data/<pkg>/files/import`). */
+    fun importMidiLoopsFromFolder() {
+        work.launch {
+            val files = withContext(Dispatchers.IO) {
+                midiLoopImportDir.listFiles { f -> f.isFile && f.name.lowercase().endsWith(".mid") }?.sortedBy { it.name }.orEmpty()
+            }
+            if (files.isEmpty()) {
+                _state.update { it.copy(midiLoopMessage = "В папке импорта нет .mid (${midiLoopImportDir.absolutePath})", midiLoopError = null) }
+                return@launch
+            }
+            var ok = 0
+            for (f in files) {
+                val bytes = withContext(Dispatchers.IO) { runCatching { f.readBytes() }.getOrNull() } ?: continue
+                val imported = withContext(Dispatchers.IO) {
+                    runCatching { midiLoopLibrary.importMidi(bytes, f.name.substringBeforeLast('.'), createdAt = System.currentTimeMillis()) }.getOrNull()
+                }
+                if (imported != null) {
+                    ok++
+                    _state.update { it.copy(midiLoopCurrent = imported) }
+                }
+            }
+            val list = withContext(Dispatchers.IO) { runCatching { midiLoopLibrary.list() }.getOrDefault(emptyList()) }
+            _state.update {
+                it.copy(
+                    midiLoopLibrary = list,
+                    midiLoopMessage = if (ok > 0) "Импортировано $ok .mid из папки import" else "Не удалось импортировать .mid из папки import",
+                    midiLoopError = if (ok > 0) null else it.midiLoopError,
+                )
+            }
         }
     }
 

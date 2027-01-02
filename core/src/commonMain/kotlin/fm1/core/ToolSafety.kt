@@ -32,6 +32,11 @@ object ToolSafety {
         "fm1_manual_outline", "fm1_manual_read", "fm1_manual_search",
     )
 
+    /** Live MIDI loop playback and local loop generation: no stored FM-1 data changes. */
+    val REVERSIBLE: Set<String> = linkedSetOf(
+        "fm1_midi_loop_generate", "fm1_midi_loop_play", "fm1_midi_loop_stop",
+    )
+
     val DESTRUCTIVE: Set<String> = linkedSetOf(
         // overwrite/restore of projects, bank, slots
         "fm1_template_apply", "fm1_bank_commit",
@@ -52,6 +57,7 @@ object ToolSafety {
     fun classOf(tool: String): ToolClass = when (tool) {
         in DESTRUCTIVE -> ToolClass.DESTRUCTIVE
         in READ -> ToolClass.READ
+        in REVERSIBLE -> ToolClass.REVERSIBLE
         else -> ToolClass.REVERSIBLE
     }
 
@@ -112,6 +118,9 @@ object ToolSafety {
             "fm1_lcp_menu_action" -> listOf("Пункт SEL-меню «${o.str("rowName") ?: o.str("row") ?: "?"}»" + (if ((o.int("opt") ?: -1) >= 0) " → вариант ${o.int("opt")}" else ""))
             "fm1_lcp_confirm" -> listOf("Ответ YES на открытый вопрос FM-1 (может стереть/заменить данные)")
             "fm1_midi_record_steps" -> listOf("Запись шагов на трек ${trkLabel(o.int("trk") ?: 0)} — паттерн перезаписывается")
+            "fm1_midi_loop_generate" -> listOf("Локальный MIDI-луп: ${o.str("model") ?: "модель?"} (${o.int("bars") ?: 4} такта, seed ${o.int("seed") ?: 0}) — FM-1 не меняется")
+            "fm1_midi_loop_play" -> listOf("Живые MIDI-ноты на FM-1 (канал ${o.int("channel") ?: 13}) — данные FM-1 не меняются")
+            "fm1_midi_loop_stop" -> listOf("Остановка отправки нот (note-off)")
             else -> listOf(tool)
         }
     }

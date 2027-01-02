@@ -1,5 +1,57 @@
 # Changelog
 
+## 0.8.0-beta.9 (2 January 2027)
+
+- **Этап 2: on-device MIDI-лупы (Drums Edge + MidiMus-GPT v2), ручной выбор модели.** Новый раздел
+  «Лупы (MIDI)» в My FM1 → Генерация (ModelsScreen): карточки моделей с описанием, размером и
+  статусом загрузки; **выбор модели только вручную** — нет автовыбора, бенчмарков и замеров
+  latency в UI (проверено тестом `catalogIsManualOnlyNoAutoSelection`). Параметры показываются
+  только те, что модель понимает: такты 2/4/8 (валидные для модели), BPM, тональность/лад,
+  стиль (Drums Edge), промпт/инструмент/число нот (MidiMus), seed; кнопки «Сгенерировать»,
+  «Отмена» (фоново, с прогрессом) и «Повторить с тем же seed».
+- **Единый интерфейс `MidiLoopModel` + реестр `MidiLoopCatalog` (`core/jvmMain`).**
+  `MidiLoopCapabilities` (bars/nativeBars/tiles, channels, supportsPrompt/Key/Scale/Style/Bpm/Seed,
+  styles, sizeBytes, sha256, url, inApk, requiresDownload, license) и валидация запроса.
+  `DrumsEdgeLoopModel` — драм-луп (453 КБ в APK, Kotlin-порт: 2 такта × 16 шагов → GM-барабаны,
+  для 4/8 тактов паттерн повторяется). `MidiMusGenerator` — мелодия+бас по промпту через ONNX.
+- **MidiMus-GPT v2 on-device (ONNX Runtime, модель НЕ в APK).** Артефакт `midimus_v2_kv.onnx`
+  (48 093 959 Б, fp32 single-graph KV-cache, Apache-2.0, `RedCatTeam/MidiMus-GPT-v2`, sha256
+  `57b38f6a…8655124`) скачивается по требованию в `filesDir/models/midimus-v2` с проверкой
+  размера + SHA-256 (`MidiMusModelStore`, требует ≥2× свободного места, отменяемо) из
+  release-ассета форка `models-v1` (`https://github.com/stepinus/fm1-crate-ext/releases/download/models-v1/midimus_v2_kv.onnx`).
+  Токенизатор портирован в Kotlin по Python-референсу (`text_vocab.json`, 1262 токена: BOS/SEP/EOS,
+  SHIFT_0..49, TRK_0/1, P_0..127, D_1..96, `w:<слово>`; цифры в промпте посимвольно). ONNX-граф:
+  `idx [1,T]`, `past_k/past_v [6,1,6,L,64]`, `start` → `logits [1,1262]`, `present_k/v`.
+  Сэмплирование с seed (temperature 1.0), декод в SMF-события, срез до `bars`. **Один и тот же
+  seed + параметры → идентичный MIDI** (тест на реальном ONNX через JVM ORT, opt-in
+  `FM1_MIDIMUS_ONNX=…`), сессия закрывается сразу после генерации (одна модель в памяти).
+- **Превью, библиотека, `.mid`.** Piano-roll/step-grid (Compose Canvas) + локальное
+  воспроизведение: простой Kotlin-синтезатор `MidiLoopSynth` (44.1 кГц mono PCM, бас/мелодия/
+  барабаны, детерминированный) через `AudioTrack`, тумблер loop. Локальная библиотека
+  `MidiLoopLibrary` (`filesDir/assistant/midi-loops`: JSON + `.mid`, переживает перезапуск):
+  имя, seed, модель, параметры, теги; сохранение/редактирование имени и тегов, удаление,
+  экспорт `.mid` (SAF + папка `files/exports`), импорт `.mid` (SAF + папка
+  `Android/data/com.toonvank.crate/files/import`), импорт создаёт запись в библиотеке.
+- **«Играть на FM-1».** Ноты лупа отправляются по raw MIDI в темпе лупа (канал 13 для LOOM-8
+  трека / 9 для барабанов / 1), цикл до «Стоп FM-1»; при остановке/отмене всегда отправляется
+  note-off (`MidiLoopSequencer`, NonCancellable). FM-1 не подключён — честная ошибка; в UI
+  сказано, что LOOM-8 Control должен слушать MIDI-вход (USB-MIDI/BLE) и что драм-луп также
+  применяется существующим путём `fm1_template_apply` (destructive confirm). Drums Edge паттерн
+  применяется к треку как раньше.
+- **Чат-инструменты (`fm1_midi_loop_generate`, `fm1_midi_loop_play`, `fm1_midi_loop_stop`).**
+  «Сгенерируй 4-барный бит Drums Edge, 124 BPM, seed 42» / «сгенерируй мелодию/бас MidiMus…» /
+  «сыграй это на FM-1» / «останови». `model` — только явный (`drumsedge` | `midimus-v2`), иначе
+  ошибка «loop model must be drumsedge/midimus-v2 (manual choice only)»; MidiMus без скачанной
+  ONNX — честная ошибка. В `ToolSafety`: `REVERSIBLE` (FM-1 данные не меняются); добавлены в
+  реестр, мануал (раздел 14) и тесты. Реестр инструментов: 71 → 74.
+- **Тесты.** `MidiLoopStage2Test` (MIDI encode/decode, срез тактов, библиотека/импорт-экспорт,
+  Drums Edge детерминизм, реестр/ручной выбор, токенизатор, сэмплер, промпт-билдер, генератор
+  с фейковым рантаймом, чат-инструменты, note-off при отмене, классы безопасности, синтез),
+  `MidiMusOnnxTest` (реальный ONNX-инференс, детерминизм seed, закрытие сессии), обновлены
+  `AssistantManualTest`/`AssistantAgentTest`/`AssistantToolsTest`/`ToolSafetyTest`.
+- **MIDI-GPT yellow_small (82.5 МБ, gated, CC-BY-NC-4.0)** в beta.9 не включён: ONNX-экспорт +
+  токенизатор-грамматика вынесены в beta.9.1 (подэтап 2b); в UI модель не предлагается.
+
 ## 0.8.0-beta.8 (2 January 2027)
 
 - **Мануалы в репозитории (вики-структура, markdown): LOOM-8 v0.46, SHRUB v2.95, FM-1 v1.0.**

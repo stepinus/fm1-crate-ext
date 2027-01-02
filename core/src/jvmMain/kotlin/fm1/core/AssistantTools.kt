@@ -43,6 +43,10 @@ class AssistantToolSet(
     val manuals: ManualLibrary? = null,
     /** Per-session cache of sections already read by fm1_manual_read (LRU + character budget). */
     val manualCache: ManualReadCache = ManualReadCache(),
+    /** Local MIDI loop library (filesDir/loops); null = loop tools cannot save/load (honest error). */
+    val loopLibrary: MidiLoopLibrary? = null,
+    /** On-device MidiMus-GPT v2 loop model (ONNX); null when not wired (honest tool error). */
+    val midiLoopGenerator: MidiLoopModel? = null,
     /**
      * Production gate (AssistantAgent.runTurn sets true): a destructive call is held as a
      * «План → Подтвердить» card and nothing is written until [confirmPending]; direct construction
@@ -63,6 +67,40 @@ class AssistantToolSet(
     val sfxBackend: SfxBackend? = sfxBackend
     /** Session store of generated patterns (magenta-<uuid>) readable by fm1_template_apply. */
     val patternStore: GeneratedPatternStore = patternStore ?: GeneratedPatternStore(null)
+    /** Last generated MIDI loop id + a small in-memory cache so loop tools work without a library dir in tests. */
+    @Volatile var lastLoopId: String? = null
+    private val recentLoops = LinkedHashMap<String, MidiLoop>()
+
+    fun rememberLoop(loop: MidiLoop) {
+        lastLoopId = loop.id
+        synchronized(recentLoops) {
+            recentLoops[loop.id] = loop
+            while (recentLoops.size > 8) {
+                val oldest = recentLoops.keys.firstOrNull() ?: break
+                recentLoops.remove(oldest)
+            }
+        }
+    }
+    private val loopSequencers = ArrayList<MidiLoopSequencer>()
+
+    fun rememberedLoop(id: String): MidiLoop? = synchronized(recentLoops) { recentLoops[id] }
+
+    /** Registers an active sequencer so `fm1_midi_loop_stop` can release its held notes. */
+    fun registerSounding(seq: MidiLoopSequencer) {
+        synchronized(loopSequencers) { if (loopSequencers.none { it === seq }) loopSequencers += seq }
+    }
+
+    fun unregisterSounding(seq: MidiLoopSequencer) {
+        synchronized(loopSequencers) { loopSequencers.removeAll { it === seq } }
+    }
+
+    /** Sends note-off for every note the loop tools currently hold on [channel] (or all channels). */
+    suspend fun releaseLoopSounding(channel: Int? = null): Int {
+        val seqs = synchronized(loopSequencers) { loopSequencers.toList() }
+        var released = 0
+        for (s in seqs) released += s.releaseSounding(channel)
+        return released
+    }
     /** Bundled LOOM-8 template catalog (assets/templates); injectable for tests. */
     val templates: TemplateCatalog = templates ?: TemplateCatalog.fromResources()
     /** Model/credentials and WAV directories for the audio tools; defaults keep old call sites source-compatible. */
@@ -169,6 +207,11 @@ class AssistantToolSet(
     // Phase 3c: textures (TinyAudio-MF on-device / Stable Audio 3 cloud) into the Samples inbox.
     val textureGenerate = Fm1TextureGenerateTool(this)
 
+    // Stage 2 (beta.9): on-device MIDI loops (Drums Edge / MidiMus-GPT v2) — manual model choice.
+    val midiLoopGenerate = Fm1MidiLoopGenerateTool(this)
+    val midiLoopPlay = Fm1MidiLoopPlayTool(this)
+    val midiLoopStop = Fm1MidiLoopStopTool(this)
+
     // Stage 1: wiki manuals (outline/read/search + citation check, no embeddings).
     val manualOutline = Fm1ManualOutlineTool(this)
     val manualRead = Fm1ManualReadTool(this)
@@ -191,6 +234,7 @@ class AssistantToolSet(
         sampleGenerate,
         patternGenerate,
         textureGenerate,
+        midiLoopGenerate, midiLoopPlay, midiLoopStop,
     )
 
     fun registry(): ToolRegistry = ToolRegistry { for (t in tools) tool(t) }
