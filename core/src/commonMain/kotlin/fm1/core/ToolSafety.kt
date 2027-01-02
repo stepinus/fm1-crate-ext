@@ -35,6 +35,8 @@ object ToolSafety {
         "shrub_listen",
         // stage 5: AI v1 TRACK INFO/CAPS only reads the device
         "fm1_ai_track_info",
+        // stage 6: GET PHRASE reads the active track; A/B diff only reads the local library
+        "fm1_ai_get_phrase", "fm1_ai_ab_diff",
     )
 
     /** Live MIDI loop playback and local loop generation: no stored FM-1 data changes. */
@@ -71,6 +73,8 @@ object ToolSafety {
         "shrub_arrangement",
         // stage 5: APPEND PHRASE grows a pattern (new steps/len) and changes project data; confirm required
         "fm1_ai_append",
+        // stage 6: develop writes the continuation/variation into the track via APPEND PHRASE (confirm=true, target=device)
+        "fm1_ai_develop",
     )
 
     fun classOf(tool: String): ToolClass = when (tool) {
@@ -109,6 +113,8 @@ object ToolSafety {
             "shrub_arrangement" -> o.str("action")?.trim()?.lowercase() == "record" && o.bool("confirm") == true
             // AI v1: confirm=false is a plan (CAPS + TRACK INFO only); confirm=true writes via APPEND PHRASE
             "fm1_ai_append" -> o.bool("confirm") == true
+            // stage 6: develop is a plan/A-B diff until confirm=true; target=library only saves locally
+            "fm1_ai_develop" -> o.bool("confirm") == true && (o.str("target") ?: "device").trim().lowercase() != "library"
             else -> true
         }
     }
@@ -158,6 +164,26 @@ object ToolSafety {
                 "Источник: " + (o.str("loopId")?.takeIf { it.isNotBlank() }?.let { "луп " + it } ?: (o.str("model") ?: "drumsedge")) + "; события из генератора/лупа (Drums Edge → kit 1..11)",
                 "Длина паттерна увеличивается; запись через AI v1 APPEND PHRASE (USB-MIDI); откат — UNDO LAST (fm1_ai_undo / кнопка «Откатить»)",
             )
+            "fm1_ai_develop" -> {
+                val mode = o.str("mode") ?: "continuation"
+                val model = o.str("model") ?: "?"
+                val tgt = (o.str("target") ?: "device").trim().lowercase()
+                when (tgt) {
+                    "mid" -> listOf(
+                        "Локально: IMPORT-совместимый .mid («$model», режим $mode) + пара «исходник + развитие» в библиотеке лупов",
+                        "Трек на FM-1 не меняется (SHRUB: загрузить .mid через IMPORT SEQ)",
+                    )
+                    "library" -> listOf(
+                        "Только локальная библиотека лупов: пара «исходник + развитие» («$model», режим $mode)",
+                        "FM-1 не меняется",
+                    )
+                    else -> listOf(
+                        "Трек " + trkLabel(o.int("trk") ?: -1) + ": APPEND PHRASE добавляет развитие фразы (режим $mode, модель $model, " + (o.int("bars") ?: 2) + " такта) в конец паттерна",
+                        "Длина паттерна увеличивается; исходная фраза остаётся, A/B-пара сохраняется в библиотеке",
+                        "Запись через AI v1 APPEND PHRASE (USB-MIDI); без AI-форка/SHRUB — только .mid + библиотека; откат — UNDO LAST (fm1_ai_undo / «Откатить»)",
+                    )
+                }
+            }
             else -> listOf(tool)
         }
     }

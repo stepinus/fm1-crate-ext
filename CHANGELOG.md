@@ -1,6 +1,68 @@
 # Changelog
 
 
+## 0.8.0-beta.13 (2 January 2027)
+
+- **Этап 6: Continuation / развитие фраз (LOOM-8 AI v1 build 2, USB-MIDI).** Протокол AI v1
+  расширен операцией `GET PHRASE` (`0x05` → ответ `0x45 PHRASE`, чанками по 1..9 событий):
+  чтение активного паттерна трека целиком — плоские события `(pos, key, velocity)`, длина
+  паттерна, счётчик AI-фраз, `tempo` (BPM) и `key_scale` (`brain_key<<4 | brain_scale`),
+  `start → next`/`done` для чанков; шаг, не влезший в бюджет, перечитывается со `next`, так что
+  события не теряются. `CAPS` теперь `ops=0x001F build=2` (бит 16 = GET PHRASE); старые
+  build-1 форки продолжают работать: при отсутствии бита — честный фолбэк. `APPEND`, `UNDO`,
+  `TRACK INFO`, `CAPS` и LCP не менялись (68 LCP-инструментов без регресса). Спецификация
+  `docs/ai-protocol-v1.md` обновлена в обоих репозиториях (приложение и `loom8-fw-build`).
+- **Прошивка:** `loom8-fw-build` (`feat/ai-v1`, `app/ai.c`): `ai_get_phrase()`, `AI_OP_PHRASE
+  0x05`, `AI_MSG_PHRASE 0x45`, `AI_BUILD 2`, `AI_OPS 0x001F`, `AI_MAX_READ 9`. Сборки:
+  `0.47-ai1` (FM-1, build `30DD647C`) и `0.47-ai1emu` (эмулятор, build `EC25E51F`), RAM
+  свободно 19 304 Б. `fm1-live` отвечает на GET PHRASE; `tools/emulator/ai-v1-smoke.py`
+  проверяет CAPS (`0x1F`/build 2) → APPEND → **GET PHRASE** → TRACK INFO → UNDO.
+- **Приложение: 3 инструмента (реестр 90 → 93).** `fm1_ai_get_phrase` (READ: `GET PHRASE` с
+  AI-форка, контекст — ноты/длина/BPM/лад/канал/seed; без форка — фолбэк на последний луп
+  библиотеки/`.mid` с `fallback=true` и статусом `cap_unavailable`, без записи в трек),
+  `fm1_ai_ab_diff` (READ: «покажи, что изменилось» по сохранённой паре: добавленные/снятые/
+  сдвинутые ноты, длина, seed, режим, модель), `fm1_ai_develop` (DESTRUCTIVE: явный
+  `mode=continuation|variation|new` и **явный** `model=drumsedge|midimus-v2` — автовыбора нет;
+  план без `confirm` → карточка «Подтвердить» → `APPEND PHRASE`; `target=mid|library` не
+  требует подтверждения и пишет `.mid`/библиотеку). `ToolSafety`: `fm1_ai_develop` в
+  DESTRUCTIVE (`wouldMutate` только при `confirm=true` и `target=device`), `fm1_ai_get_phrase`
+  и `fm1_ai_ab_diff` — READ, исключены из repeat-guard; «Откатить» после `fm1_ai_develop`
+  шлёт `UNDO LAST`. BLE → `BLE_AI_UNAVAILABLE`, сток → фолбэк `.mid`/библиотека.
+- **Continuation / variation (`LoopContinuation.kt`).** Контекст лупа (`LoopContext`): ноты на
+  16-й сетке, BPM, лад/тональность, длина (такты/шаги), канал, стиль, seed, drums/kit-ключи
+  1..11 (`kitPitch` — обратная к `drumKitKey`). `continuation` строит следующие 2..8 тактов в
+  том же контексте (BPM/лад/длина/канал/seed/стиль), дописывая их после исходника;
+  `variation` меняет саму фразу с той же длиной (добавления/сдвиги/замены детерминированы);
+  `new` — новый луп в том же контексте. Одинаковый вход + seed → тот же результат
+  (`effectiveSeed` = mix(seed, контекст)); continuation и variation различимы и в UI, и в
+  генерации (тесты на одинаковом входе). Никаких авто-оценок/латентности — только ручной
+  выбор модели и seed.
+- **A/B и библиотека пар.** В «Лупы (MIDI)» добавлена панель «Развитие фразы»: режим
+  (продолжить/вариация/новый луп), ручной выбор модели (Drums Edge / MidiMus-GPT v2),
+  длина 2..8, seed, трек-источник T1..T8; «Развить» → `GET PHRASE` (или библиотека/`.mid`) →
+  генерация → пара «исходник + развитие» сохраняется в библиотеку лупов (теги `pair-…`/роль,
+  переживает перезапуск) → переключатель **A/B** (A — исходник, B — развитие), прослушивание
+  ▶ A / ▶ B локальным синтезом (`AudioTrack`), отчёт «что изменилось» (режим, модель, длина,
+  seed, +/−/↔ ноты по шагам), «Записать в трек (APPEND PHRASE)» (только AI-форк build 2+,
+  USB), список сохранённых пар (клик — открыть A/B и diff). Фолбэк без форка: источник из
+  библиотеки, запись — `.mid` (IMPORT/SHRUB) или библиотека.
+- **Чат.** Системный промпт дополнен сценариями «развей фразу трека 1 на 4 такта», «сделай
+  вариацию с тем же seed», «покажи, что изменилось»; подтверждение перед `APPEND` — штатной
+  карточкой «План → Подтвердить»; `GET PHRASE`/track read — безопасный READ; профиль/транспорт
+  проверяются (USB-only для AI).
+- **Тесты:** новый `Stage6ContinuationTest` (17 тестов: кодек/roundtrip `GET PHRASE` и
+  `PhraseChunk`, чанки и защита от зацикленного курсора, `LoopContext` из фразы/лупа, детерминизм
+  continuation и variation на одинаковом входе, различие continuation/variation/new, A/B diff,
+  библиотека пар после «перезапуска», `.mid` для IMPORT, инструменты на фейковом AI-устройстве
+  — план/confirm/APPEND, фолбэк без форка, `ToolSafety`), `Stage6HostE2eTest` на хосте
+  (`loom_host` с `app/ai.c`): CAPS build 2 → GET PHRASE → continuation план → confirm →
+  APPEND 48→80 → TRACK INFO/GET PHRASE → A/B diff → UNDO. Всего **680 JVM-тестов**
+  (`:core:cleanJvmTest :core:jvmTest :app:assembleDebug :core:compileKotlinJs` зелёные).
+- **E2E:** `fm1-live` (`0.47-ai1emu`) — `ai-v1-smoke.py` PASS (включая GET PHRASE);
+  host-эмулятор (`FM1_HOST_EMU=…/loom_host_serve`) — Stage5 и Stage6 e2e; Cuttlefish — установка
+  и запуск APK. На физическом FM-1 с AI-форком не проверялось (долг). MidiMus-GPT 2b
+  (`model=midimus-v2`) остаётся долгом.
+
 ## 0.8.0-beta.12 (2 January 2027)
 
 - **Этап 5: минимальный форк LOOM-8 с AI-протоколом `AI v1` (USB-MIDI).** Отдельный

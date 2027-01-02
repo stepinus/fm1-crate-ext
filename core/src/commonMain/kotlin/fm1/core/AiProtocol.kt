@@ -3,8 +3,8 @@ package fm1.core
 /**
  * LOOM-8 AI v1 wire protocol (stage 5): `F0 7D 4C 41 01 <msg/op> <req> [body...] F7`.
  *
- * Requests: 0x01 CAPS, 0x02 APPEND (chunked), 0x03 UNDO LAST, 0x04 TRACK INFO.
- * Replies:  0x41 CAPS, 0x42 APPEND, 0x43 UNDO, 0x44 TRACK INFO, 0x7F ERROR.
+ * Requests: 0x01 CAPS, 0x02 APPEND (chunked), 0x03 UNDO LAST, 0x04 TRACK INFO, 0x05 GET PHRASE (chunked).
+ * Replies:  0x41 CAPS, 0x42 APPEND, 0x43 UNDO, 0x44 TRACK INFO, 0x45 PHRASE, 0x7F ERROR.
  * Spec: docs/ai-protocol-v1.md.
  */
 object AiProtocol {
@@ -17,11 +17,13 @@ object AiProtocol {
     const val OP_APPEND = 0x02
     const val OP_UNDO = 0x03
     const val OP_INFO = 0x04
+    const val OP_GET_PHRASE = 0x05
 
     const val MSG_CAPS = 0x41
     const val MSG_APPEND = 0x42
     const val MSG_UNDO = 0x43
     const val MSG_INFO = 0x44
+    const val MSG_PHRASE = 0x45
     const val MSG_ERROR = 0x7F
 
     const val ERR_OK = 0
@@ -42,6 +44,8 @@ object AiProtocol {
     const val MAX_CHUNK_DEFAULT = 16
     const val MAX_EVENTS_DEFAULT = 128
     const val MAX_BARS_DEFAULT = 16
+    /** GET PHRASE: most events the firmware returns in one reply (16-byte header + 9*4 = 52 bytes). */
+    const val MAX_READ_DEFAULT = 9
 
     fun errName(code: Int): String = when (code) {
         ERR_OK -> "ok"
@@ -75,6 +79,7 @@ object AiProtocol {
         val hasAppend: Boolean get() = (ops and OPBIT_APPEND) != 0
         val hasUndo: Boolean get() = (ops and OPBIT_UNDO) != 0
         val hasInfo: Boolean get() = (ops and OPBIT_INFO) != 0
+        val hasGetPhrase: Boolean get() = (ops and OPBIT_GET_PHRASE) != 0
         val buildLabel: String get() = "AI v$version build $build (LOOM-8 $fwMajor.$fwMinor$build)"
         fun versionLabel(): String = "AI v$version / build $build (LOOM-8 $fwMajor.$fwMinor)"
     }
@@ -124,6 +129,31 @@ object AiProtocol {
         val error: String? = null,
     )
 
+    /** One GET PHRASE reply chunk: the header + up to 9 events read from [start]; repeat with [next] until [done]. */
+    data class PhraseChunk(
+        val ok: Boolean,
+        val status: Int = ERR_OK,
+        val trk: Int = 0,
+        val pat: Int = 0,
+        val drum: Boolean = false,
+        val length: Int = 0,
+        val phrases: Int = 0,
+        val start: Int = 0,
+        val next: Int = 0,
+        val done: Boolean = false,
+        val events: List<AiEvent> = emptyList(),
+        val tempo: Int = 0,
+        val keyScale: Int = 0,
+        val error: String? = null,
+    ) {
+        /** Brain key 0..11 (C..B) from the packed key_scale byte. */
+        val key: Int get() = (keyScale shr 4) and 0x0F
+        /** Brain scale index 0..NBS-1 (0 major, 1 minor, 2 dorian, ...). */
+        val scale: Int get() = keyScale and 0x0F
+        val keyName: String get() = listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B").getOrElse(key) { "C" }
+        val scaleName: String get() = listOf("major", "minor", "dorian", "mixo", "lydian", "phrygian", "harm_minor", "penta", "penta_min", "chromatic").getOrElse(scale) { "major" }
+    }
+
     fun encode(op: Int, req: Int, payload: List<Int> = emptyList()): ByteArray {
         val out = ArrayList<Int>(8 + payload.size)
         out += 0xF0; out += HDR0; out += HDR1; out += HDR2; out += VERSION
@@ -138,6 +168,15 @@ object AiProtocol {
     fun undoRequest(req: Int): ByteArray = encode(OP_UNDO, req)
 
     fun infoRequest(req: Int, trk: Int): ByteArray = encode(OP_INFO, req, listOf(trk and 0x7F))
+
+    /** GET PHRASE request: read the track's pattern from [start] step, at most [maxEvents] (1..9) per reply. */
+    fun phraseRequest(req: Int, trk: Int, start: Int = 0, maxEvents: Int = MAX_READ_DEFAULT): ByteArray {
+        val st = start.coerceIn(0, 0x3FFF)
+        return encode(
+            OP_GET_PHRASE, req,
+            listOf(trk and 0x7F, st and 0x7F, (st ushr 7) and 0x7F, maxEvents.coerceIn(1, MAX_READ_DEFAULT) and 0x7F),
+        )
+    }
 
     /**
      * One APPEND chunk frame. [totalEvents] is the whole phrase's event count on every chunk;
@@ -223,6 +262,28 @@ object AiProtocol {
             trk = b[2], pat = b[3], phrases = b[4], length = b[5] or (b[6] shl 7),
             activeTrk = b[7], activeSlot = b[8], aiVersion = b[9], build = b[10],
             fwMajor = b[11], fwMinor = b[12],
+        )
+    }
+
+    /** Parses a GET PHRASE reply (`0x45 PHRASE`); null when it is not a valid PHRASE frame. */
+    fun phraseOf(reply: AiReply): PhraseChunk? {
+        if (reply.msg != MSG_PHRASE || reply.body.size < 16) return null
+        val b = reply.body
+        val status = b[1]
+        if (status != ERR_OK) return PhraseChunk(ok = false, status = status, error = errName(status))
+        val n = b[13]
+        if (b.size < 16 + n * 4) return null
+        val events = ArrayList<AiEvent>(n)
+        for (i in 0 until n) {
+            val o = 16 + i * 4
+            val pos = b[o] or (b[o + 1] shl 7)
+            events += AiEvent(step = pos, note = b[o + 2], velocity = b[o + 3])
+        }
+        return PhraseChunk(
+            ok = true, status = status, trk = b[2], pat = b[3], drum = b[4] != 0,
+            length = b[5] or (b[6] shl 7), phrases = b[7],
+            start = b[8] or (b[9] shl 7), next = b[10] or (b[11] shl 7), done = b[12] != 0,
+            events = events, tempo = b[14], keyScale = b[15],
         )
     }
 

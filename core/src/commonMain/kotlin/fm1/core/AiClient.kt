@@ -43,6 +43,26 @@ object AiClient {
         val timeout: Boolean = false,
     )
 
+    /** Result of a full chunked GET PHRASE read: the phrase's events and device context. */
+    data class PhraseOutcome(
+        val ok: Boolean,
+        val trk: Int = 0,
+        val pat: Int = 0,
+        val drum: Boolean = false,
+        val length: Int = 0,
+        val phrases: Int = 0,
+        val events: List<AiProtocol.AiEvent> = emptyList(),
+        val tempo: Int = 0,
+        val key: Int = 0,
+        val scale: Int = 0,
+        val keyName: String = "C",
+        val scaleName: String = "major",
+        val status: Int = AiProtocol.ERR_OK,
+        val chunks: Int = 0,
+        val error: String? = null,
+        val timeout: Boolean = false,
+    )
+
     private fun errorText(r: AiProtocol.AiReply?): String? {
         if (r == null) return "нет ответа"
         AiProtocol.errorStatus(r)?.let { return AiProtocol.errName(it) }
@@ -65,6 +85,55 @@ object AiClient {
         if (info != null) return InfoOutcome(true, info)
         val st = AiProtocol.errorStatus(r) ?: if (r.msg == AiProtocol.MSG_INFO && r.body.size >= 2) r.body[1] else AiProtocol.ERR_FORMAT
         return InfoOutcome(false, status = st, error = AiProtocol.errName(st))
+    }
+
+    /**
+     * Reads the track's current pattern with chunked GET PHRASE (0x05): repeats
+     * [AiProtocol.MAX_READ_DEFAULT]-event replies from `next` until `done`, bounded by [maxChunks].
+     * A stock firmware or an old fork answers UNSUPPORTED; a malformed/looping cursor stops honestly.
+     */
+    suspend fun phrase(
+        device: AssistantDevice,
+        trk: Int,
+        reqStart: Int = 20,
+        maxEvents: Int = AiProtocol.MAX_READ_DEFAULT,
+        maxChunks: Int = 64,
+        timeoutMs: Long = REQUEST_TIMEOUT_MS,
+    ): PhraseOutcome {
+        val per = maxEvents.coerceIn(1, AiProtocol.MAX_READ_DEFAULT)
+        var req = reqStart
+        var start = 0
+        var chunks = 0
+        val all = ArrayList<AiProtocol.AiEvent>()
+        var first: AiProtocol.PhraseChunk? = null
+        while (chunks < maxChunks) {
+            val r = device.aiRequest(AiProtocol.phraseRequest(req, trk, start, per), timeoutMs)
+            req = if (req >= 126) 1 else req + 1
+            if (r.timeout) {
+                return PhraseOutcome(false, error = r.error ?: "timeout (GET PHRASE chunk $chunks)", timeout = true, chunks = chunks)
+            }
+            val ch = AiProtocol.phraseOf(r)
+            if (ch == null) {
+                val st = AiProtocol.errorStatus(r) ?: AiProtocol.ERR_FORMAT
+                return PhraseOutcome(false, status = st, error = AiProtocol.errName(st), chunks = chunks)
+            }
+            chunks++
+            if (!ch.ok) return PhraseOutcome(false, status = ch.status, error = ch.error ?: AiProtocol.errName(ch.status), chunks = chunks)
+            if (first == null) first = ch
+            all += ch.events
+            if (ch.done) {
+                return PhraseOutcome(
+                    ok = true, trk = ch.trk, pat = ch.pat, drum = ch.drum, length = ch.length, phrases = ch.phrases,
+                    events = all, tempo = ch.tempo, key = ch.key, scale = ch.scale,
+                    keyName = ch.keyName, scaleName = ch.scaleName, chunks = chunks,
+                )
+            }
+            if (ch.next <= start && ch.events.isEmpty()) {
+                return PhraseOutcome(false, status = AiProtocol.ERR_FORMAT, error = "GET PHRASE: курсор не продвинулся (start=$start, next=${ch.next})", chunks = chunks)
+            }
+            start = ch.next
+        }
+        return PhraseOutcome(false, status = AiProtocol.ERR_NO_SPACE, error = "GET PHRASE: слишком много чанков (> $maxChunks)", chunks = chunks)
     }
 
     suspend fun undo(device: AssistantDevice, req: Int = 3, timeoutMs: Long = REQUEST_TIMEOUT_MS): UndoOutcome {

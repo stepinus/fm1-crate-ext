@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import fm1.core.MidiLoop
 import fm1.core.MidiLoopCatalog
+import fm1.core.LoopMode
 import fm1.core.MidiLoopOps
 import fm1.core.MidiLoopModels
 
@@ -271,6 +272,10 @@ fun MidiLoopsSection(vm: CrateViewModel) {
             st.midiLoopError?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp)) }
         }
 
+        // ---- Stage 6 (beta.13): develop a phrase (continuation / variation) + A/B ----
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        Stage6DevelopPanel(vm)
+
         // ---- Local library ----
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -310,6 +315,177 @@ fun MidiLoopsSection(vm: CrateViewModel) {
         st.midiLoopMessage?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp)) }
         st.midiLoopError?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp)) }
         Spacer(Modifier.height(4.dp))
+    }
+}
+
+/**
+ * Stage 6 (beta.13): «Развить фразу» — continuation (2..8 тактов в том же контексте) / variation
+ * (та же длина, ноты изменены) / новый луп. Модель выбирается вручную (Drums Edge или MidiMus-GPT v2),
+ * автовыбора нет. Показывает A/B (исходник ↔ развитие), отчёт «что изменилось» и пары из библиотеки.
+ */
+@Composable
+private fun Stage6DevelopPanel(vm: CrateViewModel) {
+    val st by vm.assistant.state.collectAsState()
+    val mgr = vm.assistant
+    var seedText by remember { mutableStateOf("") }
+    var trk by remember { mutableStateOf(0) }
+
+    Text("Развитие фразы (этап 6): продолжить / вариация / новый луп", style = MaterialTheme.typography.titleSmall)
+    Text(
+        "Исходник берётся с FM-1 через GET PHRASE (AI-форк, USB) или из последнего лупа библиотеки/.mid, если форка нет. " +
+            "Модель — только вручную. Continuation дописывает следующие такты в том же контексте (BPM/лад/длина/канал/seed), " +
+            "variation меняет саму фразу с той же длиной, new — новый луп. Пара «исходник + развитие» сохраняется в библиотеке и переживает перезапуск.",
+        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
+    Text("Режим (выбери явно)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (m in listOf(LoopMode.CONTINUATION, LoopMode.VARIATION, LoopMode.NEW)) {
+            FilterChip(
+                selected = st.midiDevMode == m.id,
+                onClick = { mgr.setMidiDevMode(m.id) },
+                label = { Text(m.title, style = MaterialTheme.typography.labelSmall) },
+            )
+        }
+    }
+
+    Text("Модель (выбери вручную, автовыбора нет)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (card in MidiLoopCatalog.CARDS) {
+            val busyModel = card.id == MidiLoopModels.MIDIMUS_V2 && !st.midiMusModelReady
+            FilterChip(
+                selected = st.midiDevModel == card.id,
+                onClick = { mgr.setMidiDevModel(if (st.midiDevModel == card.id) null else card.id) },
+                enabled = !busyModel,
+                label = { Text(card.title + (if (busyModel) " (не скачана)" else ""), style = MaterialTheme.typography.labelSmall) },
+            )
+        }
+    }
+
+    Text("Длина (для continuation/new: 2..8 тактов; variation — длина исходника)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (b in 2..8) {
+            FilterChip(
+                selected = st.midiDevBars == b,
+                onClick = { mgr.setMidiDevBars(b) },
+                enabled = st.midiDevMode != LoopMode.VARIATION.id,
+                label = { Text("$b", style = MaterialTheme.typography.labelSmall) },
+            )
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+        OutlinedTextField(
+            seedText, { seedText = it.filter { c -> c.isDigit() }.take(12) },
+            label = { Text("Seed (пусто — как у исходника; тот же seed → тот же результат)") },
+            singleLine = true, modifier = Modifier.weight(1f),
+        )
+    }
+    Text("Трек-источник (для GET PHRASE)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (t in 0..7) {
+            FilterChip(selected = trk == t, onClick = { trk = t }, label = { Text("T${t + 1}", style = MaterialTheme.typography.labelSmall) })
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+        Button(
+            onClick = { mgr.developMidiLoop(trk = trk, seed = seedText.toLongOrNull()) },
+            enabled = !st.midiDevBusy && st.midiDevModel != null,
+        ) { Text("Развить", style = MaterialTheme.typography.labelMedium) }
+        Text(
+            when {
+                st.midiDevModel == null -> "Сначала выбери модель вручную"
+                st.midiDevMode == LoopMode.CONTINUATION.id -> "Допишет ${st.midiDevBars} такта(ов) после фразы"
+                st.midiDevMode == LoopMode.VARIATION.id -> "Изменит исходную фразу (та же длина)"
+                else -> "Новый луп (${st.midiDevBars} такта(ов)) в том же контексте"
+            },
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    if (st.midiDevBusy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 4.dp))
+    st.midiDevMessage?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 2.dp)) }
+    st.midiDevError?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 2.dp)) }
+
+    // ---- A/B listening + diff ----
+    val a = st.midiDevLoopA
+    val b = st.midiDevLoopB
+    if (a != null && b != null) {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(8.dp)) {
+                Text("A/B: исходник ↔ развитие", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FilterChip(
+                        selected = st.midiDevAb == "A",
+                        onClick = { mgr.setMidiDevAb("A") },
+                        label = { Text("A · исходник (${a.bars} т., ${a.noteCount} нот)", style = MaterialTheme.typography.labelSmall) },
+                    )
+                    FilterChip(
+                        selected = st.midiDevAb == "B",
+                        onClick = { mgr.setMidiDevAb("B") },
+                        label = { Text("B · развитие (${b.bars} т., ${b.noteCount} нот)", style = MaterialTheme.typography.labelSmall) },
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                    Button(onClick = { mgr.playMidiDevAb("A") }) { Text(if (st.midiLoopPreviewPlaying && st.midiDevAb == "A") "■ Стоп A" else "▶ A", style = MaterialTheme.typography.labelSmall) }
+                    Button(onClick = { mgr.playMidiDevAb("B") }) { Text(if (st.midiLoopPreviewPlaying && st.midiDevAb == "B") "■ Стоп B" else "▶ B", style = MaterialTheme.typography.labelSmall) }
+                    Text("Аудио: локальный синтез (AudioTrack)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                val cur = if (st.midiDevAb == "B") b else a
+                PianoRoll(cur, modifier = Modifier.fillMaxWidth().height(130.dp).padding(top = 4.dp))
+                if (st.midiDevFallback) {
+                    Text("Источник: библиотека/.mid (AI-форк GET PHRASE недоступен — честный фолбэк)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.padding(top = 2.dp))
+                }
+                st.midiDevDiff?.let { d ->
+                    Text("Что изменилось: ${d.summary}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp))
+                    Text(
+                        "режим: ${d.mode} · модель: ${d.modelId} · длина: ${d.sourceLengthSteps}→${d.newLengthSteps} шагов (${d.sourceLengthSteps / 16}→${d.newLengthSteps / 16} тактов) · " +
+                            "seed исходника ${d.sourceSeed} / effective ${d.effectiveSeed}",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val addTxt = d.added.take(10).joinToString(", ") { "шаг ${it.step}: ${if (it.key.isNotBlank()) it.key else it.pitch.toString()}" }
+                    val remTxt = d.removed.take(10).joinToString(", ") { "шаг ${it.step}: ${if (it.key.isNotBlank()) it.key else it.pitch.toString()}" }
+                    val shTxt = d.shifted.take(10).joinToString(", ") { "${it.pitch}: ${it.fromStep}→${it.toStep}" }
+                    if (addTxt.isNotBlank()) Text("+ добавлено (${d.added.size}): $addTxt", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (remTxt.isNotBlank()) Text("− убрано (${d.removed.size}): $remTxt", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (shTxt.isNotBlank()) Text("↔ сдвинуто (${d.shifted.size}): $shTxt", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+                    Button(onClick = { mgr.writeMidiDevToDevice(trk) }, enabled = !st.midiDevBusy) {
+                        Text("Записать в трек T${trk + 1} (APPEND PHRASE)", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                Text(
+                    "APPEND PHRASE идёт только на AI-форк (build 2+, USB-MIDI) и дописывает фразу B в конец паттерна; откат — «Откатить»/fm1_ai_undo (UNDO LAST). " +
+                        "Без форка/на SHRUB — «Экспорт .mid» ниже и IMPORT SEQ на устройстве.",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
+    }
+
+    // ---- Saved pairs (survive a restart) ----
+    if (st.midiDevPairs.isNotEmpty()) {
+        Text("Пары «исходник + развитие»: ${st.midiDevPairs.size}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 2.dp)) {
+            for (p in st.midiDevPairs.take(10)) {
+                val sel = p.pairId == st.midiDevPairId
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = if (sel) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth().clickable { mgr.selectMidiDevPair(p.pairId) },
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(8.dp)) {
+                        Text(
+                            "${p.mode} · ${MidiLoopCatalog.capabilities(p.modelId)?.title ?: p.modelId} · seed ${p.seed}",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        if (p.summary.isNotBlank()) Text(p.summary, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Нажми, чтобы открыть A/B и «что изменилось» (библиотека, переживает перезапуск)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
     }
 }
 

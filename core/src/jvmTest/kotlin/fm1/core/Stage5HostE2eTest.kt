@@ -47,8 +47,8 @@ class Stage5HostE2eTest {
             val i0 = obj(info0)
             assertTrue(i0["ok"]!!.jsonPrimitive.boolean, info0)
             assertEquals(1, i0["caps"]!!.jsonObject["ai_version"]!!.jsonPrimitive.int, info0)
-            assertEquals(1, i0["caps"]!!.jsonObject["build"]!!.jsonPrimitive.int, info0)
-            assertEquals("AI v1 / build 1 (LOOM-8 0.47)", i0["caps"]!!.jsonObject["label"]!!.jsonPrimitive.content)
+            assertEquals(2, i0["caps"]!!.jsonObject["build"]!!.jsonPrimitive.int, info0)
+            assertEquals("AI v1 / build 2 (LOOM-8 0.47)", i0["caps"]!!.jsonObject["label"]!!.jsonPrimitive.content)
             val len0 = i0["length"]!!.jsonPrimitive.int
             assertEquals(16, len0, "a fresh drum track is 16 steps: $info0")
             report("info0", "caps=${i0["caps"]}; trk=0 pat=${i0["pat"]} length=$len0 phrases=${i0["phrases"]}")

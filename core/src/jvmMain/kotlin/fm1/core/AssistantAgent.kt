@@ -84,6 +84,7 @@ object AssistantAgent {
             "fm1_kit_build собирает кит из последних 11 сгенерированных падов (+ factory на добор) и сохраняет его как KIT в K1..K8 — " +
             "confirm=false только показывает план, confirm=true (деструктивный вызов: пересборка банка + KIT_PUT/KIT_GET) только после подтверждения на карточке; " +
             "fm1_generated_library показывает локальную библиотеку падов/китов (имя, модель, seed, теги). " +
+            "Развитие фраз (beta.13): fm1_ai_get_phrase (READ, GET PHRASE), fm1_ai_develop (mode=continuation|variation|new, модель явно drumsedge|midimus-v2; без confirm — план+diff, с confirm — APPEND PHRASE), fm1_ai_ab_diff; без AI-форка — фолбэк .mid/библиотека. A/B — в «Лупах (MIDI)». " +
             "Говори кратко по-русски. После действий проверяй результат через fm1_status/fm1_lcp_status или fm1_events."
 
     /**

@@ -29,12 +29,25 @@ object AiPhraseMapper {
         36 -> 1   // kick
         38 -> 2   // snare
         42 -> 3   // hat_closed -> hat
+        39 -> 4   // clap
         46 -> 6   // hat_open -> tamb
+        50 -> 7   // tom_high (high) -> (kit 7)
         41 -> 8   // tom_low -> cong
         45, 48 -> 9 // tom_mid/high -> tom
+        43 -> 10  // low tom (GM 43) -> kit 10
         49 -> 11  // crash -> smpl
         51 -> 5   // ride -> shakr
         else -> null
+    }
+
+    /**
+     * Inverse of [drumKitKey] for GET PHRASE: LOOM-8 kit sound 1..11 -> GM drum pitch, chosen so
+     * `drumKitKey(kitPitch(k)) == k` for every k (round-trip: GET PHRASE -> context -> APPEND).
+     */
+    fun kitPitch(kitKey: Int): Int = when (kitKey) {
+        1 -> 36; 2 -> 38; 3 -> 42; 4 -> 39; 5 -> 51; 6 -> 46
+        7 -> 50; 8 -> 41; 9 -> 45; 10 -> 43; 11 -> 49
+        else -> 36 + (kitKey.coerceIn(1, 11) - 1)
     }
 
     fun isDrumLoop(loop: MidiLoop): Boolean =

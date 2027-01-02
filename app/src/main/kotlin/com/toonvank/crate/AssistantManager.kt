@@ -34,6 +34,19 @@ import fm1.core.ManualStore
 import fm1.core.Fm1TextureGenerateArgs
 import fm1.core.MidiLoop
 import fm1.core.MidiLoopCatalog
+import fm1.core.LoopContext
+import fm1.core.LoopContinuation
+import fm1.core.LoopDiff
+import fm1.core.LoopMode
+import fm1.core.LoopPair
+import fm1.core.lastLoopOrNull
+import fm1.core.pairLoops
+import fm1.core.pairs
+import fm1.core.savePair
+import fm1.core.toLoop
+import fm1.core.AiClient
+import fm1.core.AiProtocol
+import fm1.core.AiPhraseMapper
 import fm1.core.MidiLoopGenerateRequest
 import fm1.core.MidiLoopJson
 import fm1.core.MidiLoopLibrary
@@ -285,6 +298,27 @@ data class AssistantUiState(
     val midiLoopSending: Boolean = false,
     val midiLoopSendMessage: String? = null,
     val midiLoopSendError: String? = null,
+    // ---- Stage 6 (beta.13): continuation / variation of a phrase + A/B listening ----
+    /** Explicit mode: continuation | variation | new (no auto choice). */
+    val midiDevMode: String = LoopMode.CONTINUATION.id,
+    /** Explicit model id: drumsedge | midimus-v2, or null until the user picks one. */
+    val midiDevModel: String? = null,
+    val midiDevBars: Int = 4,
+    val midiDevBusy: Boolean = false,
+    val midiDevMessage: String? = null,
+    val midiDevError: String? = null,
+    /** Source phrase (from GET PHRASE, a library loop or a .mid fallback). */
+    val midiDevSource: LoopContext? = null,
+    val midiDevResult: LoopContext? = null,
+    val midiDevDiff: LoopDiff? = null,
+    val midiDevPairId: String? = null,
+    val midiDevPairs: List<LoopPair> = emptyList(),
+    val midiDevLoopA: MidiLoop? = null,
+    val midiDevLoopB: MidiLoop? = null,
+    /** Which side A/B is currently selected for the preview. */
+    val midiDevAb: String = "A",
+    /** True when the source phrase came from the local library/.mid instead of GET PHRASE. */
+    val midiDevFallback: Boolean = false,
 )
 
 /** One pad of the generated pack as shown in the UI (file name inside the Samples inbox). */
@@ -2978,7 +3012,8 @@ class AssistantManager(
 
     private suspend fun refreshMidiLoopLibrary() {
         val list = withContext(Dispatchers.IO) { runCatching { midiLoopLibrary.list() }.getOrDefault(emptyList()) }
-        _state.update { it.copy(midiLoopLibrary = list) }
+        val pairs = withContext(Dispatchers.IO) { runCatching { midiLoopLibrary.pairs() }.getOrDefault(emptyList()) }
+        _state.update { it.copy(midiLoopLibrary = list, midiDevPairs = pairs) }
     }
 
     /** Re-verifies the downloaded MidiMus-GPT v2 ONNX file (size + SHA-256). */
@@ -3325,6 +3360,225 @@ class AssistantManager(
     fun stopMidiLoopOnFm1() {
         midiLoopSendJob?.cancel()
         midiLoopSendJob = null
+    }
+
+    // ---- Stage 6 (beta.13): continuation / variation of a phrase, A/B listening, library pair ----
+
+    fun setMidiDevMode(mode: String) {
+        if (LoopMode.parse(mode) == null) return
+        _state.update { it.copy(midiDevMode = mode, midiDevError = null) }
+    }
+
+    /** Explicit model choice only (null = nothing chosen yet). */
+    fun setMidiDevModel(modelId: String?) {
+        _state.update { it.copy(midiDevModel = modelId, midiDevError = null) }
+    }
+
+    fun setMidiDevBars(bars: Int) {
+        _state.update { it.copy(midiDevBars = bars.coerceIn(1, 8)) }
+    }
+
+    /** Re-reads the saved «исходник + развитие» pairs from the library (they survive a restart). */
+    fun refreshMidiDevPairs() {
+        work.launch {
+            val pairs = withContext(Dispatchers.IO) { runCatching { midiLoopLibrary.pairs() }.getOrDefault(emptyList()) }
+            _state.update { it.copy(midiDevPairs = pairs) }
+        }
+    }
+
+    /** A/B switch: shows/previews side A (original) or B (developed). */
+    fun setMidiDevAb(which: String) {
+        val side = if (which.equals("B", true)) "B" else "A"
+        stopMidiLoopPreview()
+        val s = _state.value
+        val loop = if (side == "B") s.midiDevLoopB else s.midiDevLoopA
+        _state.update {
+            it.copy(midiDevAb = side, midiLoopCurrent = loop ?: it.midiLoopCurrent, midiLoopError = null)
+        }
+    }
+
+    /** Plays side A or B locally (AudioTrack synth) or toggles it off when it is already playing. */
+    fun playMidiDevAb(which: String, looped: Boolean = false) {
+        val side = if (which.equals("B", true)) "B" else "A"
+        val wasPlaying = _state.value.midiLoopPreviewPlaying
+        if (wasPlaying) stopMidiLoopPreview()
+        setMidiDevAb(side)
+        if (wasPlaying && _state.value.midiDevAb == side) return
+        toggleMidiLoopPreview(looped)
+    }
+
+    /** Selects a saved pair from the library, rebuilds its diff and sets A/B loops. */
+    fun selectMidiDevPair(pairId: String) {
+        stopMidiLoopPreview()
+        val pair = _state.value.midiDevPairs.firstOrNull { it.pairId == pairId } ?: return
+        work.launch {
+            val loops = withContext(Dispatchers.IO) { runCatching { midiLoopLibrary.pairLoops(pair) }.getOrNull() }
+            val a = loops?.first
+            val b = loops?.second
+            if (a == null || b == null) {
+                _state.update { it.copy(midiDevError = "Пара $pairId не найдена в библиотеке лупов") }
+                return@launch
+            }
+            val src = LoopContext.fromLoop(a, source = "library")
+            val res = LoopContext.fromLoop(b, source = "library")
+            val mode = LoopMode.parse(pair.mode) ?: LoopMode.CONTINUATION
+            val diff = LoopContinuation.diff(src, res, mode, pair.modelId, pair.seed, LoopContinuation.effectiveSeed(src, mode, pair.seed))
+            _state.update {
+                it.copy(
+                    midiDevPairId = pairId, midiDevLoopA = a, midiDevLoopB = b, midiDevSource = src, midiDevResult = res,
+                    midiDevDiff = diff, midiDevMode = mode.id, midiDevModel = pair.modelId.ifBlank { null },
+                    midiDevAb = "A", midiDevFallback = false, midiDevError = null, midiDevMessage = null,
+                    midiLoopCurrent = a,
+                )
+            }
+        }
+    }
+
+    /** Source phrase: GET PHRASE from an AI fork (USB), else the last library loop / imported .mid. */
+    private suspend fun readMidiDevSource(trk: Int): Pair<LoopContext?, Boolean> {
+        val caps = runCatching { AiClient.caps(deviceFacade) }.getOrNull()?.caps
+        if (caps != null && caps.hasGetPhrase) {
+            val p = runCatching { AiClient.phrase(deviceFacade, trk) }.getOrNull()
+            if (p != null && p.ok) return LoopContext.fromPhrase(p, track = trk) to false
+        }
+        val loop = withContext(Dispatchers.IO) { runCatching { midiLoopLibrary.lastLoopOrNull() }.getOrNull() }
+        return (loop?.let { LoopContext.fromLoop(it, source = "library") }) to true
+    }
+
+    /**
+     * Develops the source phrase: explicit mode (continuation | variation | new) and explicit model
+     * (drumsedge | midimus-v2, no auto-selection). Saves the pair «исходник + развитие» in the
+     * library, computes the A/B diff and switches the preview to B. Nothing is written to the FM-1
+     * here — the chat tool (fm1_ai_develop confirm=true) or «Записать в трек» does APPEND PHRASE.
+     */
+    fun developMidiLoop(
+        trk: Int = 0,
+        mode: String = _state.value.midiDevMode,
+        modelId: String? = _state.value.midiDevModel,
+        bars: Int = _state.value.midiDevBars,
+        seed: Long? = null,
+    ) {
+        if (_state.value.midiDevBusy) return
+        val m = LoopMode.parse(mode)
+        if (m == null) {
+            _state.update { it.copy(midiDevError = "Режим '$mode' не поддерживается: continuation, variation или new") }
+            return
+        }
+        val id = modelId?.trim()?.lowercase()?.replace("_", "-").orEmpty()
+        if (id.isEmpty()) {
+            _state.update { it.copy(midiDevError = "Выбери модель вручную: Drums Edge или MidiMus-GPT v2", midiDevMessage = null) }
+            return
+        }
+        if (id != MidiLoopModels.DRUMS_EDGE && id != MidiLoopModels.MIDIMUS_V2) {
+            _state.update { it.copy(midiDevError = "Модель '$id' не поддерживается (есть drumsedge и midimus-v2)") }
+            return
+        }
+        if (id == MidiLoopModels.MIDIMUS_V2 && !_state.value.midiMusModelReady) {
+            _state.update { it.copy(midiDevError = "MidiMus-GPT v2 не скачана — скачай модель в разделе «Модель» выше") }
+            return
+        }
+        _state.update {
+            it.copy(midiDevBusy = true, midiDevError = null, midiDevMessage = "Развитие фразы (${m.title}, ${MidiLoopCatalog.capabilities(id)?.title ?: id})…", midiDevMode = m.id, midiDevModel = id, midiDevBars = bars)
+        }
+        work.launch {
+            try {
+                val (src, fallback) = readMidiDevSource(trk)
+                if (src == null) {
+                    _state.update { it.copy(midiDevBusy = false, midiDevError = "Нет исходной фразы: AI-форк не ответил на GET PHRASE, а библиотека лупов пуста") }
+                    return@launch
+                }
+                val gen = LoopContinuation.generate(
+                    source = src, mode = m, modelId = id, bars = bars, seed = seed ?: 0L,
+                    model = if (id == MidiLoopModels.MIDIMUS_V2) midiMusGenerator else null,
+                    style = src.style, bpm = src.bpm, key = src.key, scale = src.scale,
+                    instrument = src.instrument, prompt = src.prompt, noteCount = 24,
+                    progress = { p -> _state.update { it.copy(midiLoopProgress = p.coerceIn(0f, 1f)) } },
+                    cancelled = { false },
+                )
+                val loop = gen.loop
+                val diff = gen.diff
+                if (!gen.ok || loop == null || diff == null || gen.result == null) {
+                    _state.update { it.copy(midiDevBusy = false, midiLoopProgress = 0f, midiDevError = gen.error ?: "не удалось развить фразу") }
+                    return@launch
+                }
+                val srcId = if (src.source == "library" && src.sourceId.isNotBlank()) src.sourceId else "loop-" + java.util.UUID.randomUUID()
+                val srcName = if (src.source == "library") src.sourceName.ifBlank { "Исходник (библиотека)" } else "Исходник (T${trk + 1})"
+                val srcLoop = src.toLoop(srcId, name = srcName)
+                val pair = withContext(Dispatchers.IO) {
+                    midiLoopLibrary.savePair(srcLoop, loop, mode = m.id, modelId = id, seed = diff.effectiveSeed, summary = diff.summary)
+                }
+                val list = withContext(Dispatchers.IO) { runCatching { midiLoopLibrary.list() }.getOrDefault(emptyList()) }
+                val pairs = withContext(Dispatchers.IO) { runCatching { midiLoopLibrary.pairs() }.getOrDefault(emptyList()) }
+                val savedLoops = withContext(Dispatchers.IO) { runCatching { midiLoopLibrary.pairLoops(pair) }.getOrNull() }
+                val a = savedLoops?.first ?: srcLoop
+                val b = savedLoops?.second ?: loop
+                _state.update {
+                    it.copy(
+                        midiDevBusy = false, midiLoopProgress = 0f, midiDevSource = src, midiDevResult = gen.result,
+                        midiDevDiff = diff, midiDevPairId = pair.pairId, midiDevPairs = pairs,
+                        midiDevLoopA = a, midiDevLoopB = b, midiDevAb = "B", midiDevFallback = fallback,
+                        midiDevError = null, midiLoopCurrent = b, midiLoopLibrary = list,
+                        midiDevMessage = "Готово: ${diff.summary} · пара «исходник + развитие» в библиотеке" +
+                            if (fallback) " · источник: библиотека (AI-форк GET PHRASE недоступен)" else " · источник: GET PHRASE (T${trk + 1})",
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _state.update { it.copy(midiDevBusy = false, midiLoopProgress = 0f, midiDevError = "Ошибка развития: ${(e.message ?: e::class.simpleName ?: "ошибка").take(200)}") }
+            }
+        }
+    }
+
+    /** Writes the developed loop (side B) to the FM-1 as APPEND PHRASE (AI fork, USB only). */
+    fun writeMidiDevToDevice(trk: Int = 0) {
+        if (_state.value.midiDevBusy) return
+        val loop = _state.value.midiDevLoopB
+        if (loop == null) {
+            _state.update { it.copy(midiDevError = "Нет развития для записи — сначала нажми «Развить»") }
+            return
+        }
+        _state.update { it.copy(midiDevBusy = true, midiDevError = null, midiDevMessage = "Запись APPEND PHRASE в T${trk + 1}…") }
+        work.launch {
+            try {
+                val caps = runCatching { AiClient.caps(deviceFacade) }.getOrNull()?.caps
+                if (caps == null || !caps.hasAppend) {
+                    _state.update {
+                        it.copy(
+                            midiDevBusy = false,
+                            midiDevError = "AI-форк недоступен (нужен USB-MIDI и LOOM-8 AI fork build 2+): пара сохранена в библиотеке, .mid — в «Экспорт .mid»",
+                        )
+                    }
+                    return@launch
+                }
+                val built = AiPhraseMapper.fromLoop(loop, caps.maxEvents)
+                if (built == null || built.events.isEmpty()) {
+                    _state.update { it.copy(midiDevBusy = false, midiDevError = "В развитии нет событий для APPEND (фраза пустая)") }
+                    return@launch
+                }
+                val app = AiClient.append(deviceFacade, caps, trk, loop.bars, built.events, nextBar = false)
+                if (!app.ok) {
+                    _state.update {
+                        it.copy(
+                            midiDevBusy = false,
+                            midiDevError = "APPEND PHRASE не удался: ${app.error ?: AiProtocol.errName(app.status)}" +
+                                (if (app.timeout) " (таймаут)" else "") + " — пара сохранена в библиотеке",
+                        )
+                    }
+                    return@launch
+                }
+                _state.update {
+                    it.copy(
+                        midiDevBusy = false, midiDevError = null,
+                        midiDevMessage = "APPEND PHRASE: T${trk + 1}, длина ${app.length}, фраз ${app.phrases} (откат — UNDO LAST в чате: fm1_ai_undo)",
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _state.update { it.copy(midiDevBusy = false, midiDevError = "Ошибка записи в трек: ${(e.message ?: e::class.simpleName ?: "ошибка").take(200)}") }
+            }
+        }
     }
 
     /** Writes the loop's Standard MIDI File bytes to a user-picked SAF document (export .mid). */

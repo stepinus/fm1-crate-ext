@@ -18,7 +18,7 @@ class AiProtocolTest {
 
     private fun capsFrame(req: Int = 1): ByteArray = byteArrayOf(
         0xF0.toByte(), 0x7D, 0x4C, 0x41, 0x01, 0x41,
-        req.toByte(), 0x01, 0x0F, 0x00, 0x00, 0x2F, 0x01, 0x08, 0x08, 0x00, 0x01, 0x10, 0x10, 0x08, 0xF7.toByte(),
+        req.toByte(), 0x01, 0x1F, 0x00, 0x00, 0x2F, 0x02, 0x08, 0x08, 0x00, 0x01, 0x10, 0x10, 0x08, 0xF7.toByte(),
     )
 
     private fun infoFrame(req: Int, trk: Int = 0, len: Int = 16, phrases: Int = 1): ByteArray = byteArrayOf(
@@ -38,10 +38,10 @@ class AiProtocolTest {
         assertNotNull(r)
         val c = AiProtocol.capsOf(r)!!
         assertEquals(1, c.version)
-        assertEquals(0x0F, c.ops)
+        assertEquals(0x1F, c.ops)
         assertEquals(0, c.fwMajor)
         assertEquals(47, c.fwMinor)
-        assertEquals(1, c.build)
+        assertEquals(2, c.build)
         assertEquals(8, c.ntrk)
         assertEquals(8, c.npat)
         assertEquals(128, c.maxEvents)
@@ -49,7 +49,7 @@ class AiProtocolTest {
         assertEquals(16, c.maxBars)
         assertEquals(8, c.maxUndo)
         assertTrue(c.hasCaps && c.hasAppend && c.hasUndo && c.hasInfo)
-        assertFalse(c.hasCaps && (c.ops and AiProtocol.OPBIT_GET_PHRASE) != 0)
+        assertTrue(c.hasGetPhrase)
         assertTrue(c.versionLabel().contains("AI v1"))
     }
 
@@ -200,7 +200,7 @@ class AiProtocolTest {
         val j = Json.parseToJsonElement(out).jsonObject
         assertTrue(j["ok"]!!.jsonPrimitive.boolean, out)
         assertEquals(32, j["length"]!!.jsonPrimitive.int)
-        assertEquals("AI v1 / build 1 (LOOM-8 0.47)", j["caps"]!!.jsonObject["label"]!!.jsonPrimitive.content)
+        assertEquals("AI v1 / build 2 (LOOM-8 0.47)", j["caps"]!!.jsonObject["label"]!!.jsonPrimitive.content)
     }
 
     @Test fun drumsEdgePhraseMapsToKitKeysAndPlansBeforeConfirm() = runBlocking {
