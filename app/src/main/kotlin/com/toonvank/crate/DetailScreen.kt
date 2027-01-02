@@ -77,6 +77,7 @@ fun DetailScreen(vm: CrateViewModel, id: String) {
     val readmeSource = e.takeIf { it.repo != null } ?: offers.firstOrNull { it.repo != null } ?: e
     // Fill the README cache from disk so the modal can open it even offline; the modal state lives in the view model.
     LaunchedEffect(e.id, readmeSource.repo) { vm.prepareReadme(e); if (readmeSource.id != e.id) vm.prepareReadme(readmeSource) }
+    LaunchedEffect(e.id) { vm.loadHubReviews(e.id); vm.loadPublicRatings() }
     DisposableEffect(Unit) { onDispose { vm.closeReadme() } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
         Box {
@@ -105,6 +106,7 @@ fun DetailScreen(vm: CrateViewModel, id: String) {
                     if (p != null) { CircularWavyProgressIndicator({ p }, Modifier.size(24.dp)); Spacer(Modifier.width(8.dp)); Text("Try it") } else Label(Icons.Rounded.PlayArrow, "Try it")
                 }
             } else Button({ c.web(e.makerPage) }, Modifier.fillMaxWidth().height(56.dp)) { Label(Icons.AutoMirrored.Rounded.OpenInNew, "Install from the maker's page") }
+            LocalFileSection(vm, e)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ToggleButton(m.wish, { vm.toggleWish(canon.id) }, Modifier.weight(1f)) { Label(if (m.wish) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, "Wishlist") }
                 if (e.installable) ToggleButton(m.queue != null, { vm.toggleQueue(e) }, Modifier.weight(1f)) { Label(if (m.queue != null) Icons.AutoMirrored.Rounded.PlaylistAddCheck else Icons.AutoMirrored.Rounded.PlaylistAdd, "Download") }
@@ -152,7 +154,7 @@ fun DetailScreen(vm: CrateViewModel, id: String) {
                 }
             }
             if (e.chip == "old") Panel(color = MaterialTheme.colorScheme.errorContainer) {
-                Text("Does not save on newer FM-1s: it only knows the flash chip of units sold before autumn 2026." + if (vm.newChip == null) " Tell Crate which one you have in Settings." else "")
+                Text("Does not save on newer FM-1s: it only knows the flash chip of units sold before autumn 2026." +                if (vm.newChip == null) " Tell Crate which one you have in Settings → Устройство." else "")
             }
             Text(e.what, style = MaterialTheme.typography.bodyLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -171,6 +173,7 @@ fun DetailScreen(vm: CrateViewModel, id: String) {
                 val links = listOf("Editor" to e.editor, "Video" to e.video, "Cheat sheet" to e.cheat, "Website" to e.site, "Source" to e.repo?.let { "https://github.com/$it" }, "Release" to e.release, "Report a bug" to e.talk)
                 for ((n, u) in links) if (u != null) AssistChip({ c.web(u) }, { Text(n) })
             }
+            HubPublicRating(vm, e, altId = canon.id)
             Panel {
                 Text("Your verdict", style = MaterialTheme.typography.titleMedium)
                 Stars(m.rating) { vm.rate(canon.id, it) }

@@ -23,6 +23,51 @@
 - **Проверено:** `./gradlew :core:jvmTest --console=plain` — 568 тестов, 0 fail
   (на beta.6; в beta.5 было 562).
 
+## 0.8.0-beta.7 (2 January 2027)
+
+- **Редизайн интерфейса: ровно 4 таба — Assistant · My FM1 · FW Hub · Settings.** Плоская
+  7-табовая панель (Discover/Library/Screen/Samples/Models/Assistant/My FM-1) убрана; вложенность
+  через под-разделы и сегменты. Шестерёнка настроек убрана из топбара Assistant и из Discover;
+  `Screen.Settings` удалён. Выбранный таб и под-раздел сохраняются в prefs; Back закрывает
+  подраздел → главный таб My FM1.
+- **My FM1 (V1).** Карточка устройства только с LOOM-8 (без переключения прошивок/профилей),
+  статус подключения и транспорт; плитки-разделы: **Сэмплы** (SamplesScreen + staged SamplesPanel
+  из Assistant + лаборатория генерации ModelsScreen под сегментом «Генерация»), **Режимы
+  взаимодействия** (USB/BLE подключение, зеркало экрана `ScreenScreen`, ассистент), **Бэкапы**
+  (Make backup / My backups с восстановлением / BackupPanel GitHub Gist и локальный JSON).
+  Временная вкладка Models убрана. Tutor-панели остаются под `TUTOR_ENABLED = false`.
+- **FW Hub (V1).** Под-разделы Каталог (Discover: поиск, фильтры, полки, сортировки) /
+  Сохранённые (Library) / Аккаунт (HubPanel). Публичные рейтинги и отзывы The Firmware Hub без
+  входа: `HubApi.allRatings()` (`GET /api/ratings`) и `HubApi.reviews(id)` (`GET /api/ratings?fw=<id>`),
+  с кэшем на диске (сутки/неделя), fail-soft (ошибки тихо скрываются) и подписью
+  `thefirmwarehub.com`; не путаются с GitHub stars. Парсер отзывов терпим к неполным данным.
+- **Локальный файл прошивки в коллекции.** Для записей, которые хаб не даёт скачать/установить
+  (`linkOnly`, `externalInstall`, нет pkg): «Прикрепить файл» (SAF, `.fwsc`) → проверка
+  `FirmwarePackage.parse` и лимита размера → `LocalFirmwareStore` (`filesDir/local-fw`, index.json)
+  → статус с размером/sha256 → «Установить из файла» обычным install flow, «Заменить файл»,
+  «Убрать», «Проверить» (эмулятор). Обычные записи работают как раньше.
+- **Матчинг прошивки и гейтинг функций (`fm1.core.DeviceProfile`).** Чистые `FirmwareObservation` →
+  `FirmwareProfile` (LOOM-8 / Stock / другая / не распознана, версия) и `DeviceCapabilities` с
+  учётом **прошивка × транспорт**: offline-подготовка (генерация сэмплов, черновик банка/кита,
+  пресеты) доступна всегда; LCP/ассистент/паттерны — подключённый LOOM-8 по USB или BLE;
+  запись банка/кита, `.loom8` restore, прошивка и зеркало экрана — только USB
+  («Нужно USB-подключение»). Кнопки записи в Samples/Models/My FM1/Бэкапах дизейблятся с
+  понятной причиной; карточка FM-1 показывает прошивку и транспорт (`Подключён · USB · LOOM-8 v0.46`).
+  **Реальное определение на физическом FM-1 (USB и BLE) не проверялось** — покрыты только
+  unit-тестами правил (firmware × transport).
+- **Settings (V1).** Сгруппированный список → подэкраны: Устройство (чип, m-flasher, V15-шаг),
+  Ассистент и модели (RouterAI, аудио-модель, tinygroove/Magenta/TinyAudio-MF, Stable Audio 3),
+  Внешний вид (Тема: Тёмная по умолчанию / Светлая / Системная; Material You — опция, по
+  умолчанию выкл), Хранилище, Синхронизация, Источники, О приложении (кредиты).
+- **Тёмная тема по умолчанию.** Pref `theme_mode` = dark; `CrateTheme(mode, materialYou)`;
+  динамические цвета Android больше не перебивают тёмную палитру (Material You опционален и
+  выключен по умолчанию).
+- **Тесты:** +9 `DeviceProfileTest` (LOOM-8+USB, LOOM-8+BLE, unknown/stock/other на USB/BLE,
+  offline), +2 в `HubAccountTest` (публичные рейтинги/отзывы без сессии, терпимый парсер),
+  новый `LocalFirmwareStoreTest`, новый `RedesignContractTest` (4 таба, гейтинг, тема, локальные
+  файлы, рейтинги); контрактные тесты обновлены под новую навигацию. Итого 587 тестов.
+- **Проверено:** `./gradlew :core:cleanJvmTest :core:jvmTest :app:assembleDebug :core:compileKotlinJs`.
+
 ## 0.8.0-beta.6 (2 January 2027)
 
 - **Tutor скрыт из интерфейса и отложен на неопределённый срок (в самый конец бэклога).**

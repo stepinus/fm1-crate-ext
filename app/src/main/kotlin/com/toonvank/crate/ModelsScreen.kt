@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import fm1.core.DeviceMatcher
 import fm1.core.DrumsEdge
 import fm1.core.MagentaManifest
 import fm1.core.MagentaPattern
@@ -33,8 +34,9 @@ import kotlin.random.Random
  * Где модель не скачана/не настроена — понятная ошибка и кнопка в настройки.
  */
 @Composable
-fun ModelsScreen(vm: CrateViewModel) {
+fun ModelsScreen(vm: CrateViewModel, embedded: Boolean = false) {
     val st by vm.assistant.state.collectAsState()
+    val caps = vm.deviceCaps
     val scroll = rememberScrollState()
     val p = st.magentaPattern
 
@@ -72,11 +74,17 @@ fun ModelsScreen(vm: CrateViewModel) {
         }
     }
 
-    Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(scroll).padding(horizontal = 12.dp, vertical = 8.dp)) {
-        Text("Лаборатория моделей (временно)", style = MaterialTheme.typography.titleLarge)
+    Column(
+        Modifier.fillMaxSize().then(if (embedded) Modifier else Modifier.systemBarsPadding()).verticalScroll(scroll).padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Text(if (embedded) "Генерация" else "Лаборатория моделей", style = MaterialTheme.typography.titleLarge)
         Text(
-            "Временная вкладка для проверки моделей на телефоне: Magenta drums и TinyAudio-MF / Stable Audio 3. Может быть убрана в любой момент.",
+            "Генеративные модели на телефоне: Drums Edge, Magenta drums и TinyAudio-MF / Stable Audio 3. Генерация работает офлайн; применение паттерна к треку — только с подключённым FM-1 (LCP, USB или BLE).",
             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (!caps.canUseLcp) Text(
+            "Применение к FM-1 недоступно: ${caps.reason ?: DeviceMatcher.NEED_LOOM8}. Генерация и пресеты работают.",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp),
         )
 
         // ================= Drums Edge (2026, on-device) — default =================
@@ -197,11 +205,11 @@ fun ModelsScreen(vm: CrateViewModel) {
                         ) { Text(if (st.drumsEdgeApplyBusy && st.drumsEdgeApplyPlan == null) "План…" else "План") }
                         Button(
                             onClick = { confirmDrumsApply = true },
-                            enabled = !st.drumsEdgeApplyBusy && !st.drumsEdgeBusy && st.device.connected,
+                            enabled = !st.drumsEdgeApplyBusy && !st.drumsEdgeBusy && caps.canUseLcp,
                         ) { Text(if (st.drumsEdgeApplyBusy) "Применение…" else "Применить к треку T${dTrack + 1}") }
                     }
-                    if (!st.device.connected) Text(
-                        "FM-1 не подключён: для «Применить» подключи его (USB или Bluetooth — LCP работает и по BLE).",
+                    if (!caps.canUseLcp) Text(
+                        "Применить к треку: ${caps.reason ?: DeviceMatcher.NEED_LOOM8} (LCP работает по USB и BLE).",
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error,
                     )
                     st.drumsEdgeApplyPlan?.let {
@@ -238,7 +246,7 @@ fun ModelsScreen(vm: CrateViewModel) {
             onDownload = { vm.assistant.downloadMagentaModel() },
             onCheck = { vm.assistant.checkMagentaModel() },
             onCancel = { vm.assistant.cancelMagentaModelDownload() },
-            onSettings = { vm.open(Screen.Settings) },
+            onSettings = { vm.openSettings(SettingsSection.ASSISTANT) },
         )
 
         Text("Стиль", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
@@ -336,11 +344,11 @@ fun ModelsScreen(vm: CrateViewModel) {
                         ) { Text(if (st.patternApplyBusy && st.patternApplyPlan == null) "План…" else "План") }
                         Button(
                             onClick = { confirmApply = true },
-                            enabled = !st.patternApplyBusy && !st.patternBusy && st.device.connected,
+                            enabled = !st.patternApplyBusy && !st.patternBusy && caps.canUseLcp,
                         ) { Text(if (st.patternApplyBusy) "Применение…" else "Применить к треку T${track + 1}") }
                     }
-                    if (!st.device.connected) Text(
-                        "FM-1 не подключён: для «Применить» подключи его (USB или Bluetooth — LCP работает и по BLE).",
+                    if (!caps.canUseLcp) Text(
+                        "Применить к треку: ${caps.reason ?: DeviceMatcher.NEED_LOOM8} (LCP работает по USB и BLE).",
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error,
                     )
                     st.patternApplyPlan?.let {
@@ -370,7 +378,7 @@ fun ModelsScreen(vm: CrateViewModel) {
             onDownload = { vm.assistant.downloadTinyAudioModel() },
             onCheck = { vm.assistant.checkTinyAudioModel() },
             onCancel = { vm.assistant.cancelTinyAudioModelDownload() },
-            onSettings = { vm.open(Screen.Settings) },
+            onSettings = { vm.openSettings(SettingsSection.ASSISTANT) },
         )
         OutlinedTextField(
             prompt, { prompt = it },
@@ -417,7 +425,7 @@ fun ModelsScreen(vm: CrateViewModel) {
         st.textureMessage?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp)) }
         st.textureError?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 2.dp)) }
         if (st.textureError != null) {
-            OutlinedButton(onClick = { vm.open(Screen.Settings) }, modifier = Modifier.padding(top = 4.dp)) { Text("Открыть настройки (модели и SA3)") }
+            OutlinedButton(onClick = { vm.openSettings(SettingsSection.ASSISTANT) }, modifier = Modifier.padding(top = 4.dp)) { Text("Открыть настройки (модели и SA3)") }
         }
         st.textureFile?.let { file ->
             Surface(Modifier.fillMaxWidth().padding(top = 6.dp), RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {

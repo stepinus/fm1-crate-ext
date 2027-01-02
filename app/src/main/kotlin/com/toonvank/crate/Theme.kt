@@ -39,13 +39,20 @@ private val Light = lightColorScheme(
     tertiary = Color(0xFF8F4C37), tertiaryContainer = Color(0xFFFFDBCF),
 )
 
-/** The phone's own colours where Android offers them. */
+/**
+ * The app colours. Dark is the default ([mode] = DARK); Material You (the phone's wallpaper palette)
+ * is an option and off by default, so the dark palette is not replaced by the system's.
+ */
 @Composable
-fun CrateTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
+fun CrateTheme(mode: ThemeMode = ThemeMode.DARK, materialYou: Boolean = false, content: @Composable () -> Unit) {
+    val dark = when (mode) {
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+    }
     val c = LocalContext.current
     val scheme = when {
-        Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(c) else dynamicLightColorScheme(c)
+        materialYou && Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(c) else dynamicLightColorScheme(c)
         dark -> Dark
         else -> Light
     }

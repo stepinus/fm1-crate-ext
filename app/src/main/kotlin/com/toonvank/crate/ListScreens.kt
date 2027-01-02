@@ -107,9 +107,9 @@ fun LibraryScreen(vm: CrateViewModel) {
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Title(
-                "Library",
-                if (q.isEmpty()) "Download firmwares to keep them offline"
-                else "${q.size} in library · ${q.count { it.sha256 in vm.stored }} ready offline",
+                "Сохранённые",
+                if (q.isEmpty()) "Firmwares you download are kept here, offline"
+                else "${q.size} в коллекции · ${q.count { it.sha256 in vm.stored }} готово офлайн",
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (vm.backupState is BackupState.Connected) IconButton({ vm.backupNow() }, enabled = !vm.backupBusy) {
@@ -128,7 +128,7 @@ fun LibraryScreen(vm: CrateViewModel) {
                     Empty(
                         Icons.Rounded.Inventory2, "Nothing in your library", "Firmwares you download are kept on this phone, so you can install them anywhere.",
                         if (wishes > 0) "Download my wishlist ($wishes)" else "Find some",
-                    ) { if (wishes > 0) vm.queueWishes() else vm.tab = Tab.DISCOVER }
+                    ) { if (wishes > 0) vm.queueWishes() else { vm.fwHubSection = FwHubSection.CATALOG; vm.goTab(Tab.FW_HUB) } }
                 }
             }
         } else {
@@ -179,7 +179,8 @@ fun LibraryScreen(vm: CrateViewModel) {
                                     if (targetProgress != null) CircularWavyProgressIndicator({ targetProgress }, Modifier.size(20.dp))
                                     else LoadingIndicator(Modifier.size(16.dp))
                                 }
-                                IconButton({ vm.install(e) }, Modifier.size(36.dp)) { Icon(Icons.Rounded.Usb, "Install ${e.name}", Modifier.size(22.dp)) }
+                                LocalFileIcon(vm, e)
+                                IconButton({ vm.install(e) }, Modifier.size(36.dp), enabled = e.installable) { Icon(Icons.Rounded.Usb, "Install ${e.name}", Modifier.size(22.dp)) }
                                 IconButton({ editing = e }, Modifier.size(36.dp)) { Icon(Icons.Rounded.Label, "Edit tags for ${e.name}", Modifier.size(22.dp)) }
                                 IconButton({ removing = e }, Modifier.size(36.dp)) { Icon(Icons.Rounded.Close, "Remove ${e.name} from library", Modifier.size(22.dp)) }
                                 Icon(Icons.Rounded.DragHandle, "Hold to move", Modifier.size(32.dp).padding(6.dp).pointerInput(e.id) {
@@ -239,8 +240,10 @@ private fun LibraryCover(vm: CrateViewModel, e: CatalogEntry, state: String, onE
                         Text(state, style = MaterialTheme.typography.labelMedium, color = if (e.sha256 in vm.stored) c.primary else c.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        FilledTonalButton({ vm.install(e) }, Modifier.weight(1f).height(44.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
+                        if (vm.localFile(e.id) == null && e.installable) FilledTonalButton({ vm.install(e) }, Modifier.weight(1f).height(44.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
                             Icon(Icons.Rounded.Usb, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Install", maxLines = 1)
+                        } else FilledTonalButton({ if (vm.localFile(e.id) != null) vm.installLocal(e) else vm.open(Screen.Detail(e.id)) }, Modifier.weight(1f).height(44.dp), enabled = !e.installable || vm.deviceCaps.canWriteFm1, contentPadding = PaddingValues(horizontal = 12.dp)) {
+                            Icon(Icons.Rounded.AttachFile, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(if (vm.localFile(e.id) != null) "Установить" else "Файл", maxLines = 1)
                         }
                         IconButton(onEditTags, Modifier.size(42.dp)) { Icon(Icons.Rounded.Label, "Edit tags for ${e.name}", Modifier.size(22.dp)) }
                         IconButton(onRemove, Modifier.size(42.dp)) { Icon(Icons.Rounded.Close, "Remove ${e.name} from library", Modifier.size(22.dp)) }

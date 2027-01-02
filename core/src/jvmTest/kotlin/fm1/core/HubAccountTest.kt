@@ -54,6 +54,47 @@ class HubAccountTest {
         val r = HubApi.reply(j); assertEquals(setOf("a", "b"), r.user?.favs); assertEquals(emptyMap(), r.user?.ratings)
     }
 
+    @Test fun publicRatingsAndReviewsNeedNoSignIn() {
+        val seen = ArrayList<String>()
+        val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        s.createContext("/api/") { ex ->
+            val path = ex.requestURI.path.removePrefix("/api/")
+            val query = ex.requestURI.query ?: ""
+            seen += "${ex.requestMethod} $path?$query cookie=${ex.requestHeaders.getFirst("Cookie") ?: "-"}"
+            val body = when {
+                path == "ratings" && query == "fw=x0x" -> """{"ok":true,"fw":"x0x","dist":{"1":2,"2":1,"3":5,"4":12,"5":46},"lines":[{"stars":5,"note":"90s Vibes!","day":"2026-12-23"},{"stars":4,"note":"  ","day":"2026-12-01"},{"stars":5,"note":"great","day":""}]}"""
+                path == "ratings" -> """{"ok":true,"ratings":{"x0x":[4.5,66],"skiff":[4.54,124]}}"""
+                else -> """{"ok":false,"error":"not found"}"""
+            }
+            ex.sendResponseHeaders(200, body.toByteArray().size.toLong()); ex.responseBody.use { it.write(body.toByteArray()) }
+        }
+        s.start()
+        try {
+            kotlinx.coroutines.runBlocking {
+                val api = HubApi("http://127.0.0.1:${s.address.port}", null) {}
+                val all = api.allRatings()
+                assertEquals(HubScore(4.5, 66), all["x0x"]); assertEquals(HubScore(4.54, 124), all["skiff"])
+                assertTrue(seen.last().startsWith("GET ratings? cookie=-"), "no session or X-Hub is needed for public ratings")
+                val r = api.reviews("x0x")
+                assertEquals(mapOf(1 to 2, 2 to 1, 3 to 5, 4 to 12, 5 to 46), r.distribution)
+                assertEquals(66, r.votes)
+                assertEquals(listOf(HubReview(5, "90s Vibes!", "2026-12-23"), HubReview(5, "great", "")), r.lines)
+                assertTrue(seen.last().startsWith("GET ratings?fw=x0x cookie=-"))
+            }
+        } finally { s.stop(0) }
+    }
+
+    @Test fun reviewsReaderToleratesMissingPartsAndBadIds() {
+        val j = kotlinx.serialization.json.Json.parseToJsonElement("""{"ok":true,"fw":"a b","dist":{"5":3,"9":4},"lines":[{"stars":2,"note":"x"}]}""") as kotlinx.serialization.json.JsonObject
+        val r = HubApi.parseReviews(j)
+        assertEquals(mapOf(5 to 3), r.distribution)
+        assertEquals(0.0, HubReviews().recommendShare)
+        assertEquals(1.0, r.recommendShare)
+        assertEquals(HubReview(2, "x", ""), r.lines.single())
+        assertEquals("a%20b%2Fc", HubApi.enc("a b/c"))
+        assertEquals("loom-8", HubApi.enc("loom-8"))
+    }
+
     @Test fun bothSidesKeepTheirChanges() {
         val first = HubPlan.favs(emptySet(), setOf("a", "b"), setOf("b", "c"))
         assertEquals(HubPlan(setOf("a"), emptySet(), setOf("c"), emptySet()), first)          // the first time nothing is removed

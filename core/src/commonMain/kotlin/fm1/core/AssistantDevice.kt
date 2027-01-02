@@ -32,6 +32,8 @@ data class DeviceSnapshot(
     val lcp: Boolean = false,
     /** Why the LCP handshake ended so: `ok`, `no_hello_reply`, `send_failed`, `not_loom8` or null if not tried. */
     val lcpReason: String? = null,
+    /** Link the unit is attached over: `usb`, `ble` (TransportKind.id) or blank when not connected. */
+    val transport: String = "",
     val lastEventAt: Long = 0,
 ) {
     val isX0x: Boolean get() = firmware == Fm1Firmware.X0X.id

@@ -54,7 +54,6 @@ fun AssistantScreen(vm: CrateViewModel) {
     val device = st.device
     var input by remember { mutableStateOf("") }
     var showHistory by remember { mutableStateOf(false) }
-    var showSamples by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
     val messages = st.current?.messages.orEmpty()
 
@@ -75,19 +74,15 @@ fun AssistantScreen(vm: CrateViewModel) {
                     maxLines = 1,
                 )
             }
-            IconButton({ showSamples = !showSamples }) { Icon(Icons.Rounded.LibraryMusic, "Samples") }
             IconButton({ vm.assistant.newSession() }, enabled = !st.busy) { Icon(Icons.Rounded.AddComment, "New chat") }
-            IconButton({ vm.open(Screen.Settings) }) { Icon(Icons.Rounded.Settings, "Settings") }
         }
 
         DeviceChip(vm, device)
-        BleMidiSection(vm, st)
-        if (showSamples) SamplesPanel(vm, st) { showSamples = false }
 
         if (!st.configured) {
             Text(
                 "AI-часть требует Endpoint и API key (RouterAI: https://routerai.ru/api/v1, модель ~deepseek/deepseek-v4-flash-latest). " +
-                    "Открой настройки (шестерёнка) и заполни поля Assistant. Ключ хранится только на этом телефоне и не попадает в бэкап.",
+                    "Открой Settings → Ассистент и модели и заполни поля. Ключ хранится только на этом телефоне и не попадает в бэкап.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
@@ -179,60 +174,7 @@ fun AssistantScreen(vm: CrateViewModel) {
 }
 
 @Composable
-private fun BleMidiSection(vm: CrateViewModel, st: AssistantUiState) {
-    val ctx = LocalContext.current
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
-        vm.assistant.onBlePermissionsResult(grants)
-    }
-    DisposableEffect(Unit) { onDispose { vm.assistant.stopBleScan() } }
-    Surface(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Bluetooth MIDI", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                if (st.bleScanning) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Text("Поиск FM-1…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else {
-                    OutlinedButton({
-                        val missing = vm.assistant.bleRequiredPermissions()
-                            .filter { ctx.checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
-                        if (missing.isEmpty()) vm.assistant.startBleScan() else launcher.launch(missing.toTypedArray())
-                    }) { Text("Найти FM-1 по Bluetooth") }
-                }
-            }
-            Text(
-                "По BLE: LCP, ноты, CC, паттерны. Restore .loom8, банк сэмплов и прошивка — только по USB.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            st.bleSaved?.takeIf { saved -> st.bleDevices.none { it.address == saved.address } }?.let { t ->
-                OutlinedButton(
-                    { vm.assistant.connectBle(t.address, t.name) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Подключить снова ${t.name}") }
-            }
-            for (d in st.bleDevices) {
-                OutlinedButton(
-                    { vm.assistant.connectBle(d.address, d.name) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Подключить ${d.name}") }
-            }
-            st.bleMessage?.let {
-                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-            }
-            st.bleError?.let {
-                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
-            }
-        }
-    }
-}
-
-@Composable
-private fun DeviceChip(vm: CrateViewModel, d: DeviceSnapshot) {
+fun DeviceChip(vm: CrateViewModel, d: DeviceSnapshot) {
     val connected = d.connected
     val fw = remember(d.firmware) { if (d.firmware.isBlank()) null else Fm1Firmware.parse(d.firmware) }
     Surface(
@@ -562,7 +504,7 @@ fun AssistantSettingsPanel(vm: CrateViewModel, onSaved: (() -> Unit)? = null) {
     }
 }
 @Composable
-private fun SamplesPanel(vm: CrateViewModel, st: AssistantUiState, onClose: () -> Unit) {
+fun SamplesPanel(vm: CrateViewModel, st: AssistantUiState) {
     val context = LocalContext.current
     LaunchedEffect(Unit) { vm.assistant.refreshStaged() }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -575,10 +517,7 @@ private fun SamplesPanel(vm: CrateViewModel, st: AssistantUiState, onClose: () -
     }
     Surface(Modifier.fillMaxWidth().padding(vertical = 4.dp), RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Column(Modifier.padding(10.dp).heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Samples · staged inbox", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, "Close samples") }
-            }
+            Text("Staged inbox компонентов", style = MaterialTheme.typography.titleSmall)
             Text(
                 "Файлы отсюда доступны только tools ассистента (fm1_bank_list_staged / fm1_bank_plan_*). " +
                     "WAV — обязательно; MP3/OGG/M4A декодируются через системный MediaCodec. Перед загрузкой банка ассистент покажет план и спросит подтверждение.",

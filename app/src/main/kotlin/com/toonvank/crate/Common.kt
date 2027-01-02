@@ -124,6 +124,12 @@ fun FirmwareCard(vm: CrateViewModel, e: CatalogEntry, modifier: Modifier = Modif
                 line ?: listOfNotNull(version(e.version), ago(e.published ?: e.date)).joinToString(" · "),
                 style = MaterialTheme.typography.labelMedium, color = c.primary, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
+            vm.catalogRatings[e.id]?.takeIf { it.votes > 0 }?.let { r ->
+                Text(
+                    "★ %.2f (%d) · thefirmwarehub.com".format(r.average, r.votes),
+                    style = MaterialTheme.typography.labelSmall, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

@@ -34,9 +34,22 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.time.LocalDate
 
+/** The four bottom tabs of the redesign; everything else lives inside them as sections. */
 enum class Tab(val label: String) {
-    DISCOVER("Discover"), QUEUE("Library"), SCREEN("Screen"), SAMPLES("Samples"), MODELS("Models"), ASSISTANT("Assistant"), UNIT("My FM-1")
+    ASSISTANT("Assistant"), MY_FM1("My FM1"), FW_HUB("FW Hub"), SETTINGS("Settings")
 }
+
+/** My FM1 sections (hub tiles): overview, samples + model lab, interaction modes, backups. */
+enum class MyFm1Section { HOME, SAMPLES, MODES, BACKUPS }
+
+/** FW Hub sections: catalog, saved collection, hub account. */
+enum class FwHubSection { CATALOG, SAVED, ACCOUNT }
+
+/** Settings sections: the grouped list and its sub-screens. */
+enum class SettingsSection { LIST, DEVICE, ASSISTANT, APPEARANCE, STORAGE, SOURCES, SYNC, ABOUT }
+
+/** Dark by default; light and system are options in Settings → Appearance. */
+enum class ThemeMode { DARK, LIGHT, SYSTEM }
 
 /** How the library shows its firmwares: even List rows or Covers in a horizontal row. */
 enum class LibraryView { LIST, COVERS }
@@ -46,7 +59,6 @@ sealed interface Screen {
     data class Preview(val title: String, val sha: String, val id: String?) : Screen
     data class Tutor(val id: String) : Screen
     data object Dig : Screen
-    data object Settings : Screen
 }
 
 const val SOURCES_OFF = "sources_off"
@@ -227,7 +239,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         val c = snapshotFlow { catalog }.filterNotNull().first()
         val ids = sharedIds(text, c.fm1)
         edit { l -> ids.fold(l) { a, id -> a.flag(id, "wish", true, now()) } }
-        if (ids.size == 1) open(Screen.Detail(ids[0])) else if (ids.isNotEmpty()) { stack.clear(); tab = Tab.DISCOVER }
+        if (ids.size == 1) open(Screen.Detail(ids[0])) else if (ids.isNotEmpty()) { fwHubSection = FwHubSection.CATALOG; goTab(Tab.FW_HUB) }
         message = when (ids.size) { 0 -> "No firmware from the hub in that text"; 1 -> "On your wishlist"; else -> "${ids.size} firmwares on your wishlist" }
     }
     fun toggleFav(id: String) = edit { val on = !it.mark(id).fav; it.flag(id, "fav", on, now()).let { l -> if (on) l.flag(id, "skip", false, now()) else l } }
@@ -341,6 +353,8 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
     private fun reloadSettings() {
+        themeMode = runCatching { ThemeMode.valueOf((prefs.getString("theme_mode", null) ?: "dark").uppercase()) }.getOrDefault(ThemeMode.DARK)
+        materialYou = prefs.getBoolean("material_you", false)
         sort = Sort.parse(prefs.getString("sort", null))
         libraryView = if (prefs.getString("library_view", null) == "covers") LibraryView.COVERS else LibraryView.LIST
         saved = runCatching { Json.decodeFromString<List<SavedFilter>>(prefs.getString("filters", "[]")!!) }.getOrDefault(emptyList())
@@ -399,6 +413,13 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     fun hubRate(e: CatalogEntry, stars: Int, line: String, public: Boolean) = hubDo {
         val r = withContext(Dispatchers.IO) { hubApi.rate(e.id, stars, line, public) }
         hub = hub.copy(ratings = r.user?.ratings ?: hub.ratings, scores = r.scores.ifEmpty { hub.scores }); message = "Your rating is on the hub"
+        if (stars in 1..5) {
+            val old = catalogRatings[e.id]
+            val votes = (old?.votes ?: 0) + 1
+            val avg = if (old == null || old.votes == 0) stars.toDouble() else ((old.average * old.votes) + stars) / votes
+            catalogRatings = catalogRatings + (e.id to HubScore(avg, votes))
+        }
+        refreshPublicRatings()
     }.invokeOnCompletion { hub.state?.let { s -> if (!s.startsWith("Synced")) message = s } }
 
     // ---- recordings of previews ----
@@ -1259,14 +1280,200 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     var alerts by mutableStateOf(prefs.getBoolean("alerts", true)); private set
     fun alerts(on: Boolean) { alerts = on; prefs.edit().putBoolean("alerts", on).apply() }
 
-    // ---- where we are ----
-    var tab by mutableStateOf(Tab.DISCOVER)
+    // ---- where we are: tab, section and overlays; the choice is kept across starts ----
+    private var tabState by mutableStateOf(
+        runCatching { Tab.valueOf(prefs.getString("tab", null) ?: "") }.getOrDefault(Tab.MY_FM1)
+    )
+    var tab: Tab
+        get() = tabState
+        set(v) {
+            if (tabState != v) { tabState = v }
+            prefs.edit().putString("tab", v.name).apply()
+        }
+    private var myFm1State by mutableStateOf(
+        runCatching { MyFm1Section.valueOf(prefs.getString("myfm1_section", null) ?: "") }.getOrDefault(MyFm1Section.HOME)
+    )
+    var myFm1Section: MyFm1Section
+        get() = myFm1State
+        set(v) { if (myFm1State != v) myFm1State = v; prefs.edit().putString("myfm1_section", v.name).apply() }
+    private var fwHubState by mutableStateOf(
+        runCatching { FwHubSection.valueOf(prefs.getString("fwhub_section", null) ?: "") }.getOrDefault(FwHubSection.CATALOG)
+    )
+    var fwHubSection: FwHubSection
+        get() = fwHubState
+        set(v) { if (fwHubState != v) fwHubState = v; prefs.edit().putString("fwhub_section", v.name).apply() }
+    private var settingsState by mutableStateOf(
+        runCatching { SettingsSection.valueOf(prefs.getString("settings_section", null) ?: "") }.getOrDefault(SettingsSection.LIST)
+    )
+    var settingsSection: SettingsSection
+        get() = settingsState
+        set(v) { if (settingsState != v) settingsState = v; prefs.edit().putString("settings_section", v.name).apply() }
+    /** Inside My FM1 → Samples: the bank editor or the model lab (generation tools). */
+    private var samplesLabState by mutableStateOf(prefs.getBoolean("samples_lab", false))
+    var samplesLab: Boolean
+        get() = samplesLabState
+        set(v) { if (samplesLabState != v) samplesLabState = v; prefs.edit().putBoolean("samples_lab", v).apply() }
     val stack = mutableStateListOf<Screen>()
     fun open(s: Screen) { if (stack.lastOrNull() != s) stack.add(s) }
     fun back() { stack.removeLastOrNull() }
+    /** Switches to a tab from anywhere (a card, a hint) and closes whatever was open over it. */
+    fun goTab(t: Tab) { stack.clear(); tab = t }
+    /** Opens the Assistant tab with a given section reset to its top. */
+    fun openSettings(s: SettingsSection = SettingsSection.LIST) { stack.clear(); settingsSection = s; tab = Tab.SETTINGS }
+
+    // ---- what the connected FM-1 is (firmware × transport) and what that gates ----
+    var deviceCaps by mutableStateOf(DeviceMatcher.capabilities(FirmwareObservation())); private set
+    private fun capsOf(d: DeviceSnapshot): DeviceCapabilities {
+        val tr = when (d.transport) {
+            TransportKind.BLE_MIDI.id -> DeviceTransport.BLE
+            TransportKind.USB_MIDI.id -> DeviceTransport.USB
+            else -> DeviceTransport.NONE
+        }
+        return DeviceMatcher.capabilities(
+            FirmwareObservation(
+                connected = d.connected,
+                transport = if (d.connected) tr else DeviceTransport.NONE,
+                usbName = d.name.takeIf { it.isNotBlank() },
+                version = d.version.takeIf { it.isNotBlank() },
+                // Only an SR answer (or USB-name LOOM clue) is treated as LOOM-8, never the saved guess.
+                srAnswered = d.connected && d.isLoom8 && d.source == FirmwareDetectSource.SR.id,
+                lcpAvailable = d.connected && d.isLoom8 && d.lcp,
+            )
+        )
+    }
+
+    // ---- appearance: dark by default, Material You optional ----
+    var themeMode by mutableStateOf(
+        runCatching { ThemeMode.valueOf((prefs.getString("theme_mode", null) ?: "dark").uppercase()) }.getOrDefault(ThemeMode.DARK)
+    )
+        private set
+    fun chooseTheme(m: ThemeMode) { themeMode = m; prefs.edit().putString("theme_mode", m.name.lowercase()).apply() }
+    var materialYou by mutableStateOf(prefs.getBoolean("material_you", false))
+        private set
+    fun toggleMaterialYou(on: Boolean) { materialYou = on; prefs.edit().putBoolean("material_you", on).apply() }
+
+    // ---- public hub ratings and reviews (no sign-in), cached on disk and failing softly ----
+    private val publicHub by lazy { HubApi(session = null) { } }
+    private val ratingsCacheFile = File(app.filesDir, "hub-ratings.json")
+    private val reviewsCacheDir = File(app.filesDir, "hub-reviews")
+    var catalogRatings by mutableStateOf<Map<String, HubScore>>(emptyMap()); private set
+    var hubReviews by mutableStateOf<Map<String, HubReviews>>(emptyMap()); private set
+    private var ratingsLoading = false
+    private val reviewsLoading = HashSet<String>()
+    private val reviewsRequested = HashSet<String>()
+
+    @Serializable private data class RatingsCache(val at: Long, val ratings: Map<String, List<Double>>)
+    @Serializable private data class ReviewLineCache(val stars: Int, val note: String, val day: String)
+    @Serializable private data class ReviewsCache(val at: Long, val dist: Map<String, Int>, val lines: List<ReviewLineCache>)
+
+    private fun readRatingsCache(): RatingsCache? = runCatching {
+        Json.decodeFromString<RatingsCache>(ratingsCacheFile.readText())
+    }.getOrNull()
+
+    private fun ratingsFrom(c: RatingsCache): Map<String, HubScore> = c.ratings.mapNotNull { (k, v) ->
+        val avg = v.getOrNull(0) ?: return@mapNotNull null; val n = v.getOrNull(1)?.toInt() ?: return@mapNotNull null
+        k to HubScore(avg, n)
+    }.toMap()
+
+    /** Reads /api/ratings once a day (or when [force]); on failure keeps whatever was cached. Never throws, never shows an error. */
+    fun loadPublicRatings(force: Boolean = false) {
+        val cached = readRatingsCache()
+        if (cached != null && catalogRatings.isEmpty()) catalogRatings = ratingsFrom(cached)
+        if (ratingsLoading) return
+        if (!force && cached != null && now() - cached.at < 24L * 3600_000L) return
+        ratingsLoading = true
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { publicHub.allRatings() }.getOrNull() }
+            if (r != null && r.isNotEmpty()) {
+                catalogRatings = r
+                val c = RatingsCache(now(), r.mapValues { listOf(it.value.average, it.value.votes.toDouble()) })
+                withContext(Dispatchers.IO) { runCatching { ratingsCacheFile.writeText(Json.encodeToString(c)) } }
+            }
+            ratingsLoading = false
+        }
+    }
+
+    private fun reviewCacheFile(id: String) = File(reviewsCacheDir, id.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80) + ".json")
+
+    /** Public reviews of [id]: memory, then disk cache; refreshes in the background when missing or older than a week. */
+    fun loadHubReviews(id: String) {
+        if (hubReviews[id] != null || id in reviewsLoading) return
+        reviewsLoading += id
+        viewModelScope.launch {
+            val out = withContext(Dispatchers.IO) {
+                val cached = runCatching { Json.decodeFromString<ReviewsCache>(reviewCacheFile(id).readText()) }.getOrNull()
+                if (cached != null && (hubReviews[id] == null) && now() - cached.at < 7L * 24 * 3600_000L) {
+                    HubReviews(
+                        cached.dist.mapNotNull { (k, v) -> k.toIntOrNull()?.let { it to v } }.toMap(),
+                        cached.lines.map { HubReview(it.stars, it.note, it.day) },
+                    )
+                } else {
+                    val fresh = runCatching { publicHub.reviews(id) }.getOrNull()
+                    if (fresh != null) {
+                        val c = ReviewsCache(now(), fresh.distribution.mapKeys { it.key.toString() }, fresh.lines.map { ReviewLineCache(it.stars, it.note, it.day) })
+                        runCatching { reviewsCacheDir.mkdirs(); reviewCacheFile(id).writeText(Json.encodeToString(c)) }
+                        fresh
+                    } else cached?.let { c ->
+                        HubReviews(c.dist.mapNotNull { (k, v) -> k.toIntOrNull()?.let { it to v } }.toMap(), c.lines.map { HubReview(it.stars, it.note, it.day) })
+                    }
+                }
+            }
+            if (out != null) hubReviews = hubReviews + (id to out)
+            reviewsLoading -= id
+        }
+    }
+    /** After the user sends their own rating: ask the hub again for the new average. */
+    fun refreshPublicRatings() = loadPublicRatings(force = true)
+
+    // ---- locally picked .fwsc attached to records the hub cannot download (linkOnly / externalInstall / no pkg) ----
+    private val localFwStore = LocalFirmwareStore(File(app.filesDir, "local-fw"))
+    var localFirmware by mutableStateOf(emptyMap<String, LocalFirmwareFile>()); private set
+    fun localFile(id: String?): LocalFirmwareFile? = id?.let { localFirmware[it] }
+    fun attachLocalFile(id: String, uri: Uri, fileName: String? = null, ) {
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching {
+                val name = fileName ?: runCatching {
+                    app.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) c.getString(0) else null
+                    }
+                }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "firmware.fwsc"
+                val bytes = app.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Не удалось открыть файл")
+                localFwStore.attach(id, name, bytes, now())
+            } }
+            r.onSuccess { f -> localFirmware = localFwStore.all(); message = "Файл «${f.fileName}» прикреплён к прошивке" }
+                .onFailure { message = it.message ?: "Не удалось прикрепить файл" }
+        }
+    }
+    fun detachLocalFile(id: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { runCatching { localFwStore.detach(id) } }
+            localFirmware = localFwStore.all()
+            message = "Файл убран"
+        }
+    }
+    /** Installs the attached local file through the usual install flow (journal, preflight, progress). */
+    fun installLocal(e: CatalogEntry): Boolean {
+        val f = localFwStore.file(e.id) ?: return false
+        disconnectScreen()
+        AppScope.scope.launch {
+            runCatching { assistant.disconnectNow() }
+            installer.prepare(Target(e.name, e.id, e.version, e.chip, true)) { withContext(Dispatchers.IO) { f.readBytes() } }
+        }
+        return true
+    }
+    fun previewLocal(e: CatalogEntry) {
+        val f = localFwStore.file(e.id) ?: return
+        AppScope.scope.launch {
+            val sha = withContext(Dispatchers.IO) { sha256Hex(f.readBytes()) }
+            open(Screen.Preview(e.name, sha, e.id))
+        }
+    }
 
     init {
         loadCatalog(); rescan(); syncNow(); hubSync(); refreshMbootTarget()
+        localFirmware = runCatching { localFwStore.all() }.getOrDefault(emptyMap())
+        loadPublicRatings()
+        viewModelScope.launch { assistant.device.collect { d -> deviceCaps = capsOf(d) } }
         viewModelScope.launch { backups = withContext(Dispatchers.IO) { runCatching { backupStore.list() }.getOrDefault(emptyList()) } }
         viewModelScope.launch { midi.devices.collect { l ->
             usbFm1Name = l.map { it.second }.firstOrNull { it.looksLikeFm1() && !it.isLoader && !it.name.contains("Update", true) }?.name

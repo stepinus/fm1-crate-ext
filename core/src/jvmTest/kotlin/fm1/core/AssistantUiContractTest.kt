@@ -226,11 +226,12 @@ class AssistantUiContractTest {
         val manager = source("AssistantManager.kt")
         val assistant = source("AssistantScreen.kt")
 
-        // Separate tab: Tab.SAMPLES exists, has an icon and renders SamplesScreen; the old Screen.Pack entry is gone.
-        assertTrue(Regex("""enum class Tab\([^)]*\)\s*\{[^}]*SAMPLES\("Samples"\)""").containsMatchIn(vm), "Tab.SAMPLES(\"Samples\") exists")
-        assertTrue(main.contains("Tab.SAMPLES"), "Tab.SAMPLES is used in MainActivity")
-        assertTrue(main.contains("Tab.SAMPLES -> Icons.Rounded."), "Tab.SAMPLES has an icon")
-        assertTrue(main.contains("Tab.SAMPLES -> SamplesScreen(vm)"), "SamplesScreen(vm) is rendered for the tab")
+        // Redesign v0.8.0-beta.7: Samples is a section of My FM1 (not a bottom tab); the old Screen.Pack entry is gone.
+        val unit = source("UnitScreens.kt")
+        assertFalse(Regex("""enum class Tab\([^)]*\)\s*\{[^}]*SAMPLES\("Samples"\)""").containsMatchIn(vm), "Tab.SAMPLES is gone")
+        assertTrue(main.contains("Tab.MY_FM1 -> MyFm1Screen(vm)"), "MyFm1Screen(vm) is rendered for the My FM1 tab")
+        assertTrue(unit.contains("SamplesScreen(vm, embedded = true)"), "SamplesScreen is embedded in My FM1 → Сэмплы")
+        assertTrue(unit.contains("ModelsScreen(vm, embedded = true)"), "ModelsScreen (лаборатория) is embedded in My FM1 → Сэмплы")
         assertFalse(vm.contains("data object Pack : Screen"), "Screen.Pack is gone")
         assertFalse(main.contains("DrumPackScreen(vm)"), "DrumPackScreen is no longer rendered")
         assertFalse(assistant.contains("vm.open(Screen.Pack)"), "Assistant no longer opens the pack generator")
@@ -300,7 +301,7 @@ class AssistantUiContractTest {
         // Summary line + tooLong warning + activity button enabled only when changed and not tooLong.
         assertTrue(screen.contains("BankDraftUi.summaryLine(sum)"), "summary line is rendered")
         assertTrue(screen.contains("sum.tooLong != null"), "tooLong warning is surfaced")
-        assertTrue(screen.contains("val canWrite = draft != null && sum != null && sum.changed && sum.tooLong == null"), "write button requires changed and not tooLong")
+        assertTrue(screen.contains("val canWrite = caps.canWriteBank && draft != null && sum != null && sum.changed && sum.tooLong == null"), "write button requires USB LOOM-8 (caps.canWriteBank), changed and not tooLong")
         assertTrue(screen.contains("\"Записать на FM-1\""), "write button exists")
         assertTrue(screen.contains("vm.assistant.prepareDraftPlan()"), "write builds a one-time plan first")
         assertTrue(screen.contains("vm.assistant.confirmDraftPlan()"), "confirmation commits the plan")
@@ -389,13 +390,13 @@ class AssistantUiContractTest {
         val screen = source("ModelsScreen.kt")
         val manager = source("AssistantManager.kt")
 
-        // Temporary tab: Tab.MODELS("Models"), icon, screen, clearly marked as temporary in the title.
-        assertTrue(Regex("""enum class Tab\([^)]*\)\s*\{[^}]*MODELS\("Models"\)""").containsMatchIn(vm), "Tab.MODELS(\"Models\") exists")
-        assertTrue(main.contains("Tab.MODELS"), "Tab.MODELS is used in MainActivity")
-        assertTrue(main.contains("Tab.MODELS -> Icons.Rounded.Science"), "Tab.MODELS has the Science icon")
-        assertTrue(main.contains("Tab.MODELS -> ModelsScreen(vm)"), "ModelsScreen(vm) is rendered for the tab")
-        assertTrue(screen.contains("Лаборатория моделей (временно)"), "title marks the tab as temporary")
-        assertTrue(screen.contains("Временная вкладка"), "subtitle says the tab is temporary")
+        // Redesign v0.8.0-beta.7: the temporary Models tab is gone; the generator tools live in My FM1 → Сэмплы → Генерация.
+        val unit = source("UnitScreens.kt")
+        assertFalse(Regex("""enum class Tab\([^)]*\)\s*\{[^}]*MODELS\("Models"\)""").containsMatchIn(vm), "Tab.MODELS is gone")
+        assertFalse(main.contains("Tab.MODELS"), "no temporary Models tab in the bottom bar")
+        assertTrue(unit.contains("ModelsScreen(vm, embedded = true)"), "ModelsScreen is embedded in My FM1 → Сэмплы → Генерация")
+        assertTrue(screen.contains("Лаборатория моделей"), "Models screen keeps its laboratory title")
+        assertTrue(unit.contains("\"lab\" to \"Генерация\""), "Генерация segment exists in Сэмплы")
 
         // Magenta 1 is legacy (2021): the panel says so and explains that RealTime 3 is an audio model, not a MIDI generator.
         assertTrue(screen.contains("Magenta 1 — legacy (2021), временно только для проверки"), "Magenta panel is labelled legacy")
@@ -446,7 +447,7 @@ class AssistantUiContractTest {
         assertTrue(screen.contains("vm.assistant.playModelsFile("), "generated WAV can be played")
         assertTrue(screen.contains("st.texturePath"), "result path is shown")
         assertTrue(screen.contains("st.modelsPlaying"), "Play/Stop state is shown")
-        assertTrue(screen.contains("vm.open(Screen.Settings)"), "settings link exists for missing model / cloud provider")
+        assertTrue(screen.contains("vm.openSettings(SettingsSection.ASSISTANT)"), "settings link exists for missing model / cloud provider (Settings → Ассистент и модели)")
         assertTrue(manager.contains("fun generateTexture("), "manager generateTexture exists")
         assertTrue(manager.contains("AssistantModelLab.generateTexture("), "generateTexture reuses the existing fm1_texture_generate tool")
         assertTrue(manager.contains("prompt = p, durationMs = durationMs.coerceIn(200, 2000), seed = seed, engine = eng"), "args mirror the tool contract")
@@ -503,8 +504,9 @@ class AssistantUiContractTest {
         assertTrue(ble.contains("!_scanState.value.scanning"), "onFound cannot revive scanning after stop")
         assertTrue(ble.contains("describeMissing") && ble.contains("BLUETOOTH_CONNECT"), "partial grant names the missing permission")
 
-        val screen = source("AssistantScreen.kt")
-        assertTrue(screen.contains("\"Bluetooth MIDI\""), "BLE section in Assistant UI")
+        // Redesign v0.8.0-beta.7: the BLE connection UI moved to My FM1 → Режимы (UnitScreens.kt).
+        val screen = source("UnitScreens.kt")
+        assertTrue(screen.contains("\"Bluetooth MIDI\""), "BLE section in My FM1 modes UI")
         assertTrue(screen.contains("Найти FM-1 по Bluetooth"), "scan button")
         assertTrue(screen.contains("RequestMultiplePermissions"), "runtime permission launcher")
         assertTrue(screen.contains("onBlePermissionsResult(grants)"), "permission launcher handles partial grants")

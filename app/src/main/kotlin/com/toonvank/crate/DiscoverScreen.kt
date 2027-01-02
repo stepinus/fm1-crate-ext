@@ -43,16 +43,16 @@ fun DiscoverScreen(vm: CrateViewModel, grid: LazyGridState) {
     val fresh = remember(vm.catalog) { Sort.NEW.apply(all).take(12) }
     val gems = remember(vm.catalog, vm.lib) { Sort.GEMS.apply(all).filter { !vm.lib.mark(it.id).tried }.take(12) }
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    LaunchedEffect(Unit) { vm.loadPublicRatings() }
 
     LazyVerticalGrid(
         GridCells.Adaptive(156.dp), Modifier.fillMaxSize(), grid, PaddingValues(16.dp, top + 8.dp, 16.dp, 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(span = full, key = "top") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.app_name), Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Каталог", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                 FilledTonalIconButton({ vm.open(Screen.Dig) }) { Icon(Icons.Rounded.Casino, "Dig: random firmwares") }
-                IconButton({ vm.open(Screen.Settings) }) { Icon(Icons.Rounded.Settings, "Settings") }
             }
         }
         item(span = full, key = "search") {
@@ -91,7 +91,7 @@ fun DiscoverScreen(vm: CrateViewModel, grid: LazyGridState) {
                         Icon(Icons.Rounded.Notifications, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
                         Text(summary, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
                         if (vm.checkingUpdates) LoadingIndicator(Modifier.size(16.dp))
-                        TextButton({ vm.tab = Tab.UNIT }) { Text("My FM-1") }
+                        TextButton({ vm.myFm1Section = MyFm1Section.HOME; vm.goTab(Tab.MY_FM1) }) { Text("My FM1") }
                         IconButton({ vm.updateBannerHidden = true }) { Icon(Icons.Rounded.Close, "Dismiss") }
                     }
                 }

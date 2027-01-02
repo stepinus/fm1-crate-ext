@@ -9,6 +9,16 @@ data class HubUser(val email: String, val favs: Set<String>, val hidden: Set<Str
 /** Average and number of votes per firmware. */
 data class HubScore(val average: Double, val votes: Int)
 
+/** A public line someone left on the hub: stars, the text and the day (no names). */
+data class HubReview(val stars: Int, val note: String, val day: String)
+
+/** Public reviews of one firmware: how many votes of each grade (1..5) and the written lines. */
+data class HubReviews(val distribution: Map<Int, Int> = emptyMap(), val lines: List<HubReview> = emptyList()) {
+    val votes get() = distribution.values.sum()
+    /** Share of 4- and 5-star votes, 0..1 (0 when there are no votes). */
+    val recommendShare get() = if (votes == 0) 0.0 else ((distribution[4] ?: 0) + (distribution[5] ?: 0)).toDouble() / votes
+}
+
 data class HubReply(val user: HubUser?, val scores: Map<String, HubScore>)
 
 class HubException(message: String, val status: Int) : Exception(message)
@@ -31,6 +41,15 @@ class HubApi(private val ask: suspend (path: String, body: String?, cookie: Stri
     suspend fun signOut() { try { call("logout", buildJsonObject {}) } finally { keep(null) } }
     suspend fun addFavs(ids: Set<String>) = reply(call("merge", buildJsonObject { put("favs", JsonArray(ids.map(::JsonPrimitive))); put("hidden", JsonArray(emptyList())) }))
     suspend fun removeFav(id: String) = reply(call("fav", buildJsonObject { put("fw", id); put("on", false) }))
+
+    /**
+     * Public ratings for every firmware on the hub (average and votes), no sign-in needed.
+     * The hub answers with the same block /api/me carries.
+     */
+    suspend fun allRatings(): Map<String, HubScore> = reply(call("ratings", null)).scores
+
+    /** Public reviews of one firmware: the 1..5 distribution and the written lines. No sign-in needed. */
+    suspend fun reviews(id: String): HubReviews = parseReviews(call("ratings?fw=${enc(id)}", null))
 
     /** [line] is what the person wants to say with it. The hub asks for a reason with one or two stars. */
     suspend fun rate(id: String, stars: Int, line: String, public: Boolean): HubReply {
@@ -70,6 +89,32 @@ class HubApi(private val ask: suspend (path: String, body: String?, cookie: Stri
             is JsonObject -> e.values
             else -> emptyList()
         }.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.toSet()
+
+        /** Percent-encodes a firmware id for the query string (ids are simple, but be safe). */
+        internal fun enc(s: String): String = buildString {
+            for (ch in s) {
+                if (ch.isLetterOrDigit() || ch == '-' || ch == '_' || ch == '.' || ch == '~') append(ch)
+                else for (b in ch.toString().encodeToByteArray()) append('%').append(HEX[(b.toInt() shr 4) and 0xF]).append(HEX[b.toInt() and 0xF])
+            }
+        }
+        private const val HEX = "0123456789ABCDEF"
+
+        /** Reads /api/ratings?fw=&lt;id&gt;: dist {"1".."5"} and lines [{stars,note,day}]. Tolerates missing parts. */
+        internal fun parseReviews(j: JsonObject): HubReviews {
+            val dist = (j["dist"] as? JsonObject).orEmpty().mapNotNull { (k, v) ->
+                val star = k.toIntOrNull()?.takeIf { it in 1..5 } ?: return@mapNotNull null
+                val n = (v as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
+                if (n > 0) star to n else null
+            }.toMap()
+            val lines = (j["lines"] as? JsonArray).orEmpty().mapNotNull { el ->
+                val o = el as? JsonObject ?: return@mapNotNull null
+                val stars = (o["stars"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
+                val note = (o["note"] as? JsonPrimitive)?.contentOrNull.orEmpty().trim()
+                val day = (o["day"] as? JsonPrimitive)?.contentOrNull.orEmpty().trim()
+                if (note.isEmpty()) null else HubReview(stars.coerceIn(1, 5), note, day)
+            }
+            return HubReviews(dist, lines)
+        }
 
         internal fun reply(j: JsonObject): HubReply {
             val u = j["user"] as? JsonObject

@@ -17,7 +17,6 @@ import androidx.compose.animation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,7 +30,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { CrateTheme { Root(vm) } }
+        setContent { CrateTheme(vm.themeMode, vm.materialYou) { Root(vm) } }
         if (savedInstanceState == null) shared(intent)
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); shared(intent) }
@@ -40,18 +39,15 @@ class MainActivity : ComponentActivity() {
 
 private val Tab.icon: ImageVector
     get() = when (this) {
-        Tab.DISCOVER -> Icons.Rounded.Explore
-        Tab.QUEUE -> Icons.AutoMirrored.Rounded.PlaylistPlay
-        Tab.SCREEN -> Icons.Rounded.Cast
-        Tab.SAMPLES -> Icons.Rounded.GraphicEq
-        Tab.MODELS -> Icons.Rounded.Science
         Tab.ASSISTANT -> Icons.Rounded.ChatBubble
-        Tab.UNIT -> Icons.Rounded.Piano
+        Tab.MY_FM1 -> Icons.Rounded.Piano
+        Tab.FW_HUB -> Icons.Rounded.Explore
+        Tab.SETTINGS -> Icons.Rounded.Settings
     }
 
 private fun badge(vm: CrateViewModel, t: Tab): String? = when (t) {
-    Tab.QUEUE -> vm.queue.size
-    Tab.UNIT -> vm.updates.size
+    Tab.MY_FM1 -> vm.updates.size
+    Tab.FW_HUB -> vm.queue.size
     else -> 0
 }.takeIf { it > 0 }?.toString()
 
@@ -64,15 +60,25 @@ fun Root(vm: CrateViewModel) {
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     val confirming = vm.flow is Flow.Confirm
     LaunchedEffect(confirming) { if (confirming && Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS) }
-    BackHandler(vm.stack.isEmpty() && vm.tab != Tab.DISCOVER) { vm.tab = Tab.DISCOVER }
-    BackHandler(vm.stack.isNotEmpty()) { vm.back() }
+    // Back: close the open screen, else the sub-section, else return to the main tab (My FM1).
+    BackHandler(vm.stack.isNotEmpty() || vm.tab != Tab.MY_FM1 || vm.myFm1Section != MyFm1Section.HOME ||
+        (vm.tab == Tab.FW_HUB && vm.fwHubSection != FwHubSection.CATALOG) ||
+        (vm.tab == Tab.SETTINGS && vm.settingsSection != SettingsSection.LIST)) {
+        when {
+            vm.stack.isNotEmpty() -> vm.back()
+            vm.tab == Tab.FW_HUB && vm.fwHubSection != FwHubSection.CATALOG -> vm.fwHubSection = FwHubSection.CATALOG
+            vm.tab == Tab.SETTINGS && vm.settingsSection != SettingsSection.LIST -> vm.settingsSection = SettingsSection.LIST
+            vm.tab == Tab.MY_FM1 && vm.myFm1Section != MyFm1Section.HOME -> vm.myFm1Section = MyFm1Section.HOME
+            else -> vm.goTab(Tab.MY_FM1)
+        }
+    }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         AnimatedContent(vm.stack.lastOrNull(), transitionSpec = { (fadeIn() + scaleIn(initialScale = .94f)) togetherWith fadeOut() }, label = "screen") { s ->
             when (s) {
                 null -> Scaffold(bottomBar = {
                     ShortNavigationBar {
                         for (t in Tab.entries) ShortNavigationBarItem(
-                            selected = vm.tab == t, onClick = { vm.tab = t },
+                            selected = vm.tab == t, onClick = { vm.goTab(t) },
                             icon = { BadgedBox({ badge(vm, t)?.let { Badge { Text(it) } } }) { Icon(t.icon, null) } },
                             label = { Text(t.label) },
                         )
@@ -80,13 +86,10 @@ fun Root(vm: CrateViewModel) {
                 }) { pad ->
                     Box(Modifier.padding(bottom = pad.calculateBottomPadding())) {
                         when (vm.tab) {
-                            Tab.DISCOVER -> DiscoverScreen(vm, grid)
-                            Tab.QUEUE -> LibraryScreen(vm)
-                            Tab.SCREEN -> ScreenScreen(vm)
-                            Tab.SAMPLES -> SamplesScreen(vm)
-                            Tab.MODELS -> ModelsScreen(vm)
                             Tab.ASSISTANT -> AssistantScreen(vm)
-                            Tab.UNIT -> UnitScreen(vm)
+                            Tab.MY_FM1 -> MyFm1Screen(vm)
+                            Tab.FW_HUB -> FwHubScreen(vm, grid)
+                            Tab.SETTINGS -> SettingsScreen(vm)
                         }
                     }
                 }
@@ -94,7 +97,6 @@ fun Root(vm: CrateViewModel) {
                 is Screen.Preview -> PreviewScreen(vm, s)
                 is Screen.Tutor -> if (TUTOR_ENABLED) { TutorScreen(vm, s.id) }
                 Screen.Dig -> DigScreen(vm)
-                Screen.Settings -> SettingsScreen(vm)
             }
         }
         Box(Modifier.fillMaxSize().navigationBarsPadding(), Alignment.BottomCenter) { SnackbarHost(snack) }

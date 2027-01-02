@@ -209,6 +209,7 @@ class AssistantDeviceController(
             capabilities = p.capabilities,
             lcp = lcpOk,
             lcpReason = lcpReason,
+            transport = openedKind.id,
             lastEventAt = now(),
         )
         event("connection", "connected: $name (${chosen.title}${if (version.isNotBlank()) " · $version" else ""})${if (lcpOk) " · LCP active" else ""}${if (openedKind == TransportKind.BLE_MIDI) " · BLE MIDI" else ""}")

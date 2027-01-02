@@ -49,7 +49,7 @@ private fun keyNames(mask: Int): List<String> = KEY_NAMES.filterIndexed { i, _ -
  * gets an explanation. Nothing here ever flashes a firmware.
  */
 @Composable
-fun ScreenScreen(vm: CrateViewModel) {
+fun ScreenScreen(vm: CrateViewModel, embedded: Boolean = false) {
     val ui = vm.screen
     var shownRev by remember { mutableLongStateOf(0L) }
     var picture by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -87,7 +87,7 @@ fun ScreenScreen(vm: CrateViewModel) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
         Arrangement.spacedBy(14.dp),
     ) {
-        Title("Screen", sub) {
+        if (!embedded) Title("Screen", sub) {
             if (live) FilledTonalIconButton(vm::refreshScreen) { Icon(Icons.Rounded.Refresh, "Refresh the screen") }
         }
 

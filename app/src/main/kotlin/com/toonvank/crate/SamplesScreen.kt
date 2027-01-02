@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import fm1.core.Bank
 import fm1.core.BankDraftSlot
+import fm1.core.DeviceMatcher
 import fm1.core.BankDraftUi
 import fm1.core.BankPackPolicy
 import fm1.core.KitKeyChoice
@@ -118,8 +119,9 @@ private fun slotFactsLine(s: BankDraftSlot, chosenRate: Int = 0): String {
  * запись на FM-1 — только через план и явное подтверждение (общий [fm1.core.BankPlanStore]).
  */
 @Composable
-fun SamplesScreen(vm: CrateViewModel) {
+fun SamplesScreen(vm: CrateViewModel, embedded: Boolean = false) {
     val st by vm.assistant.state.collectAsState()
+    val caps = vm.deviceCaps
     val scroll = rememberScrollState()
 
     // ---- generator controls (kept in this screen; pack list and draft live in the manager) ----
@@ -164,12 +166,22 @@ fun SamplesScreen(vm: CrateViewModel) {
     val okPads = st.packPads.filter { it.ok && it.file != null }
     val packBytes = okPads.sumOf { it.sizeBytes }
 
-    Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(scroll).padding(horizontal = 12.dp, vertical = 8.dp)) {
-        Text("Samples", style = MaterialTheme.typography.titleLarge)
-        Text(
-            "Банк сэмплов FM-1 (LOOM-8): 32 user-слота + factory/wavetable · tinygroove TG-16 локально на телефоне",
-            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+    Column(
+        Modifier.fillMaxSize().then(if (embedded) Modifier else Modifier.systemBarsPadding()).verticalScroll(scroll).padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        if (!embedded) {
+            Text("Samples", style = MaterialTheme.typography.titleLarge)
+            Text(
+                "Банк сэмплов FM-1 (LOOM-8): 32 user-слота + factory/wavetable · tinygroove TG-16 локально на телефоне",
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (!caps.canWriteBank) Surface(Modifier.fillMaxWidth().padding(top = 6.dp), RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Запись на FM-1 недоступна: ${caps.usbReason ?: DeviceMatcher.NEED_LOOM8}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                Text("Офлайн-подготовка работает: генерация, черновик банка и кита, пресеты.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+            }
+        }
 
         // ---- device + read bank ----
         Surface(Modifier.fillMaxWidth().padding(top = 6.dp), RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
@@ -185,9 +197,13 @@ fun SamplesScreen(vm: CrateViewModel) {
                 }
                 Button(
                     onClick = { vm.assistant.readBank() },
-                    enabled = !st.bankLoading && !(st.bankUpload?.active ?: false),
+                    enabled = caps.canWriteBank && !st.bankLoading && !(st.bankUpload?.active ?: false),
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(if (st.bankLoading) "Чтение банка…" else "Прочитать банк") }
+                if (!caps.canWriteBank) Text(
+                    caps.usbReason ?: DeviceMatcher.NEED_LOOM8,
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error,
+                )
                 st.bankMessage?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
                 st.bankError?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
                 st.bankUpload?.let { u -> BankUploadProgress(u) }
@@ -854,7 +870,7 @@ fun SamplesScreen(vm: CrateViewModel) {
         // ---- write to FM-1: plan → confirm → commit ----
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         Text("Запись банка на FM-1", style = MaterialTheme.typography.titleSmall)
-        val canWrite = draft != null && sum != null && sum.changed && sum.tooLong == null && !st.bankLoading && !(st.bankUpload?.active ?: false)
+        val canWrite = caps.canWriteBank && draft != null && sum != null && sum.changed && sum.tooLong == null && !st.bankLoading && !(st.bankUpload?.active ?: false)
         Text(
             when {
                 draft == null -> "Сначала прочитай банк с FM-1."
@@ -870,6 +886,10 @@ fun SamplesScreen(vm: CrateViewModel) {
             enabled = canWrite && st.bankPlanPending == null,
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
         ) { Text(if (st.bankLoading) "Подготовка плана…" else "Записать на FM-1") }
+        if (!caps.canWriteBank) Text(
+            "Запись банка: ${caps.usbReason ?: DeviceMatcher.NEED_LOOM8} (черновик сохраняется на телефоне)",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error,
+        )
 
         st.bankPlanPending?.let { plan ->
             Surface(Modifier.fillMaxWidth().padding(top = 6.dp), RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
@@ -1019,9 +1039,13 @@ fun SamplesScreen(vm: CrateViewModel) {
                 }
                 Button(
                     onClick = { vm.assistant.kitSave() },
-                    enabled = !st.kitBusy && st.kitBase != null && !(st.bankUpload?.active ?: false),
+                    enabled = caps.canWriteKit && !st.kitBusy && st.kitBase != null && !(st.bankUpload?.active ?: false),
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 ) { Text(if (st.kitBusy) "Сохранение кита…" else "Сохранить кит") }
+                if (!caps.canWriteKit) Text(
+                    "Сохранение кита: ${caps.usbReason ?: DeviceMatcher.NEED_LOOM8}",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error,
+                )
                 st.kitMessage?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
                 st.kitError?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
                 st.kitReadback?.let { Text("Readback: $it", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace) }
