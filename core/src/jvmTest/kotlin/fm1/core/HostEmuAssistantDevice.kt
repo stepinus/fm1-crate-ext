@@ -51,6 +51,7 @@ class HostEmuAssistantDevice(
     private var waitAck: LcpReply.Ack? = null
     private var waitDone = false
     private val bankReplies = ArrayDeque<Bank.BankFrame>()
+    private val aiReplies = ArrayDeque<AiProtocol.AiReply>()
 
     private var midiInOffset = 0L
     private val midiOutFile: File = File(workDir, "midi_out.txt")
@@ -122,6 +123,7 @@ class HostEmuAssistantDevice(
     }
 
     private fun applyFrame(frame: ByteArray) {
+        AiProtocol.parseReply(frame)?.let { aiReplies.addLast(it); return }
         val reply = Lcp.parse(frame)
         if (reply != null) {
             lcp = lcp.apply(reply, System.currentTimeMillis())
@@ -296,6 +298,28 @@ class HostEmuAssistantDevice(
             runCatching { pump(2) }
         }
         BankReply(ok = false, timeout = true, error = "bank timeout cmd $cmd")
+    }
+
+    override suspend fun aiRequest(frame: ByteArray, timeoutMs: Long): AiProtocol.AiReply = synchronized(sync) {
+        if (!connected) return AiProtocol.AiReply(0, emptyList(), timeout = false, error = "not connected")
+        val req = if (frame.size > 6) frame[6].toInt() and 0x7F else 0
+        aiReplies.clear()
+        sendLine("sx " + bytesToHex(frame))
+        val deadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(1)
+        while (System.currentTimeMillis() < deadline) {
+            val hit = aiReplies.firstOrNull { it.req == req }
+            if (hit != null) {
+                aiReplies.remove(hit)
+                return hit
+            }
+            runCatching { pump(2) }
+        }
+        AiProtocol.AiReply(0, emptyList(), timeout = true, error = "AI timeout (req $req, ${timeoutMs} ms)")
+    }
+
+    /** Stage 5: runs one host-simulator command (e.g. `projsave 1`, `projnew`, `projpick 1`) on the serve stdin. */
+    fun hostCommand(line: String) {
+        synchronized(sync) { sendLine(line); runCatching { pump(5) } }
     }
 
     override suspend fun setBankBusy(busy: Boolean) {}

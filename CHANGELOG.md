@@ -1,6 +1,37 @@
 # Changelog
 
 
+## 0.8.0-beta.12 (2 January 2027)
+
+- **Этап 5: минимальный форк LOOM-8 с AI-протоколом `AI v1` (USB-MIDI).** Отдельный
+  SysEx-неймспейс `F0 7D 4C 41 <ver=01> <op> <req> … F7` («LA»), не ломающий LCP (`7D 4C 50`)
+  и банк (`7D 46 4C`); LCP получил только флаг `LCP_CAP_AI = 1 << 9` (`LCP_CAP_ALL = 0x3FF`).
+  Операции: `CAPS` (версия/операции/лимиты/сборка), `APPEND PHRASE` (1..16 тактов по 16 шагов,
+  `trk=0x7F` — активный трек, опция `flags bit0` — выровнять начало на следующий бар),
+  `UNDO LAST` (стек на 8 фраз в RAM), `TRACK INFO` (длина, число AI-фраз, активный трек/слот,
+  `AI v1`/build); ошибки с кодом `BUSY`/`NO SPACE`/`UNSUPPORTED`/`RANGE`/`FORMAT`/`STATE`/`NOTFOUND`.
+  Фраза дописывается в конец паттерна (существующие шаги не трогаются), является обычными
+  данными проекта и сохраняется в `.loom8`/autosave; счётчик фраз — в `proj.name[3..10]`.
+- **Спецификация:** `docs/ai-protocol-v1.md` (в репозитории приложения и в исходниках
+  прошивки). Сборка форка: `./build.sh --release 0.47-ai1` (FM-1) и
+  `FM1B_OPEN_CFLAGS=-faddrsig ./build.sh --release 0.47-ai1emu` (эмулятор); заливка — через
+  существующий менеджер прошивок (кастомный `.fwsc`), механика APK не меняется.
+- **Приложение: 3 инструмента (реестр 87 → 90).** `fm1_ai_append` (DESTRUCTIVE: план без
+  `confirm`, карточка «План → Подтвердить» с треком/длиной/фразой/источником; BLE — честный
+  `BLE_AI_UNAVAILABLE`, стоковая прошивка — фолбэк на шаблон/raw MIDI с сообщением, без
+  зависания), `fm1_ai_track_info` (READ: CAPS + длина/фразы/слот/`AI v1`), `fm1_ai_undo`
+  (REVERSIBLE: `UNDO LAST`, кнопка «Откатить» в карточке). Сценарий чата «добавь Drums Edge
+  фразу в трек 1»: генератор Drums Edge (2/4/8 тактов) → kit-ключи 1..11 → чанки по 16
+  событий → `APPEND PHRASE`. Таймауты 350 мс на `CAPS` и 450 мс на запрос, без блокировки UI.
+- **Эмулятор:** `fm1-live` с AI-сборкой (`0.47-ai1emu`) отвечает по USB-MIDI; `ai-v1-smoke.py`
+  проверяет CAPS → APPEND (16→32 шага) → TRACK INFO → UNDO (16) в CI/локально.
+- **Тесты:** новый `AiProtocolTest` (10 тестов: кодек, чанки, fallback, ошибки, Drums Edge →
+  kit-ключи), `Stage5HostE2eTest` на `loom_host` (CAPS → карточка → confirm → APPEND →
+  TRACK INFO → UNDO → projsave/projnew/projpick → повторный UNDO/offline). Всего 661 JVM-тест.
+- **Остаётся долгом:** MidiMus-GPT 2b (`model=midimus-v2`) не реализован; физический FM-1 с
+  AI-форком не проверялся (испытано на `loom_host` и `fm1-live`), BLE-мост AI не поддерживает
+  (только USB); `GET PHRASE` зарезервирован под этап 6.
+
 ## 0.8.0-beta.11 (2 January 2027)
 
 - **Этап 4: SHRUB MIDI-профиль — интеграция только через MIDI-каналы, без форка SHRUB.**

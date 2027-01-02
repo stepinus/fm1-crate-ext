@@ -239,6 +239,12 @@ class AssistantToolSet(
     val shrubListen = ShrubListenTool(this)
     val shrubArrangement = ShrubArrangementTool(this)
 
+    // Stage 4 (beta.11): SHRUB MIDI profile (Appendix C CC map, NRPN, PC, transport, seq/drum, macros, clock, listen, arrangement).
+    // Stage 5 (beta.12): LOOM-8 AI v1 (CAPS/APPEND PHRASE/UNDO LAST/TRACK INFO, USB-MIDI, LOOM-8 AI fork).
+    val aiAppend = Fm1AiAppendTool(this)
+    val aiUndo = Fm1AiUndoTool(this)
+    val aiTrackInfo = Fm1AiTrackInfoTool(this)
+
     // Stage 1: wiki manuals (outline/read/search + citation check, no embeddings).
     val manualOutline = Fm1ManualOutlineTool(this)
     val manualRead = Fm1ManualReadTool(this)
@@ -264,6 +270,7 @@ class AssistantToolSet(
         midiLoopGenerate, midiLoopPlay, midiLoopStop,
         samplePackGenerate, kitBuild, generatedLibrary,
         shrubCc, shrubNrpn, shrubProgram, shrubTransport, shrubSeqSelect, shrubDrumPattern, shrubMacro, shrubClock, shrubListen, shrubArrangement,
+        aiAppend, aiUndo, aiTrackInfo,
     )
 
     fun registry(): ToolRegistry = ToolRegistry { for (t in tools) tool(t) }
@@ -290,7 +297,7 @@ class AssistantToolSet(
         if (guard == null && n < maxOps && gated && ToolSafety.wouldMutate(tool, args)) {
             val preApproved = synchronized(lock) { val a = approvedKey == key; if (a) approvedKey = null; a }
             if (!preApproved) {
-                val snap = runCatching { SafetySnapshot(device.snapshot(), device.lcpState(), System.currentTimeMillis()) }.getOrNull()
+                val snap = runCatching { SafetySnapshot(device.snapshot(), device.lcpState(), System.currentTimeMillis(), aiUndo = tool == "fm1_ai_append") }.getOrNull()
                 val card = DestructiveCard(
                     id = "card-$n-$tool", tool = tool, argsJson = args,
                     targets = ToolSafety.targets(tool, args, snap?.snapshot),
@@ -398,6 +405,7 @@ class AssistantToolSet(
             "fm1_lcp_drum_steps", "fm1_lcp_track_steps", "fm1_lcp_project_list",
             "fm1_lcp_param_options",
             "fm1_midi_listen",
+            "fm1_ai_track_info",
         )
         val json = Json { ignoreUnknownKeys = true; encodeDefaults = false; explicitNulls = false }
         fun snapshotJson(s: DeviceSnapshot): String = json.encodeToString(DeviceSnapshot.serializer(), s)

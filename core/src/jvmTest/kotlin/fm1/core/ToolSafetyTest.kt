@@ -101,6 +101,7 @@ class ToolSafetyTest {
             "fm1_midi_record_steps" to """{"trk":0,"confirm":true}""",
             "fm1_kit_build" to """{"name":"GenKit","slot":0,"count":11,"confirm":true}""",
             "shrub_arrangement" to """{"action":"record","bars":4,"confirm":true}""",
+            "fm1_ai_append" to """{"trk":-1,"model":"drumsedge","bars":2,"confirm":true}""",
         )
         assertEquals(ToolSafety.DESTRUCTIVE, mutatingArgs.keys, "the test covers every destructive tool")
         for ((tool, args) in mutatingArgs) {

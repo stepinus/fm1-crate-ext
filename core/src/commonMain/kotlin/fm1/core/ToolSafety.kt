@@ -33,6 +33,8 @@ object ToolSafety {
         "fm1_manual_outline", "fm1_manual_read", "fm1_manual_search",
         // stage 4: SHRUB listen only reads what came in over MIDI IN
         "shrub_listen",
+        // stage 5: AI v1 TRACK INFO/CAPS only reads the device
+        "fm1_ai_track_info",
     )
 
     /** Live MIDI loop playback and local loop generation: no stored FM-1 data changes. */
@@ -43,6 +45,9 @@ object ToolSafety {
         // recording path is `shrub_arrangement action=record` (DESTRUCTIVE, needs confirm=true).
         "shrub_cc", "shrub_nrpn", "shrub_program", "shrub_transport",
         "shrub_seq_select", "shrub_drum_pattern", "shrub_macro", "shrub_clock",
+        // stage 5 (beta.12): UNDO LAST removes only the last AI-appended phrase and restores the
+        // previous pattern length (the inverse of the confirmed APPEND PHRASE).
+        "fm1_ai_undo",
     )
 
     val DESTRUCTIVE: Set<String> = linkedSetOf(
@@ -64,6 +69,8 @@ object ToolSafety {
         "fm1_kit_build",
         // stage 4: recording a SHRUB arrangement into a track (REC CC 9 → notes → REC off) overwrites that track
         "shrub_arrangement",
+        // stage 5: APPEND PHRASE grows a pattern (new steps/len) and changes project data; confirm required
+        "fm1_ai_append",
     )
 
     fun classOf(tool: String): ToolClass = when (tool) {
@@ -100,6 +107,8 @@ object ToolSafety {
             "fm1_lcp_confirm" -> o.bool("yes") == true
             // SHRUB: only recording into a track mutates device data; build/play/export are local/live.
             "shrub_arrangement" -> o.str("action")?.trim()?.lowercase() == "record" && o.bool("confirm") == true
+            // AI v1: confirm=false is a plan (CAPS + TRACK INFO only); confirm=true writes via APPEND PHRASE
+            "fm1_ai_append" -> o.bool("confirm") == true
             else -> true
         }
     }
@@ -143,6 +152,11 @@ object ToolSafety {
                 "SHRUB: запись в выбранную дорожку через REC (CC 9) — нота за нотой, поверх текущего содержимого дорожки",
                 "Прежние ноты дорожки SHRUB не восстанавливаются (откат LCP тут не работает; спасает только сохранённый пресет/проект на SHRUB)",
                 "Требуется REC NOTES = ON на устройстве; дорожка: ${o.str("track")?.takeIf { it.isNotBlank() } ?: "активная"}",
+            )
+            "fm1_ai_append" -> listOf(
+                "Трек " + trkLabel(o.int("trk") ?: -1) + ": в конец паттерна добавляется фраза " + (o.int("bars") ?: 2) + " такта (" + ((o.int("bars") ?: 2) * 16) + " шагов), старые шаги сохраняются",
+                "Источник: " + (o.str("loopId")?.takeIf { it.isNotBlank() }?.let { "луп " + it } ?: (o.str("model") ?: "drumsedge")) + "; события из генератора/лупа (Drums Edge → kit 1..11)",
+                "Длина паттерна увеличивается; запись через AI v1 APPEND PHRASE (USB-MIDI); откат — UNDO LAST (fm1_ai_undo / кнопка «Откатить»)",
             )
             else -> listOf(tool)
         }
@@ -213,11 +227,14 @@ data class SafetySnapshot(
     val snapshot: DeviceSnapshot,
     val lcp: LcpState = LcpState(),
     val takenAt: Long = 0,
+    /** Stage 5: the last destructive call was an AI v1 APPEND PHRASE — «Откатить» runs UNDO LAST. */
+    val aiUndo: Boolean = false,
 ) {
     val lcpAvailable: Boolean get() = lcp.available
 
     fun summary(): String {
         val parts = ArrayList<String>()
+        if (aiUndo) parts += "AI v1: откат через UNDO LAST"
         val t = lcp.transport
         if (t != null) parts += "темп ${t.bpmX10 / 10.0}"
         lcp.scene?.let { parts += "сцена ${it.active + 1}" }
@@ -232,6 +249,11 @@ data class SafetySnapshot(
 
     /** Re-applies the snapshot over LCP; returns a human-readable result. */
     suspend fun restore(device: AssistantDevice): String {
+        if (aiUndo) {
+            val r = AiClient.undo(device)
+            return if (r.ok) "Откат AI выполнен: UNDO LAST — трек T${r.trk + 1}, паттерн P${r.pat + 1}, длина ${r.oldLength} шагов, фраз осталось ${r.phrases}"
+            else "Откат AI не удался: ${r.error ?: AiProtocol.errName(r.status)} (UNDO LAST)"
+        }
         if (!lcp.available) {
             return "Откат недоступен: LCP не был активен при снимке (снимок экрана/firmware сохранён: ${snapshot.firmware} ${snapshot.version.trim()})"
         }

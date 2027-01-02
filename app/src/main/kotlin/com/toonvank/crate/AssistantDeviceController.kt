@@ -1,8 +1,11 @@
 package com.toonvank.crate
 
+import fm1.core.AI_UNAVAILABLE
+import fm1.core.AiProtocol
 import fm1.core.AssistantDevice
 import fm1.core.AssistantEvent
 import fm1.core.BANK_UNAVAILABLE
+import fm1.core.BLE_AI_UNAVAILABLE
 import fm1.core.BLE_BANK_UNAVAILABLE
 import fm1.core.BLE_RESTORE_UNAVAILABLE
 import fm1.core.Bank
@@ -124,6 +127,12 @@ class AssistantDeviceController(
     private var bankBusy = false
     private var bankSessionActive = false
     private val bankGate = BankSessionGate()
+
+    // ---- AI v1 protocol (F0 7D 4C 41; LOOM-8 AI fork only, USB-MIDI) ----
+    private val aiMutex = Mutex()
+    private val aiSync = Any()
+    private class AiWait(val req: Int, val done: CompletableDeferred<AiProtocol.AiReply>)
+    private var aiWait: AiWait? = null
 
     // ---- LOOM-8 backup restore (fm1-base backup.c: host 0x41, device read requests/replies 0x30) ----
     private class RestoreState(val image: ByteArray, val done: CompletableDeferred<RestoreResult>) {
@@ -522,7 +531,15 @@ class AssistantDeviceController(
             lcpStateRef = LcpState()
         }
         dropBank("link lost")
+        dropAi("link lost")
         dropRestore("FM-1 отключён во время restore: ничего не подтверждено")
+    }
+
+    private fun dropAi(error: String) {
+        synchronized(aiSync) {
+            aiWait?.let { w -> w.done.complete(AiProtocol.AiReply(0, emptyList(), timeout = false, error = error)) }
+            aiWait = null
+        }
     }
 
     private fun restoreActive(): Boolean = synchronized(restoreSync) { restoreState != null }
@@ -564,6 +581,39 @@ class AssistantDeviceController(
         if (bankQuiet()) return@withLock false
         l.send(bytes)
         true
+    }
+
+    private fun handleAiReply(frame: ByteArray): Boolean {
+        val ar = AiProtocol.parseReply(frame) ?: return false
+        synchronized(aiSync) {
+            val w = aiWait
+            if (w != null && w.req == ar.req) w.done.complete(ar)
+        }
+        return true
+    }
+
+    override suspend fun aiRequest(frame: ByteArray, timeoutMs: Long): AiProtocol.AiReply {
+        val l = link ?: return AiProtocol.AiReply(0, emptyList(), timeout = false, error = "not connected; call fm1_connect first")
+        if (currentKind == TransportKind.BLE_MIDI)
+            return AiProtocol.AiReply(0, emptyList(), timeout = false, error = BLE_AI_UNAVAILABLE)
+        if (fw == Fm1Firmware.X0X)
+            return AiProtocol.AiReply(0, emptyList(), timeout = false, error = AI_UNAVAILABLE)
+        val req = if (frame.size > 6) frame[6].toInt() and 0x7F else 0
+        return aiMutex.withLock {
+            if (link !== l) return@withLock AiProtocol.AiReply(0, emptyList(), error = "link lost")
+            if (bankQuiet()) return@withLock AiProtocol.AiReply(0, emptyList(), error = "bank session active: AI v1 запрос отложен")
+            val done = CompletableDeferred<AiProtocol.AiReply>()
+            synchronized(aiSync) { aiWait = AiWait(req, done) }
+            val sent = runCatching { sendWire(l, frame) }
+            if (sent.isFailure) {
+                synchronized(aiSync) { if (aiWait?.done === done) aiWait = null }
+                if (sent.exceptionOrNull() is LinkLost) lost(l)
+                return@withLock AiProtocol.AiReply(0, emptyList(), error = "AI send failed: ${sent.exceptionOrNull()?.message}")
+            }
+            val got = withTimeoutOrNull(timeoutMs.coerceAtLeast(1)) { done.await() }
+            synchronized(aiSync) { if (aiWait?.done === done) aiWait = null }
+            got ?: AiProtocol.AiReply(0, emptyList(), timeout = true, error = "AI timeout (req $req, $timeoutMs ms)")
+        }
     }
 
     private fun handleBankReply(frame: ByteArray): Boolean {
@@ -846,6 +896,7 @@ class AssistantDeviceController(
                         handleRestoreFrame(l, frame)
                         continue
                     }
+                    if (handleAiReply(frame)) continue
                     if (handleBankReply(frame)) continue
                     val lcpReply = Lcp.parse(frame)
                     if (lcpReply != null) {

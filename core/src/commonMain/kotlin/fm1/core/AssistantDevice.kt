@@ -171,6 +171,12 @@ const val RESTORE_UNAVAILABLE = "restore .loom8 недоступен: нужен
 const val BLE_RESTORE_UNAVAILABLE = "restore .loom8 недоступен по Bluetooth MIDI — подключите FM-1 по USB"
 /** Honest answer for sample-bank traffic over Bluetooth MIDI (firmware drops 7D 46 4C on BLE). */
 const val BLE_BANK_UNAVAILABLE = "сэмпл-банк недоступен по Bluetooth MIDI — подключите FM-1 по USB"
+/** Honest answer when the firmware does not answer AI v1 CAPS (stock LOOM-8 or an older fork). */
+const val AI_UNAVAILABLE = "AI v1 недоступен: прошивка не ответила на CAPS (нужен LOOM-8 AI fork v0.8.0+ или загруженный AI-форк .fwsc)"
+/** Honest answer for AI v1 over Bluetooth MIDI (the app sends AI v1 only over USB). */
+const val BLE_AI_UNAVAILABLE = "AI v1 работает только по USB-MIDI — подключите FM-1 по USB"
+/** What the assistant should offer when AI v1 CAPS gets no answer: do not hang, fall back explicitly. */
+const val AI_FALLBACK_HINT = "Фолбэк без AI v1: fm1_template_apply (готовый шаблон .loom8, перезапись слота 1) или fm1_midi_loop_play (проиграть луп по raw MIDI, без записи в паттерн) / fm1_midi_record_steps"
 
 /** Result of one sample-bank SysEx request (F0 7D 46 4C cmd ... F7), see [AssistantDevice.bankRequest]. */
 data class BankReply(
@@ -238,6 +244,14 @@ interface AssistantDevice {
      */
     suspend fun bankRequest(cmd: Int, args: IntArray, timeoutMs: Long): BankReply =
         BankReply(ok = false, error = BANK_UNAVAILABLE)
+
+    /**
+     * Sends one AI v1 SysEx frame (`F0 7D 4C 41 ... F7`) over USB-MIDI and waits for a reply frame
+     * with the same request id (`req` byte). The default reports AI as unavailable (stock firmware
+     * or a fake without AI); the call is bounded by [timeoutMs] and never hangs the UI.
+     */
+    suspend fun aiRequest(frame: ByteArray, timeoutMs: Long = 500): AiProtocol.AiReply =
+        AiProtocol.AiReply(msg = 0, body = emptyList(), timeout = true, error = AI_UNAVAILABLE)
 
     /** Marks a bank upload session active; the device suppresses poll traffic and LCP commands meanwhile. */
     suspend fun setBankBusy(busy: Boolean) {}
@@ -307,4 +321,9 @@ class UsbOnlyGuard(private val delegate: AssistantDevice) : AssistantDevice by d
     override suspend fun bankRequest(cmd: Int, args: IntArray, timeoutMs: Long): BankReply =
         if (TransportLcpProfile.usbOnlyTransport(kind)) BankReply(false, error = BLE_BANK_UNAVAILABLE)
         else delegate.bankRequest(cmd, args, timeoutMs)
+
+    override suspend fun aiRequest(frame: ByteArray, timeoutMs: Long): AiProtocol.AiReply =
+        if (TransportLcpProfile.usbOnlyTransport(kind))
+            AiProtocol.AiReply(msg = 0, body = emptyList(), timeout = false, error = BLE_AI_UNAVAILABLE)
+        else delegate.aiRequest(frame, timeoutMs)
 }

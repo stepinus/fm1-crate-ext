@@ -83,6 +83,7 @@ class AssistantToolsTest {
                 "fm1_sample_pack_generate", "fm1_kit_build", "fm1_generated_library",
                 "shrub_cc", "shrub_nrpn", "shrub_program", "shrub_transport", "shrub_seq_select",
                 "shrub_drum_pattern", "shrub_macro", "shrub_clock", "shrub_listen", "shrub_arrangement",
+                "fm1_ai_append", "fm1_ai_undo", "fm1_ai_track_info",
             ),
             set.tools.map { it.name },
         )
