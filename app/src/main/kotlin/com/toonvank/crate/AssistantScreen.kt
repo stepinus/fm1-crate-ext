@@ -68,6 +68,7 @@ fun AssistantScreen(vm: CrateViewModel) {
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(horizontal = 12.dp)) {
         // Top bar
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            IconButton({ vm.openPerform() }) { Icon(Icons.Rounded.Theaters, "Сцена") }
             IconButton({ showHistory = true }) { Icon(Icons.Rounded.History, "Chat history") }
             Column(Modifier.weight(1f)) {
                 Text("Assistant", style = MaterialTheme.typography.titleLarge)

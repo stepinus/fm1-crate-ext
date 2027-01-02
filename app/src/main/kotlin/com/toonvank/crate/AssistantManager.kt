@@ -50,6 +50,7 @@ import fm1.core.DefaultLiveAssistGenerator
 import fm1.core.LiveAssistConfig
 import fm1.core.LiveAssistService
 import fm1.core.LiveAssistStatus
+import fm1.core.PerformModel
 import fm1.core.AiPhraseMapper
 import fm1.core.MidiLoopGenerateRequest
 import fm1.core.MidiLoopJson
@@ -331,9 +332,23 @@ data class AssistantUiState(
     val liveAssistAhead: Int = 2,
     val liveAssistBars: Int = 2,
     val liveAssistPolicy: String = "replace",
+    /** Stage 8 (beta.15): explicit live-assist parameters (manual, persisted; never auto-chosen). */
+    val liveAssistStyle: String = "rock",
+    val liveAssistBpm: Int = 120,
+    val liveAssistHeat: Double = DrumsEdge.DEFAULT_HEAT,
+    val liveAssistFill: Boolean = false,
+    val liveAssistSeed: Long = 0L,
+    /** continuation (default) or variation. */
+    val liveAssistMode: String = LoopMode.CONTINUATION.id,
+    /** Free-text prompt for MidiMus-GPT v2 (empty for Drums Edge). */
+    val liveAssistPrompt: String = "",
+    /** Timestamp of the last successful CLOCK pump while the assist is on (heartbeat «нет CLOCK»). */
+    val liveAssistClockAt: Long = 0L,
     val liveAssistBusy: Boolean = false,
     val liveAssistMessage: String? = null,
     val liveAssistError: String? = null,
+    /** Short result line of a Perform-screen transport/panic action. */
+    val performMessage: String? = null,
 )
 
 /** One pad of the generated pack as shown in the UI (file name inside the Samples inbox). */
@@ -458,11 +473,35 @@ class AssistantManager(
         scope = work,
     ).also { svc ->
         svc.onUpdate = { st ->
-            _state.update { it.copy(liveAssist = st) }
+            // Stage 8: every successful pump proves the CLOCK link is alive; a stalled pump does not
+            // publish, so the Perform heartbeat turns into an honest «нет CLOCK» after 3 s.
+            _state.update { it.copy(liveAssist = st, liveAssistClockAt = if (st.on) System.currentTimeMillis() else 0L) }
+            // FGS notification exists only while the assist is really on (no false notifications).
+            if (st.on) AssistService.show(app, PerformModel.notificationTitle(st), PerformModel.notificationText(st))
+            else AssistService.stop(app)
         }
+        AssistRuntime.onPanic = { panicAll() }
+        AssistRuntime.onStop = { notificationStop() }
     }
 
-    private val _state = MutableStateFlow(AssistantUiState(configured = configured(loadSettings()), bleSaved = ble.savedTarget()))
+    private val _state = MutableStateFlow(AssistantUiState(
+        configured = configured(loadSettings()),
+        bleSaved = ble.savedTarget(),
+        liveAssistTrk = prefs.getInt("live_assist_trk", 0).coerceIn(0, 7),
+        liveAssistModel = prefs.getString("live_assist_model", MidiLoopModels.DRUMS_EDGE)
+            ?.takeIf { it == MidiLoopModels.DRUMS_EDGE || it == MidiLoopModels.MIDIMUS_V2 } ?: MidiLoopModels.DRUMS_EDGE,
+        liveAssistAhead = prefs.getInt("live_assist_ahead", 2).coerceIn(1, AiProtocol.MAX_ASSIST_SLOTS - 1),
+        liveAssistBars = prefs.getInt("live_assist_bars", 2).coerceIn(2, 4),
+        liveAssistPolicy = if (prefs.getString("live_assist_policy", "replace") == "queue") "queue" else "replace",
+        liveAssistStyle = prefs.getString("live_assist_style", "rock") ?: "rock",
+        liveAssistBpm = prefs.getInt("live_assist_bpm", 120).coerceIn(60, 200),
+        liveAssistHeat = (prefs.getFloat("live_assist_heat", DrumsEdge.DEFAULT_HEAT.toFloat())).toDouble().coerceIn(0.1, 2.0),
+        liveAssistFill = prefs.getBoolean("live_assist_fill", false),
+        liveAssistSeed = prefs.getLong("live_assist_seed", 0L),
+        liveAssistMode = LoopMode.parse(prefs.getString("live_assist_mode", LoopMode.CONTINUATION.id) ?: "")
+            ?.takeIf { it == LoopMode.CONTINUATION || it == LoopMode.VARIATION }?.id ?: LoopMode.CONTINUATION.id,
+        liveAssistPrompt = prefs.getString("live_assist_prompt", "") ?: "",
+    ))
     val state: StateFlow<AssistantUiState> = _state.asStateFlow()
     /** Live device snapshot for the UI chip (collected from the controller). */
     val device: StateFlow<DeviceSnapshot> = controller.state
@@ -3394,38 +3433,96 @@ class AssistantManager(
     // ---- Stage 7 (beta.14): live AI-assist of a track (AI v2 ASSIST ON/OFF, FEED PHRASE, CLOCK, STOP, UNDO) ----
 
     fun setLiveAssistTrk(trk: Int) {
-        _state.update { it.copy(liveAssistTrk = trk.coerceIn(0, 7), liveAssistError = null) }
+        val v = trk.coerceIn(0, 7)
+        prefs.edit().putInt("live_assist_trk", v).apply()
+        _state.update { it.copy(liveAssistTrk = v, liveAssistError = null) }
     }
 
     /** Manual model choice for the assist — never automatic. */
     fun setLiveAssistModel(modelId: String) {
         val id = modelId.trim().lowercase().replace("_", "-")
         if (id != MidiLoopModels.DRUMS_EDGE && id != MidiLoopModels.MIDIMUS_V2) return
+        prefs.edit().putString("live_assist_model", id).apply()
         _state.update { it.copy(liveAssistModel = id, liveAssistError = null) }
     }
 
     /** How many phrases are kept staged ahead (1..3) = the buffer of 2..6 bars. */
     fun setLiveAssistAhead(n: Int) {
-        _state.update { it.copy(liveAssistAhead = n.coerceIn(1, AiProtocol.MAX_ASSIST_SLOTS - 1)) }
+        val v = n.coerceIn(1, AiProtocol.MAX_ASSIST_SLOTS - 1)
+        prefs.edit().putInt("live_assist_ahead", v).apply()
+        _state.update { it.copy(liveAssistAhead = v) }
     }
 
     fun setLiveAssistBars(bars: Int) {
-        _state.update { it.copy(liveAssistBars = bars.coerceIn(2, 4)) }
+        val v = bars.coerceIn(2, 4)
+        prefs.edit().putInt("live_assist_bars", v).apply()
+        _state.update { it.copy(liveAssistBars = v) }
     }
 
     fun setLiveAssistPolicy(policy: String) {
-        _state.update { it.copy(liveAssistPolicy = if (policy.equals("queue", true)) "queue" else "replace") }
+        val v = if (policy.equals("queue", true)) "queue" else "replace"
+        prefs.edit().putString("live_assist_policy", v).apply()
+        _state.update { it.copy(liveAssistPolicy = v) }
+    }
+
+    // ---- Stage 8 (beta.15): explicit live-assist parameters in UI (persisted, manual only) ----
+
+    fun setLiveAssistStyle(style: String) {
+        val v = style.trim().ifBlank { "rock" }.take(24)
+        prefs.edit().putString("live_assist_style", v).apply()
+        _state.update { it.copy(liveAssistStyle = v, liveAssistError = null) }
+    }
+
+    fun setLiveAssistBpm(bpm: Int) {
+        val v = bpm.coerceIn(60, 200)
+        prefs.edit().putInt("live_assist_bpm", v).apply()
+        _state.update { it.copy(liveAssistBpm = v, liveAssistError = null) }
+    }
+
+    fun setLiveAssistHeat(heat: Double) {
+        val v = heat.coerceIn(0.1, 2.0)
+        prefs.edit().putFloat("live_assist_heat", v.toFloat()).apply()
+        _state.update { it.copy(liveAssistHeat = v, liveAssistError = null) }
+    }
+
+    fun setLiveAssistFill(fill: Boolean) {
+        prefs.edit().putBoolean("live_assist_fill", fill).apply()
+        _state.update { it.copy(liveAssistFill = fill, liveAssistError = null) }
+    }
+
+    fun setLiveAssistSeed(seed: Long) {
+        val v = seed.coerceAtLeast(0L)
+        prefs.edit().putLong("live_assist_seed", v).apply()
+        _state.update { it.copy(liveAssistSeed = v, liveAssistError = null) }
+    }
+
+    /** Explicit mode: continuation or variation only (no auto choice). */
+    fun setLiveAssistMode(mode: String) {
+        val m = LoopMode.parse(mode)?.takeIf { it == LoopMode.CONTINUATION || it == LoopMode.VARIATION } ?: return
+        prefs.edit().putString("live_assist_mode", m.id).apply()
+        _state.update { it.copy(liveAssistMode = m.id, liveAssistError = null) }
+    }
+
+    fun setLiveAssistPrompt(prompt: String) {
+        val v = prompt.take(300)
+        prefs.edit().putString("live_assist_prompt", v).apply()
+        _state.update { it.copy(liveAssistPrompt = v, liveAssistError = null) }
     }
 
     private fun liveAssistConfig(s: AssistantUiState = _state.value): LiveAssistConfig = LiveAssistConfig(
         trk = s.liveAssistTrk,
         modelId = s.liveAssistModel,
-        mode = LoopMode.CONTINUATION,
+        mode = LoopMode.parse(s.liveAssistMode)?.takeIf { it == LoopMode.CONTINUATION || it == LoopMode.VARIATION }
+            ?: LoopMode.CONTINUATION,
         bars = s.liveAssistBars,
         policy = if (s.liveAssistPolicy == "queue") AiProtocol.POLICY_QUEUE else AiProtocol.POLICY_REPLACE,
         ahead = s.liveAssistAhead,
-        style = "rock",
-        bpm = 120,
+        style = s.liveAssistStyle.ifBlank { "rock" },
+        bpm = s.liveAssistBpm.coerceIn(60, 200),
+        heat = s.liveAssistHeat.coerceIn(0.1, 2.0),
+        fill = s.liveAssistFill,
+        seed = s.liveAssistSeed.coerceAtLeast(0L),
+        prompt = s.liveAssistPrompt,
     )
 
     /** Chat-equivalent of «включи live-assist на дорожке N»: AI v2 ASSIST ON + первые фразы вперёд. */
@@ -3508,6 +3605,87 @@ class AssistantManager(
                     liveAssistError = if (r != null && r.ok) null else (r?.error ?: "UNDO не выполнен"),
                 )
             }
+        }
+    }
+
+    // ---- Stage 8 (beta.15, experimental): Perform-screen commands, panic, notification STOP ----
+
+    /** Sends CC 120 (all sound off) and CC 123 (all notes off) on every channel. */
+    private suspend fun allNotesOffNow(): Int {
+        var sent = 0
+        for (ch in PerformModel.panicChannels()) for (cc in PerformModel.panicCcs()) {
+            val r = runCatching { deviceFacade.midiCc(ch, cc, 0) }.getOrNull()
+            if (r?.ok == true) sent++
+        }
+        return sent
+    }
+
+    /**
+     * Паника: soft STOP assist → release the loop's sounding notes → note-off all (CC 123/120).
+     * The FM-1 keeps the last valid phrase; the phone says exactly what happened.
+     */
+    fun panicAll() {
+        _state.update { it.copy(liveAssistBusy = true, liveAssistError = null, performMessage = "Паника…") }
+        work.launch {
+            val errors = ArrayList<String>()
+            // 1. soft STOP of the assist (the device keeps the phrase it already has)
+            if (_state.value.liveAssist.on) {
+                val r = runCatching { liveAssist.stop() }.getOrElse { fm1.core.LiveAssistResult(false, error = it.message ?: "STOP") }
+                if (!r.ok) errors += (r.error ?: "STOP не подтверждён")
+            }
+            // 2. release the loop's sounding notes on the phone side
+            runCatching { midiLoopSendJob?.cancel() }
+            midiLoopSendJob = null
+            runCatching { midiLoopSendSeq?.releaseSounding() }
+            stopMidiLoopPreview()
+            // 3. all notes off / all sound off on every channel
+            val sent = allNotesOffNow()
+            _state.update {
+                it.copy(
+                    liveAssistBusy = false,
+                    midiLoopSending = false,
+                    performMessage = PerformModel.PANIC_SUMMARY + " (CC 123/120: $sent)",
+                    liveAssistMessage = it.liveAssistMessage,
+                    liveAssistError = if (errors.isEmpty()) null else errors.joinToString("; ").take(200),
+                )
+            }
+        }
+    }
+
+    /** Notification / chat-safe STOP: soft STOP of the assist plus all-notes-off (no false state). */
+    fun notificationStop() {
+        _state.update { it.copy(liveAssistBusy = true, liveAssistError = null, performMessage = "STOP из уведомления…") }
+        work.launch {
+            val errors = ArrayList<String>()
+            if (_state.value.liveAssist.on) {
+                val r = runCatching { liveAssist.stop() }.getOrElse { fm1.core.LiveAssistResult(false, error = it.message ?: "STOP") }
+                if (!r.ok) errors += (r.error ?: "STOP не подтверждён")
+            }
+            val sent = allNotesOffNow()
+            AssistService.stop(app)
+            _state.update {
+                it.copy(
+                    liveAssistBusy = false,
+                    performMessage = "STOP: assist остановлен, note-off all отправлен (CC 123/120: $sent); дорожка на последней фразе",
+                    liveAssistError = if (errors.isEmpty()) null else errors.joinToString("; ").take(200),
+                )
+            }
+        }
+    }
+
+    fun performFmPlay() {
+        _state.update { it.copy(performMessage = "FM-1 PLAY…") }
+        work.launch {
+            val ok = runCatching { deviceFacade.play() }.getOrDefault(false)
+            _state.update { it.copy(performMessage = if (ok) "FM-1 PLAY отправлен" else "FM-1 не принял PLAY (нет связи?)") }
+        }
+    }
+
+    fun performFmStop() {
+        _state.update { it.copy(performMessage = "FM-1 STOP…") }
+        work.launch {
+            val ok = runCatching { deviceFacade.stop() }.getOrDefault(false)
+            _state.update { it.copy(performMessage = if (ok) "FM-1 STOP отправлен" else "FM-1 не принял STOP (нет связи?)") }
         }
     }
 
@@ -3842,9 +4020,12 @@ class AssistantManager(
         runCatching { magentaEngine.close() }
         runCatching { tinyAudioEngine.close() }
         // Stage 7: freeze the live assist with the app; the FM-1 keeps the last valid phrase.
+        AssistRuntime.onStop = null
+        AssistRuntime.onPanic = null
         if (runCatching { liveAssist.status.on }.getOrDefault(false)) {
             CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { runCatching { liveAssist.stop() } }
         }
+        AssistService.stop(app)
         // Cleanup on a fresh scope so the disconnect is not cancelled with `work`.
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { runCatching { controller.disconnect() } }
         work.cancel()

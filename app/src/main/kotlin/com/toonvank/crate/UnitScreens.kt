@@ -139,6 +139,7 @@ private fun MyFm1Home(vm: CrateViewModel) {
         }
 
         Section("Разделы")
+        Action(Icons.Rounded.Theaters, "Сцена", "Live-assist: большие тайлы · STOP и паника · экран не гаснет") { vm.openPerform() }
         Action(Icons.Rounded.GraphicEq, "Сэмплы", "Банк LOOM-8 · staged inbox · лаборатория") { vm.myFm1Section = MyFm1Section.SAMPLES }
         Action(Icons.Rounded.Cast, "Режимы взаимодействия", "Подключение USB/BLE · зеркало экрана · ассистент") { vm.myFm1Section = MyFm1Section.MODES }
         Action(Icons.Rounded.Backup, "Бэкапы", if (vm.backups.isEmpty()) "Снимки прошивки · GitHub Gist · локальный JSON" else "${vm.backups.size} на телефоне · GitHub Gist · JSON") { vm.myFm1Section = MyFm1Section.BACKUPS }
@@ -238,6 +239,13 @@ private fun MyFm1Modes(vm: CrateViewModel) {
             }
             else -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                 DeviceChip(vm, st.device)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Автоподключение по USB", style = MaterialTheme.typography.titleSmall)
+                        Text("Когда FM-1 подключён кабелем и пришёл USB attach — подключиться автоматически (по умолчанию выкл).", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = vm.autoReconnectUsb, onCheckedChange = { vm.updateAutoReconnectUsb(it) })
+                }
                 BleMidiSection(vm, st)
                 // Stage 4: SHRUB is an explicit MIDI profile — chosen here or by the port name that
                 // announces itself as SHRUB. A LOOM-8 is never switched to SHRUB automatically.

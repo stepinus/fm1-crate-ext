@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -33,10 +34,11 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 object Notifications {
-    const val INSTALL = "install"; const val UPDATES = "updates"; const val PACK = "pack"
+    const val INSTALL = "install"; const val UPDATES = "updates"; const val PACK = "pack"; const val ASSIST = "assist"
     fun channels(c: Context) = c.getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(
         NotificationChannel(INSTALL, "fm1-assistant: installing firmware", NotificationManager.IMPORTANCE_LOW),
         NotificationChannel(PACK, "fm1-assistant: sample pack generation", NotificationManager.IMPORTANCE_LOW),
+        NotificationChannel(ASSIST, "fm1-assistant: live-assist session", NotificationManager.IMPORTANCE_LOW),
         NotificationChannel(UPDATES, "fm1-assistant: new versions", NotificationManager.IMPORTANCE_DEFAULT)))
     private fun open(c: Context) = PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
     fun build(c: Context, channel: String, title: String, text: String) = Notification.Builder(c, channel).setSmallIcon(R.drawable.ic_stat)
@@ -84,6 +86,88 @@ class PackService : Service() {
         fun finish(c: Context, text: String) {
             runCatching { c.stopService(Intent(c, PackService::class.java)) }
             Notifications.show(c, ID, Notifications.build(c, Notifications.PACK, "fm1-assistant · генерация пака", text).setAutoCancel(true).build())
+        }
+    }
+}
+
+/**
+ * Stage 8 (beta.15, experimental): foreground service for an active live-assist session.
+ * Notification: «Live-assist: T2 · такт 17 · буфер 2» with STOP (soft STOP + all-notes-off) and
+ * ПАНИКА (all-notes-off + soft STOP + the last valid phrase stays on the FM-1).
+ * START_NOT_STICKY: after a process kill nothing is restarted; the FM-1 keeps its last phrase.
+ */
+class AssistService : Service() {
+    override fun onBind(intent: Intent?) = null
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Live-assist включён"
+        val text = intent?.getStringExtra(EXTRA_TEXT) ?: ""
+        lastKey = title to text
+        val n = notification(this, title, text)
+        if (Build.VERSION.SDK_INT >= 34) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(ID, n)
+        return START_NOT_STICKY
+    }
+    companion object {
+        const val ID = 9
+        const val ACTION_STOP = "com.toonvank.crate.action.ASSIST_STOP"
+        const val ACTION_PANIC = "com.toonvank.crate.action.ASSIST_PANIC"
+        private const val EXTRA_TITLE = "title"
+        private const val EXTRA_TEXT = "text"
+        @Volatile private var running = false
+        @Volatile private var lastKey: Pair<String, String>? = null
+
+        private fun action(c: Context, title: String, req: Int, action: String) =
+            Notification.Action.Builder(null, title, PendingIntent.getBroadcast(
+                c, req, Intent(c, AssistActionReceiver::class.java).setAction(action),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )).build()
+
+        private fun notification(c: Context, title: String, text: String) =
+            Notifications.build(c, Notifications.ASSIST, title, text)
+                .setOngoing(true).setOnlyAlertOnce(true)
+                .setCategory(Notification.CATEGORY_SERVICE)
+                .addAction(action(c, "STOP", 1, ACTION_STOP))
+                .addAction(action(c, "ПАНИКА", 2, ACTION_PANIC))
+                .build()
+
+        /** Starts the FGS for an active assist session (never called when the assist is off). */
+        fun show(c: Context, title: String, text: String) {
+            val key = title to text
+            if (running && lastKey == key) return
+            lastKey = key
+            if (!running) {
+                running = true
+                runCatching { c.startForegroundService(Intent(c, AssistService::class.java).putExtra(EXTRA_TITLE, title).putExtra(EXTRA_TEXT, text)) }
+            } else {
+                Notifications.show(c, ID, notification(c, title, text))
+            }
+        }
+
+        /** Stops the FGS and removes its notification; safe to call when it was never started. */
+        fun stop(c: Context) {
+            if (!running && lastKey == null) return
+            running = false
+            lastKey = null
+            runCatching { c.stopService(Intent(c, AssistService::class.java)) }
+            runCatching { c.getSystemService(NotificationManager::class.java).cancel(ID) }
+        }
+    }
+}
+
+/** Callbacks into the live [AssistantManager] registered while it is alive (same process as the FGS). */
+object AssistRuntime {
+    @Volatile var onStop: (() -> Unit)? = null
+    @Volatile var onPanic: (() -> Unit)? = null
+}
+
+/** Notification action handler: STOP (soft STOP + all notes off) and ПАНИКА. */
+class AssistActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        when (intent.action) {
+            AssistService.ACTION_STOP -> {
+                val cb = AssistRuntime.onStop
+                if (cb != null) cb() else AssistService.stop(context)
+            }
+            AssistService.ACTION_PANIC -> AssistRuntime.onPanic?.invoke()
         }
     }
 }

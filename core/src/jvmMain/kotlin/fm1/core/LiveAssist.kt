@@ -45,6 +45,8 @@ data class LiveAssistConfig(
     val bpm: Int = 120,
     val heat: Double = DrumsEdge.DEFAULT_HEAT,
     val fill: Boolean = false,
+    /** Optional free-text prompt for MidiMus-GPT v2 (ignored by Drums Edge). */
+    val prompt: String = "",
     /** «Не повторяться»: how many recent phrase fingerprints are avoided (window N). */
     val avoidRepeat: Int = 4,
     val maxEventsPerPhrase: Int = AiProtocol.MAX_ASSIST_EVENTS,
@@ -109,6 +111,7 @@ class DefaultLiveAssistGenerator(
             fill = cfg.fill,
             style = cfg.style,
             bpm = cfg.bpm,
+            prompt = cfg.prompt,
         )
         if (!out.ok) return null
         val loop = out.loop ?: return null
@@ -257,12 +260,14 @@ class LiveAssistSession(
             LoopContext.fromPhrase(ph, trk).copy(
                 source = "live", track = trk, style = config.style.ifBlank { "rock" },
                 drums = ph.drum, bpm = if (ph.tempo in 40..240) ph.tempo else config.bpm,
+                prompt = config.prompt.ifBlank { "" },
             )
         } else {
             LoopContext(
                 bpm = config.bpm, bars = config.barsClamped, steps = config.barsClamped * 16,
                 channel = trk, drums = true, style = config.style.ifBlank { "rock" },
                 source = "live", track = trk, modelId = config.modelId,
+                prompt = config.prompt,
             )
         }
         source = src

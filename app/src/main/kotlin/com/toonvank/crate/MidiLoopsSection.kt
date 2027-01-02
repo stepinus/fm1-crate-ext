@@ -5,6 +5,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,6 +42,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import fm1.core.DrumsEdge
 import fm1.core.MidiLoop
 import fm1.core.MidiLoopCatalog
 import fm1.core.LoopMode
@@ -569,6 +572,46 @@ private fun Stage7LiveAssistPanel(vm: CrateViewModel) {
             label = { Text("QUEUE", style = MaterialTheme.typography.labelSmall) },
         )
     }
+
+    // Stage 8 (beta.15): explicit live-assist parameters (no auto choice; persisted; the model stays manual)
+    var seedText by remember { mutableStateOf(st.liveAssistSeed.toString()) }
+    var promptText by remember { mutableStateOf(st.liveAssistPrompt) }
+    Text("Параметры фраз (как у лупов; сохраняются, модель — только вручную)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (style in DrumsEdge.STYLES) {
+            FilterChip(
+                selected = st.liveAssistStyle == style,
+                onClick = { mgr.setLiveAssistStyle(style) },
+                enabled = !on && !busy,
+                label = { Text(style, style = MaterialTheme.typography.labelSmall) },
+            )
+        }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        for (m in listOf(LoopMode.CONTINUATION, LoopMode.VARIATION)) {
+            FilterChip(
+                selected = st.liveAssistMode == m.id,
+                onClick = { mgr.setLiveAssistMode(m.id) },
+                enabled = !on && !busy,
+                label = { Text(m.title, style = MaterialTheme.typography.labelSmall) },
+            )
+        }
+        FilterChip(
+            selected = st.liveAssistFill,
+            onClick = { mgr.setLiveAssistFill(!st.liveAssistFill) },
+            enabled = !on && !busy,
+            label = { Text(if (st.liveAssistFill) "Fill: да" else "Fill: нет", style = MaterialTheme.typography.labelSmall) },
+        )
+    }
+    Text("BPM: ${st.liveAssistBpm}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Slider(value = st.liveAssistBpm.toFloat(), onValueChange = { mgr.setLiveAssistBpm(it.toInt()) }, valueRange = 60f..200f, enabled = !on && !busy)
+    Text("Heat: ${"%.2f".format(st.liveAssistHeat)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Slider(value = st.liveAssistHeat.toFloat(), onValueChange = { mgr.setLiveAssistHeat(it.toDouble()) }, valueRange = 0.1f..2f, enabled = !on && !busy)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(seedText, { v -> seedText = v.filter { it.isDigit() }.take(12); seedText.toLongOrNull()?.let { mgr.setLiveAssistSeed(it) } }, label = { Text("Seed") }, singleLine = true, enabled = !on && !busy, modifier = Modifier.weight(1f))
+        OutlinedButton(onClick = { seedText = "0"; mgr.setLiveAssistSeed(0L) }, enabled = !on && !busy) { Text("0", style = MaterialTheme.typography.labelSmall) }
+    }
+    OutlinedTextField(promptText, { v -> promptText = v.take(300); mgr.setLiveAssistPrompt(promptText) }, label = { Text("Промпт для MidiMus (пусто = без промпта)") }, enabled = !on && !busy, modifier = Modifier.fillMaxWidth())
 
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
         if (!on) {

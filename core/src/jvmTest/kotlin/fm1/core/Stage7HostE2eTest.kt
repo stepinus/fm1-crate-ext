@@ -104,4 +104,81 @@ class Stage7HostE2eTest {
             runCatching { dev.closeAndLog() }
         }
     }
+
+    /**
+     * Stage 8 (beta.15, experimental): the Perform-screen command set driven through the same pure
+     * [PerformModel] the UI renders — ASSIST (plan -> confirm), STOP, ПАНИКА (soft STOP + CC 123/120
+     * all notes off, the last valid phrase stays), FM-1 PLAY/STOP — against the real host firmware.
+     */
+    @Test
+    fun performScreenCommandsWorkAgainstHostFirmware() = runBlocking {
+        val bin = binary() ?: return@runBlocking
+        val dir = File(outDir(), "perform-${System.currentTimeMillis()}").apply { mkdirs() }
+        val dev = HostEmuAssistantDevice(bin, dir)
+        try {
+            val snap = dev.connect()
+            assertTrue(snap.connected && snap.lcp, "host emulator connected: $snap")
+            val set = AssistantToolSet(dev, gated = true, maxOps = 400)
+
+            val idle = LiveAssistStatus()
+            val tiles0 = PerformModel.tiles(idle, connected = true, loopSending = false, hasLoop = false, busy = false)
+            val assist = tiles0.first { it.action == PerformAction.ASSIST }
+            assertEquals("ASSIST ▶", assist.label)
+            assertTrue(assist.enabled, "ASSIST is enabled while the assist is off")
+            assertFalse(tiles0.first { it.action == PerformAction.STOP }.enabled, "STOP is off while the assist is off")
+            assertEquals("Играть луп", tiles0.first { it.action == PerformAction.LOOP_TOGGLE }.label)
+
+            // FM-1 PLAY tile → dev.play(), then ASSIST tile → plan → confirm (the card the screen shows).
+            assertTrue(dev.play(), "FM-1 PLAY works")
+            val plan = obj(set.aiAssist.execute(Fm1AiAssistArgs(action = "start", trk = 1, model = "drumsedge", bars = 2, ahead = 2, confirm = false)))
+            assertTrue(plan["plan"]!!.jsonPrimitive.boolean, plan.toString())
+            val held = set.aiAssist.execute(Fm1AiAssistArgs(action = "start", trk = 1, model = "drumsedge", bars = 2, ahead = 2, confirm = true))
+            assertTrue(held.contains("\"confirm_required\":true"), "ASSIST stays behind the confirm card: $held")
+            val run = obj(set.confirmPending())
+            val live0 = run["live_assist"]!!.jsonObject
+            assertTrue(run["ok"]!!.jsonPrimitive.boolean && live0["on"]!!.jsonPrimitive.boolean, run.toString())
+            assertEquals(1, live0["trk"]!!.jsonPrimitive.int, "Perform selected T2 (trk 1): $run")
+            report("perform_start", live0.toString())
+
+            // Let the firmware apply a phrase so STOP leaves a valid phrase on the track.
+            var st: JsonObject = live0
+            val deadline = System.currentTimeMillis() + 30_000
+            while (System.currentTimeMillis() < deadline) {
+                delay(500)
+                st = obj(set.aiAssist.execute(Fm1AiAssistArgs(action = "status")))["live_assist"]!!.jsonObject
+                if (st["applied"]!!.jsonPrimitive.int >= 1) break
+            }
+            assertTrue(st["applied"]!!.jsonPrimitive.int >= 1, "phrase applied before the panic/stop: $st")
+            val onTiles = PerformModel.tiles(LiveAssistStatus(on = true, trk = 1, staged = 1), connected = true, loopSending = false, hasLoop = false, busy = false)
+            assertEquals("ASSIST ■", onTiles.first { it.action == PerformAction.ASSIST }.label)
+            assertTrue(onTiles.first { it.action == PerformAction.STOP }.enabled)
+            assertTrue(onTiles.first { it.action == PerformAction.PANIC }.enabled && onTiles.first { it.action == PerformAction.PANIC }.danger)
+
+            // ПАНИКА: soft STOP of the assist + all notes off on all channels (same CCs as panicAll).
+            val stopped = obj(set.aiAssist.execute(Fm1AiAssistArgs(action = "stop")))
+            assertFalse(stopped["live_assist"]!!.jsonObject["on"]!!.jsonPrimitive.boolean, stopped.toString())
+            var ccOk = 0
+            for (ch in PerformModel.panicChannels()) for (cc in PerformModel.panicCcs()) {
+                val r = dev.midiCc(ch, cc, 0)
+                if (r.ok) ccOk++
+            }
+            assertEquals(32, ccOk, "CC 123/120 sent on 16 channels")
+            val info = obj(set.aiTrackInfo.execute(Fm1AiTrackInfoArgs(trk = 1)))
+            assertTrue(info["ok"]!!.jsonPrimitive.boolean, info.toString())
+            assertTrue(info["length"]!!.jsonPrimitive.int >= 32, "last valid phrase stays after panic: $info")
+            val statusAfter = obj(set.aiAssist.execute(Fm1AiAssistArgs(action = "status")))["live_assist"]!!.jsonObject
+            assertFalse(statusAfter["on"]!!.jsonPrimitive.boolean, statusAfter.toString())
+            assertTrue(PerformModel.segments(statusAfterToVisual(trk = 1, on = false)).all { it == PerformSegment.EMPTY }, "segments go empty after stop")
+
+            // FM-1 STOP tile → dev.stop(); the transport stops, nothing hangs.
+            assertTrue(dev.stop(), "FM-1 STOP works")
+            report("perform_panic", "cc=$ccOk length=${info["length"]} status=$statusAfter")
+        } finally {
+            runCatching { dev.stop() }
+            runCatching { dev.disconnect() }
+            runCatching { dev.closeAndLog() }
+        }
+    }
+
+    private fun statusAfterToVisual(trk: Int, on: Boolean) = LiveAssistStatus(on = on, trk = trk)
 }

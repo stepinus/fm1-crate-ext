@@ -59,6 +59,8 @@ sealed interface Screen {
     data class Preview(val title: String, val sha: String, val id: String?) : Screen
     data class Tutor(val id: String) : Screen
     data object Dig : Screen
+    /** Stage 8 (beta.15, experimental): full-screen «Сцена» (Perform). */
+    data object Perform : Screen
 }
 
 const val SOURCES_OFF = "sources_off"
@@ -1316,6 +1318,29 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     val stack = mutableStateListOf<Screen>()
     fun open(s: Screen) { if (stack.lastOrNull() != s) stack.add(s) }
     fun back() { stack.removeLastOrNull() }
+    /** Opens the Perform screen from My FM1 (or from the Assistant); Back always returns to My FM1. */
+    fun openPerform() {
+        stack.clear()
+        tab = Tab.MY_FM1
+        myFm1Section = MyFm1Section.HOME
+        open(Screen.Perform)
+    }
+    /** Stage 8: keep the screen on in Perform (pref, default on) — persisted. */
+    var performKeepScreenOn by mutableStateOf(prefs.getBoolean(fm1.core.PerformModel.KEEP_SCREEN_PREF, true)); private set
+    fun updatePerformKeepScreenOn(on: Boolean) {
+        performKeepScreenOn = on
+        prefs.edit().putBoolean(fm1.core.PerformModel.KEEP_SCREEN_PREF, on).apply()
+    }
+    /** Stage 8: opt-in auto-reconnect on USB attach (default off, manual connect stays the default). */
+    var autoReconnectUsb by mutableStateOf(prefs.getBoolean(fm1.core.PerformModel.AUTO_RECONNECT_USB_PREF, false)); private set
+    fun updateAutoReconnectUsb(on: Boolean) {
+        autoReconnectUsb = on
+        prefs.edit().putBoolean(fm1.core.PerformModel.AUTO_RECONNECT_USB_PREF, on).apply()
+    }
+    /** Called from MainActivity on USB_DEVICE_ATTACHED; reconnects only when the user opted in. */
+    fun onUsbAttached() {
+        if (autoReconnectUsb) runCatching { assistant.connectDevice() }
+    }
     /** Switches to a tab from anywhere (a card, a hint) and closes whatever was open over it. */
     fun goTab(t: Tab) { stack.clear(); tab = t }
     /** Opens the Assistant tab with a given section reset to its top. */

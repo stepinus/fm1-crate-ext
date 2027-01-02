@@ -38,3 +38,13 @@ A real-time advisor while the user plays the physical FM-1 themselves.
 - A **human plays on a physical FM-1** while the **agent plays on the emulator**
   or drives a **separate, linked FM-1**.
 - Both sides stay synchronized for a collaborative / duet performance.
+
+## Experimental: экран «Сцена» (v0.8.0-beta.15-experimental, 2 января 2027)
+
+Первый экспериментальный релиз после роадмапа — приложение/ядро, без прошивки и протокола:
+`PerformScreen` (крупные тайлы, 4 сегмента буфера, статус, ландшафт, immersion, haptics,
+keep-screen-on), FGS `AssistService` с уведомлением и STOP/ПАНИКА (только при активном
+live-assist), паника (мягкий STOP + CC 123/120, последняя валидная фраза остаётся), честный
+статус при обрыве/«нет CLOCK», opt-in USB auto-reconnect, параметры live-assist в UI
+(style/heat/fill/BPM/seed/режим/промпт). Не входит: пресеты сцен (ТОП-2 отчёта), BLE-backoff,
+проверка на физическом FM-1/S23.

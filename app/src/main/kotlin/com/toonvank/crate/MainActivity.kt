@@ -34,7 +34,11 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) shared(intent)
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); shared(intent) }
-    private fun shared(i: Intent?) { if (i?.action == Intent.ACTION_SEND) i.getStringExtra(Intent.EXTRA_TEXT)?.let { vm.receive(it.take(100_000)) } }
+    private fun shared(i: Intent?) { when (i?.action) {
+        Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT)?.let { vm.receive(it.take(100_000)) }
+        // Stage 8: opt-in USB auto-reconnect on the attach intent already declared in the manifest.
+        android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED -> vm.onUsbAttached()
+    } }
 }
 
 private val Tab.icon: ImageVector
@@ -97,6 +101,7 @@ fun Root(vm: CrateViewModel) {
                 is Screen.Preview -> PreviewScreen(vm, s)
                 is Screen.Tutor -> if (TUTOR_ENABLED) { TutorScreen(vm, s.id) }
                 Screen.Dig -> DigScreen(vm)
+                Screen.Perform -> PerformScreen(vm)
             }
         }
         Box(Modifier.fillMaxSize().navigationBarsPadding(), Alignment.BottomCenter) { SnackbarHost(snack) }
