@@ -113,6 +113,23 @@ class ManualStoreTest {
         assertTrue(noUrl.remoteError != null && noUrl.library.docs.size == 3)
     }
 
+    /** Opt-in (FM1_MANUALS_LIVE=1): the real remote URL (fork `dev` raw) answers and validates. */
+    @Test fun liveRemoteIndexLoadsOverHttps() {
+        if (System.getenv("FM1_MANUALS_LIVE") != "1") return
+        val cacheDir = tmpDir()
+        val loaded = ManualStore(cacheDir, bundled = { bundled() }).load(online = true)
+        assertNull(loaded.remoteError, "remote manuals reachable: ${loaded.remoteError}")
+        for (id in listOf("loom8", "shrub", "fm1")) {
+            assertEquals(ManualStore.Source.REMOTE, loaded.statuses.first { it.manualId == id }.source, "$id comes from the server")
+        }
+        assertEquals("0.46", loaded.library.resolve("loom8")!!.version)
+        assertEquals("midi", loaded.library.resolve("loom8")!!.section("tempo")?.id, "aliases survive the remote copy")
+        assertTrue(File(cacheDir, "loom8.md").isFile && File(cacheDir, ManualStore.INDEX_NAME).isFile)
+        // Second run offline serves the cached remote copy.
+        val offline = ManualStore(cacheDir, bundled = { bundled() }, fetch = { error("no network") }).load(online = false)
+        assertEquals(ManualStore.Source.CACHE, offline.statuses.first { it.manualId == "loom8" }.source)
+    }
+
     @Test fun cachedManualCanBeNewerEvenWithoutNetwork() {
         val cacheDir = tmpDir()
         val good = urls(indexJson(Triple("loom8", "loom8.md", "0.48")), mapOf("loom8.md" to manualMd("loom8", "LOOM-8 guide", "0.48", "Cached 0.48.")))
