@@ -791,6 +791,19 @@ fun SamplesScreen(vm: CrateViewModel, embedded: Boolean = false) {
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
             )
         }
+        if (st.packBusy || st.packPaused) {
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val pad = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                if (st.packBusy && !st.packPaused) {
+                    OutlinedButton(onClick = { vm.assistant.pausePack() }, contentPadding = pad) { Text("Пауза", style = MaterialTheme.typography.labelSmall) }
+                } else {
+                    Button(onClick = { vm.assistant.resumePack() }, contentPadding = pad) {
+                        Text("Продолжить (${st.packDone} из ${st.packTotal})", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                OutlinedButton(onClick = { vm.assistant.cancelPack() }, contentPadding = pad) { Text("Отмена", style = MaterialTheme.typography.labelSmall) }
+            }
+        }
         st.packMessage?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp)) }
         st.packError?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 2.dp)) }
 
@@ -834,6 +847,53 @@ fun SamplesScreen(vm: CrateViewModel, embedded: Boolean = false) {
                     IconButton({ vm.assistant.movePackPad(i, +1) }, Modifier.size(28.dp), enabled = i < st.packPads.lastIndex) { Icon(Icons.Rounded.ArrowDownward, "Вниз", Modifier.size(16.dp)) }
                     IconButton({ vm.assistant.removePackPad(i) }, Modifier.size(28.dp), enabled = !st.packBusy) { Icon(Icons.Rounded.Close, "Убрать из пака", Modifier.size(16.dp)) }
                 }
+                // Stage 3D: loop/slices editor for a generated pad (library-backed).
+                if (p.padId != null) {
+                    val libPad = st.libraryPads.firstOrNull { it.id == p.padId }
+                    Row(Modifier.fillMaxWidth().padding(start = 22.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = { vm.assistant.packEditToggle(p.padId) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            enabled = libPad != null,
+                        ) { Text(if (st.packEditPadId == p.padId) "Скрыть loop/slices" else "Loop/slices", style = MaterialTheme.typography.labelSmall) }
+                        if (libPad != null) {
+                            val meta = buildString {
+                                append(if (libPad.loop != null) "loop ${libPad.loopStart}..${libPad.loopEnd}" else "loop нет")
+                                if (libPad.slices.size >= 2) append(" · слайсов ${libPad.slices.size - 1}")
+                            }
+                            Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        }
+                    }
+                    if (libPad != null && st.packEditPadId == p.padId) {
+                        PackPadEditor(pad = libPad, playing = st.packSlicePlaying, assistant = vm.assistant)
+                    }
+                }
+            }
+        }
+
+        // ---- Stage 3E: local library of generated pads/kits (JSON + WAV, survives restarts) ----
+        if (st.libraryPads.isNotEmpty() || st.libraryKits.isNotEmpty()) {
+            Text(
+                "Библиотека: ${st.libraryPads.size} падов, ${st.libraryKits.size} китов",
+                style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp),
+            )
+            Text(
+                "Пады с моделью, seed, loop и слайсами сохраняются в filesDir/generated — переживают перезапуск.",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (st.libraryPads.isNotEmpty()) {
+                OutlinedButton(
+                    onClick = { vm.assistant.packFromLibrary(16) },
+                    enabled = !st.packBusy,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    modifier = Modifier.padding(top = 4.dp),
+                ) { Text("В пак из библиотеки (последние 16)", style = MaterialTheme.typography.labelSmall) }
+            }
+            for (k in st.libraryKits.takeLast(5).reversed()) {
+                Text(
+                    "· ${k.summary()}", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 
@@ -856,6 +916,13 @@ fun SamplesScreen(vm: CrateViewModel, embedded: Boolean = false) {
                     )
                 }
             }
+        }
+        // Stage 3B: explicit diff before commit (what the chosen policy will do to the draft).
+        vm.assistant.packDiffText()?.let { diff ->
+            Text(
+                diff, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
+            )
         }
         Button(
             onClick = {
@@ -1037,6 +1104,20 @@ fun SamplesScreen(vm: CrateViewModel, embedded: Boolean = false) {
                         modifier = Modifier.padding(top = 4.dp),
                     )
                 }
+                // Stage 3A: «Сгенерировать кит» — 11 tinygroove pads → draft → 11 keys → KIT_PUT.
+                var kitSeedText by remember { mutableStateOf("1") }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = kitSeedText, onValueChange = { kitSeedText = it.filter { c -> c.isDigit() || c == '-' }.take(9) },
+                        modifier = Modifier.width(110.dp), singleLine = true, label = { Text("seed") },
+                    )
+                    OutlinedButton(
+                        onClick = { vm.assistant.generateKit(kitSeedText.toLongOrNull() ?: 1L) },
+                        enabled = !st.packBusy && !st.kitBusy && st.draft != null,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    ) { Text("Сгенерировать кит (11 падов)", style = MaterialTheme.typography.labelSmall) }
+                }
+                st.kitPipelineMessage?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
                 Button(
                     onClick = { vm.assistant.kitSave() },
                     enabled = caps.canWriteKit && !st.kitBusy && st.kitBase != null && !(st.bankUpload?.active ?: false),

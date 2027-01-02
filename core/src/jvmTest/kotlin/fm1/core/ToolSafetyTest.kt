@@ -99,6 +99,7 @@ class ToolSafetyTest {
             "fm1_lcp_menu_action" to """{"rowName":"SAVE TO","delta":0,"opt":-1}""",
             "fm1_lcp_confirm" to """{"yes":true}""",
             "fm1_midi_record_steps" to """{"trk":0,"confirm":true}""",
+            "fm1_kit_build" to """{"name":"GenKit","slot":0,"count":11,"confirm":true}""",
         )
         assertEquals(ToolSafety.DESTRUCTIVE, mutatingArgs.keys, "the test covers every destructive tool")
         for ((tool, args) in mutatingArgs) {

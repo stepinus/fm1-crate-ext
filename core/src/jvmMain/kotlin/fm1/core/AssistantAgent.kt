@@ -79,6 +79,11 @@ object AssistantAgent {
             "в облачную аудио-модель RouterAI (поле Settings → Assistant → «Аудио модель», например google/gemini-2.5-flash; пустое поле = ошибка до сети). " +
             "Звук уходит в RouterAI только по просьбе пользователя или в цикле self-review по мануалу; реальный FM-1 по USB звук не передаёт — " +
             "запись берётся из Recordings превью эмулятора или из review (WAV импортирует пользователь). " +
+            "Он-девайс сэмплы и киты (пайплайн этапа 3): fm1_sample_pack_generate генерирует пак до 32 сэмплов (tinygroove драм-пэды или TinyAudio-MF текстуры) " +
+            "в Samples inbox и локальную библиотеку, при applyToBank=true строит план банка (fm1_bank_commit с confirm=true — только после явного согласия); " +
+            "fm1_kit_build собирает кит из последних 11 сгенерированных падов (+ factory на добор) и сохраняет его как KIT в K1..K8 — " +
+            "confirm=false только показывает план, confirm=true (деструктивный вызов: пересборка банка + KIT_PUT/KIT_GET) только после подтверждения на карточке; " +
+            "fm1_generated_library показывает локальную библиотеку падов/китов (имя, модель, seed, теги). " +
             "Говори кратко по-русски. После действий проверяй результат через fm1_status/fm1_lcp_status или fm1_events."
 
     /**
@@ -124,6 +129,8 @@ object AssistantAgent {
         manualCache: ManualReadCache = ManualReadCache(),
         loopLibrary: MidiLoopLibrary? = null,
         midiLoopGenerator: MidiLoopModel? = null,
+        stage3Dir: java.io.File? = null,
+        kitLayout: KitLayout? = null,
     ): AssistantTurn {
         val resolved = settings.resolved()
         val audio = AudioAnalysisConfig(
@@ -134,7 +141,7 @@ object AssistantAgent {
             recordings = recordingsDir,
             review = reviewDir,
         )
-        val toolSet = AssistantToolSet(device, bankInbox = bankInbox, recordingsDir = recordingsDir, reviewDir = reviewDir, audio = audio, audioPost = audioPost, templates = templates, sampleGenerator = sampleGenerator, patternGenerator = patternGenerator, patternStore = patternStore, textureGenerator = textureGenerator, textureLocalReady = textureLocalReady, sfxBackend = sfxBackend, manuals = manuals, manualCache = manualCache, loopLibrary = loopLibrary, midiLoopGenerator = midiLoopGenerator, gated = true)
+        val toolSet = AssistantToolSet(device, bankInbox = bankInbox, recordingsDir = recordingsDir, reviewDir = reviewDir, audio = audio, audioPost = audioPost, templates = templates, sampleGenerator = sampleGenerator, patternGenerator = patternGenerator, patternStore = patternStore, textureGenerator = textureGenerator, textureLocalReady = textureLocalReady, sfxBackend = sfxBackend, manuals = manuals, manualCache = manualCache, loopLibrary = loopLibrary, midiLoopGenerator = midiLoopGenerator, gated = true, stage3Dir = stage3Dir, kitLayout = kitLayout)
         val llm = TutorAgent.model(resolved.model)
         val msgs = session.messages
         val from = session.summarizedUpTo.coerceIn(0, msgs.size)

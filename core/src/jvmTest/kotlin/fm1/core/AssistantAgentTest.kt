@@ -178,6 +178,7 @@ class AssistantAgentTest {
             "fm1_pattern_generate",
             "fm1_texture_generate",
             "fm1_midi_loop_generate", "fm1_midi_loop_play", "fm1_midi_loop_stop",
+            "fm1_sample_pack_generate", "fm1_kit_build", "fm1_generated_library",
         )
         assertEquals(expectedTools, fake.toolNames.first().toSet())
         val first = promptText(fake.prompts.first())

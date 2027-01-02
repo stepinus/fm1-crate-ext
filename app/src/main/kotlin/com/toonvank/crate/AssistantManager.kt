@@ -68,6 +68,16 @@ import fm1.core.MagentaModelStore
 import fm1.core.SessionMeta
 import fm1.core.TemplateCatalog
 import fm1.core.TinyGrooveCatalog
+import fm1.core.GenerationQueue
+import fm1.core.GeneratedKit
+import fm1.core.GeneratedLibrary
+import fm1.core.GeneratedPad
+import fm1.core.PackPlanner
+import fm1.core.QueueItem
+import fm1.core.QueueStatus
+import fm1.core.SampleEdits
+import fm1.core.Stage3
+import fm1.core.TextureGenerateRequest
 import fm1.core.TinyGrooveManifest
 import fm1.core.TinyGrooveModelStore
 import fm1.core.TinyGroovePack
@@ -154,6 +164,17 @@ data class AssistantUiState(
     val packPlayingFile: String? = null,
     /** Pack policy chosen for applying the pack to the bank draft. */
     val packPolicy: PackPolicy = PackPolicy.APPEND,
+    /** Stage 3: the background queue is paused between slots (state is persisted in queue.json). */
+    val packPaused: Boolean = false,
+    /** Stage 3: local library of generated pads and kits (JSON + WAVs under filesDir/generated). */
+    val libraryPads: List<GeneratedPad> = emptyList(),
+    val libraryKits: List<GeneratedKit> = emptyList(),
+    /** Stage 3: pack pad whose loop/slices editor is open in Samples. */
+    val packEditPadId: String? = null,
+    /** Stage 3: result line of the last «Сгенерировать кит» pipeline. */
+    val kitPipelineMessage: String? = null,
+    /** Stage 3: selected slice for audition (padId:index). */
+    val packSlicePlaying: String? = null,
     /** Bluetooth MIDI scan state (FM-1 over BLE). */
     val bleScanning: Boolean = false,
     val bleDevices: List<BleMidiDevice> = emptyList(),
@@ -273,6 +294,8 @@ data class PackPadUi(
     val file: String? = null,
     val sizeBytes: Long = 0,
     val error: String? = null,
+    /** Stage 3: library pad id for editing (loop/slices/regenerate) and re-filling. */
+    val padId: String? = null,
 )
 
 data class BankUploadState(
@@ -310,6 +333,9 @@ class AssistantManager(
     }
     /** Staged sample inbox for the bank tools (UI picks files here via SAF; tools never open pickers). */
     val samplesInbox: File = File(app.filesDir, "assistant/samples-inbox").also { it.mkdirs() }
+    /** Stage 3: local generated library + persisted generation queue (filesDir/generated). */
+    val stage3Dir: File = File(app.filesDir, "generated").also { it.mkdirs() }
+    val generatedLibrary: GeneratedLibrary by lazy { GeneratedLibrary(File(stage3Dir, "library")).load() }
     /** Preview recordings (`filesDir/recordings`, WAV); read-only source for fm1_audio_analyze and review_audio. */
     val recordingsDir: File = File(app.filesDir, "recordings")
     /** User-imported takes for review_audio (self-review); created on import via SampleImport.importToInbox. */
@@ -410,6 +436,8 @@ class AssistantManager(
         work.launch { refreshTinyAudioModelState() }
         work.launch { refreshMidiMusModelState() }
         work.launch { refreshMidiLoopLibrary() }
+        work.launch { resumePackIfNeeded() }
+        refreshLibraryState()
         deviceJob = work.launch { controller.state.collect { d -> _state.update { it.copy(device = d) } } }
         work.launch {
             ble.scanState.collect { s ->
@@ -601,6 +629,7 @@ class AssistantManager(
                         sfxBackend = buildSfxBackend(settings),
                         manuals = manuals, manualCache = manualReadCache,
                         loopLibrary = midiLoopLibrary, midiLoopGenerator = midiMusGenerator,
+                        stage3Dir = stage3Dir, kitLayout = runCatching { loadKitLayoutBlocking() }.getOrNull(),
                     )
                 } catch (e: CancellationException) {
                     throw e
@@ -1089,12 +1118,13 @@ class AssistantManager(
         }
     }
 
-/**
-     * Generates tinygroove pads into the Samples inbox in the background. A full 16-pad pack is
-     * APPENDED to the accumulated pack list (16 + 16 = 32, several generations stay); previous
-     * `pack_*.wav` files are never deleted or overwritten (a name collision gets `_2`, `_3`, ...).
-     * Regenerating a single pad ([categories] = one category) replaces its entry in the list (or
-     * appends it when the category is not there yet). Progress: [AssistantUiState.packDone]/[packTotal]/[packCurrent].
+    /**
+     * Stage 3: generates a pack (1..32 slots) through the persistent [GenerationQueue] (queue.json):
+     * one slot at a time, pause/resume, cancel, survives app restarts (a RUNNING item is re-queued),
+     * every pad goes into the Samples inbox and the local [GeneratedLibrary] (name/model/seed/loop/slices).
+     * A full 16-pad generation is appended to the current list; a single-category regeneration replaces
+     * its entry. Progress: [AssistantUiState.packDone]/[packTotal]/[packCurrent], the PackService
+     * notification and the «Готово: N из M» report.
      */
     fun generatePack(
         seed: Long,
@@ -1107,88 +1137,363 @@ class AssistantManager(
         if (_state.value.packBusy) return
         val cats = if (categories.isEmpty()) TinyGrooveCatalog.CATEGORIES else categories.filter { it in TinyGrooveCatalog.CATEGORIES }
         if (cats.isEmpty()) return
-        val full = cats.size == TinyGrooveCatalog.CATEGORIES.size
-        _state.update {
-            it.copy(
-                packBusy = true,
-                packDone = 0,
-                packTotal = cats.size,
-                packCurrent = null,
-                packSeed = seed,
-                packError = null,
-                packMessage = "Генерация пака: 0/${cats.size}…",
+        val items = cats.mapIndexed { i, cat ->
+            QueueItem(
+                id = "q$i", name = "${cat}_${i + 1}", category = cat, model = Stage3.MODEL_TINYGROOVE,
+                prompt = "", tags = tags, seed = seed + i, decay = decay, brightness = brightness, pitch = pitch,
             )
         }
-        packJob = work.launch {
-            try {
-                val missing = withContext(Dispatchers.IO) { !runCatching { modelStore.present() }.getOrDefault(false) }
-                if (missing) {
+        packAccumulate = cats.size == TinyGrooveCatalog.CATEGORIES.size
+        startPackQueue(items, seed)
+    }
+
+    /** Stage 3: TinyAudio-MF textures pack (prompt-based) with per-slot seeds; appended to the pack list. */
+    fun generateTexturePack(prompt: String, seed: Long, count: Int = 4) {
+        if (_state.value.packBusy) return
+        val text = prompt.trim()
+        if (text.isEmpty()) {
+            _state.update { it.copy(packError = "Пустое описание текстуры") }
+            return
+        }
+        if (!_state.value.tinyAudioModelReady) {
+            _state.update { it.copy(packError = "Модель TinyAudio-MF не скачана: Settings → Assistant → Генеративные модели.") }
+            return
+        }
+        val n = count.coerceIn(1, 16)
+        val slug = text.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(24).ifBlank { "texture" }
+        val items = (0 until n).map { i ->
+            QueueItem(
+                id = "t$i", name = "texture_${i + 1}", category = slug, model = Stage3.MODEL_TEXTURE,
+                prompt = text, seed = seed + i, durationMs = 1000,
+            )
+        }
+        packAccumulate = true
+        startPackQueue(items, seed)
+    }
+
+    private var packAccumulate = true
+
+    private val packQueue: GenerationQueue by lazy { GenerationQueue(File(stage3Dir, "queue.json")) }
+
+    private fun startPackQueue(items: List<QueueItem>, seed: Long) {
+        if (!samplesInbox.exists()) samplesInbox.mkdirs()
+        packQueue.reset(items)
+        _state.update {
+            it.copy(
+                packBusy = true, packPaused = false, packDone = 0, packTotal = items.size,
+                packCurrent = null, packSeed = seed, packError = null,
+                packMessage = "Генерация пака: 0/${items.size}…", packSlicePlaying = null,
+            )
+        }
+        PackService.start(app, items.size)
+        packJob = work.launch { runPackQueue() }
+    }
+
+    /** Runs the persisted queue; pads are appended to the UI list and stored in the library. */
+    private suspend fun runPackQueue() {
+        try {
+            val q = packQueue
+            val restored = q.state.items.filter { it.status == QueueStatus.DONE && it.padId != null }.mapNotNull { item ->
+                generatedLibrary.findPad(item.padId!!)?.let { padToUi(it) }
+            }
+            if (restored.isNotEmpty()) {
+                _state.update { cur ->
+                    val known = cur.packPads.mapNotNull { it.padId }.toSet()
+                    cur.copy(packPads = cur.packPads + restored.filter { it.padId !in known })
+                }
+            }
+            val end = q.run(
+                sampleGenerator = tinyGroove,
+                textureGenerator = if (_state.value.tinyAudioModelReady) tinyAudioEngine else null,
+                outDir = samplesInbox,
+                onProgress = { done, total, cur ->
                     _state.update {
                         it.copy(
-                            packBusy = false, packCurrent = null,
-                            packError = "Модель tinygroove не скачана. Скачай её (${TinyGrooveManifest.SIZE_LABEL}) — кнопка ниже или Settings → Assistant → Генеративные модели.",
-                            packMessage = null,
+                            packDone = done, packTotal = total, packCurrent = cur.name,
+                            packMessage = "Генерация пака: $done/$total (${cur.name})…",
                         )
                     }
-                    return@launch
-                }
-                val result = withContext(Dispatchers.IO) {
-                    TinyGroovePack.generatePack(
-                        generator = tinyGroove,
+                    PackService.update(app, done, total, "Генерация пака: $done из $total (${cur.name})")
+                },
+                onPad = { pad ->
+                    val stored = generatedLibrary.addPad(pad, File(samplesInbox, pad.file))
+                    val ui = padToUi(stored)
+                    if (packAccumulate) {
+                        _state.update { it.copy(packPads = it.packPads + ui) }
+                    } else {
+                        _state.update { cur ->
+                            val list = cur.packPads.toMutableList()
+                            val idx = list.indexOfLast { it.category == ui.category }
+                            if (idx >= 0) list[idx] = ui else list.add(ui)
+                            cur.copy(packPads = list)
+                        }
+                    }
+                    refreshLibraryState()
+                },
+            )
+            val report = end.report()
+            _state.update { cur ->
+                cur.copy(
+                    packBusy = false, packCurrent = null, packPaused = false,
+                    packMessage = report + if (end.failed > 0) " · ${end.items.firstOrNull { it.error != null }?.error ?: ""}" else "",
+                    packError = if (end.done == 0) end.items.firstOrNull { it.error != null }?.error ?: "Не удалось сгенерировать ни одного пэда" else null,
+                )
+            }
+            refreshStaged()
+            refreshLibraryState()
+            PackService.finish(app, report)
+        } catch (e: CancellationException) {
+            PackService.stop(app)
+            throw e
+        } catch (e: Throwable) {
+            PackService.stop(app)
+            _state.update {
+                it.copy(
+                    packBusy = false, packCurrent = null, packPaused = false, packMessage = null,
+                    packError = "Генерация пака не удалась: ${(e.message ?: e::class.simpleName ?: "ошибка").take(240)}",
+                )
+            }
+        }
+    }
+
+    private fun padToUi(pad: GeneratedPad): PackPadUi = PackPadUi(
+        category = pad.category, ok = true, file = pad.file,
+        sizeBytes = File(samplesInbox, pad.file).length(), padId = pad.id,
+    )
+
+    /** Pause the background queue between slots; the state is persisted in queue.json. */
+    fun pausePack() {
+        if (!_state.value.packBusy) return
+        packQueue.pause()
+        _state.update { it.copy(packPaused = true, packMessage = "Пауза: ${it.packDone} из ${it.packTotal} (следующий слот — после «Продолжить»)") }
+    }
+
+    /** Resume the queue (after a pause or after an app restart). */
+    fun resumePack() {
+        val cur = _state.value
+        if (cur.packBusy) {
+            packQueue.resumeQueue()
+            _state.update { it.copy(packPaused = false, packMessage = "Генерация пака: ${it.packDone}/${it.packTotal}…") }
+            return
+        }
+        if (packJob?.isActive == true) return
+        val st = packQueue.state
+        if (st.pending == 0) return
+        packQueue.resumeQueue()
+        _state.update {
+            it.copy(
+                packBusy = true, packPaused = false, packTotal = st.total, packDone = st.done,
+                packMessage = "Генерация пака: ${st.done}/${st.total}…",
+            )
+        }
+        PackService.start(app, st.total)
+        packJob = work.launch { runPackQueue() }
+    }
+
+    /** Cancels every queued slot: the current slot finishes, the rest are marked CANCELLED. */
+    fun cancelPack() {
+        val cur = _state.value
+        if (!cur.packBusy && cur.packTotal == 0) return
+        runCatching { packQueue.cancel() }
+        packJob?.cancel()
+        packJob = null
+        PackService.stop(app)
+        _state.update {
+            it.copy(
+                packBusy = false, packPaused = false, packCurrent = null,
+                packMessage = "Генерация отменена: ${it.packDone} из ${it.packTotal} готово",
+            )
+        }
+    }
+
+    /** Resumes a queue interrupted by an app restart: re-queues the RUNNING slot and continues (unless paused). */
+    private suspend fun resumePackIfNeeded() {
+        val st = runCatching { packQueue.load() }.getOrNull() ?: return
+        if (st.pending == 0) return
+        _state.update {
+            it.copy(
+                packPads = st.items.filter { i -> i.status == QueueStatus.DONE && i.padId != null }
+                    .mapNotNull { i -> generatedLibrary.findPad(i.padId!!)?.let { p -> padToUi(p) } },
+                packTotal = st.total, packDone = st.done, packPaused = st.paused,
+                packSeed = st.items.firstOrNull()?.seed ?: 0,
+                packMessage = if (st.paused) "Пауза: ${st.done} из ${st.total} (очередь сохранена)"
+                else "Продолжение генерации: ${st.done} из ${st.total}…",
+            )
+        }
+        if (st.paused) return
+        _state.update { it.copy(packBusy = true) }
+        PackService.start(app, st.total)
+        packJob = work.launch { runPackQueue() }
+    }
+
+    // ---- Stage 3: generated library, pad editing (loop / slices / same seed), kit pipeline ----
+
+    fun refreshLibraryState() {
+        _state.update { it.copy(libraryPads = generatedLibrary.pads, libraryKits = generatedLibrary.kits) }
+    }
+
+    /** Opens/closes the loop/slices editor of one generated pad ([padId] = null closes). */
+    fun packEditToggle(padId: String?) {
+        _state.update { it.copy(packEditPadId = if (it.packEditPadId == padId) null else padId) }
+    }
+
+    fun editPackPad(padId: String, transform: (GeneratedPad) -> GeneratedPad) {
+        val pad = generatedLibrary.findPad(padId) ?: return
+        generatedLibrary.updatePad(transform(pad))
+        refreshLibraryState()
+    }
+
+    /** Loop of a generated pad in source frames (clamped; start < end). */
+    fun setPackPadLoop(padId: String, start: Int, end: Int) =
+        editPackPad(padId) { SampleEdits.setLoop(it, start, end) }
+
+    fun clearPackPadLoop(padId: String) = editPackPad(padId) { SampleEdits.clearLoop(it) }
+
+    /** Slices 4/8/16 on a generated pad; 0 removes them. */
+    fun setPackPadSlices(padId: String, count: Int) =
+        editPackPad(padId) { if (count <= 0) SampleEdits.clearSlices(it) else SampleEdits.setSliceCount(it, count) }
+
+    /** Audition one slice of a generated pad (decodes the pad WAV and plays that slice). */
+    fun playPackSlice(padId: String, slice: Int) {
+        val pad = generatedLibrary.findPad(padId) ?: return
+        val key = "slice:$padId:$slice"
+        if (previewKey == key) {
+            stopPreview()
+            return
+        }
+        work.launch {
+            val pcm = withContext(Dispatchers.IO) { SampleEdits.slicePcm(pad, slice, samplesInbox) }
+            if (pcm == null) {
+                _state.update { it.copy(packError = "Слайс ${slice + 1} недоступен: нет слайсов или WAV не читается") }
+                return@launch
+            }
+            val shorts = ShortArray(pcm.size) { pcm[it].toShort() }
+            playPcm(key, PackAudio.Pcm(pad.rate, shorts)) { msg -> _state.update { it.copy(packError = msg) } }
+            _state.update { it.copy(packSlicePlaying = key) }
+        }
+    }
+
+    /** «Перегенерировать слот с тем же seed»: the generator runs again with the pad's seed and params. */
+    fun regeneratePackPad(padId: String) {
+        val pad = generatedLibrary.findPad(padId) ?: return
+        if (_state.value.packBusy) return
+        work.launch {
+            try {
+                val out = withContext(Dispatchers.IO) {
+                    SampleEdits.regenerate(
+                        pad = pad, sampleGenerator = tinyGroove,
+                        textureGenerator = if (_state.value.tinyAudioModelReady) tinyAudioEngine else null,
                         outDir = samplesInbox,
-                        seed = seed,
-                        categories = cats,
-                        tags = tags,
-                        decay = decay,
-                        brightness = brightness,
-                        pitch = pitch,
-                        progress = { done, total, cat ->
-                            _state.update {
-                                it.copy(packDone = done, packTotal = total, packCurrent = cat, packMessage = "Генерация пака: $done/$total ($cat)…")
-                            }
-                        },
                     )
                 }
-                val mapped = result.pads.map { PackPadUi(it.category, it.ok, it.file?.name, it.sizeBytes, it.error) }
-                val failed = result.pads.count { !it.ok }
-                var totalInPack = 0
+                generatedLibrary.updatePad(out)
                 _state.update { cur ->
-                    val merged = if (full) {
-                        // Several generations accumulate: previous pack files and entries stay.
-                        cur.packPads + mapped
-                    } else {
-                        // Regenerating one pad replaces its entry in the list (the newest one for that category).
-                        val list = cur.packPads.toMutableList()
-                        for (p in mapped) {
-                            val idx = list.indexOfLast { it.category == p.category }
-                            if (idx >= 0 && p.ok) list[idx] = p else list.add(p)
-                        }
-                        list
-                    }
-                    totalInPack = merged.size
                     cur.copy(
-                        packBusy = false,
-                        packCurrent = null,
-                        packPads = merged,
-                        packMessage = "Готово: ${result.okCount}/${result.pads.size} пэдов, ${result.totalBytes / 1024} КБ; в паке $totalInPack сэмплов" +
-                            if (failed > 0) ", ошибок: $failed" else "",
-                        packError = if (result.okCount == 0) result.pads.firstOrNull()?.error ?: "Не удалось сгенерировать ни одного пэда" else null,
+                        packPads = cur.packPads.map {
+                            if (it.padId == padId) it.copy(file = out.file, sizeBytes = File(samplesInbox, out.file).length()) else it
+                        },
+                        libraryPads = generatedLibrary.pads,
+                        packMessage = "«${pad.name}» перегенерирован с тем же seed ${out.seed}",
+                        packError = null,
                     )
                 }
                 refreshStaged()
             } catch (e: CancellationException) {
-                _state.update { it.copy(packBusy = false, packCurrent = null, packMessage = "Генерация пака отменена") }
                 throw e
             } catch (e: Throwable) {
-                _state.update {
-                    it.copy(
-                        packBusy = false, packCurrent = null, packMessage = null,
-                        packError = "Генерация пака не удалась: ${(e.message ?: e::class.simpleName ?: "ошибка").take(240)}",
-                    )
-                }
+                _state.update { it.copy(packError = "Регенерация не удалась: ${(e.message ?: e::class.simpleName ?: "ошибка").take(240)}") }
             }
         }
     }
+
+    /** Stage 3E: adds library pads into the current pack (re-fill without regenerating). */
+    fun packFromLibrary(count: Int = 16) {
+        val pads = generatedLibrary.pads.takeLast(count.coerceIn(1, Stage3.MAX_PACK_SLOTS))
+        if (pads.isEmpty()) return
+        val restored = generatedLibrary.restoreToInbox(pads, samplesInbox)
+        val known = _state.value.packPads.mapNotNull { it.padId }.toSet()
+        val ui = restored.map { padToUi(it) }
+        val added = ui.filter { it.padId !in known }
+        _state.update {
+            it.copy(packPads = it.packPads + added, packMessage = "Из библиотеки в пак: ${added.size} пад(ов)")
+        }
+        refreshStaged()
+    }
+
+    /** Pack diff text shown before applying to the draft (per-slot effect of the chosen policy). */
+    fun packDiffText(): String? {
+        val st = _state.value
+        val draft = st.draft ?: return null
+        val ok = st.packPads.filter { it.ok && it.file != null }
+        if (ok.isEmpty()) return null
+        val pads = ok.map { GeneratedPad(name = it.file!!, category = it.category, file = it.file) }
+        return PackPlanner.diff(draft, pads, st.packPolicy, st.draftMarked).text()
+    }
+
+    /**
+     * «Сгенерировать кит» (stage 3A): generates 11 pads (kick..crash) through the queue, applies them to
+     * the bank draft with the current pack policy, assigns the 11 keys to those user samples (factory
+     * samples fill any missing keys) and saves the kit as K1..K8 (KIT_PUT + KIT_GET).
+     */
+    fun generateKit(seed: Long, name: String = "GenKit", slot: Int? = null) {
+        val st = _state.value
+        if (st.packBusy || st.kitBusy) return
+        if (st.draft == null) {
+            _state.update { it.copy(kitError = "Сначала «Прочитать банк»: кит ссылается на сэмплы банка.", kitMessage = null) }
+            return
+        }
+        usbBankGuard()?.let { guard ->
+            _state.update { it.copy(kitError = guard, kitMessage = null) }
+            return
+        }
+        val layout = runCatching { loadKitLayoutBlocking() }.getOrNull()
+        if (layout == null) {
+            _state.update { it.copy(kitError = "kitdata.json не загружен") }
+            return
+        }
+        val cats = listOf("kick", "snare", "hat_closed", "hat_open", "clap", "tom", "conga", "shaker", "rim", "cowbell", "crash")
+        val items = (0 until layout.keyCount).map { i ->
+            val cat = cats[i % cats.size]
+            QueueItem(id = "k${i + 1}", name = "kit_${i + 1}_$cat", category = cat, model = Stage3.MODEL_TINYGROOVE, seed = seed + i)
+        }
+        packAccumulate = true
+        _state.update { it.copy(kitPipelineMessage = "Генерация кита: ${items.size} падов…", kitError = null) }
+        startPackQueue(items, seed)
+        val job = packJob
+        work.launch {
+            job?.join()
+            val after = _state.value
+            if (after.packError != null) {
+                _state.update { it.copy(kitPipelineMessage = "Кит не собран: ${after.packError}") }
+                return@launch
+            }
+            _state.update { it.copy(kitPipelineMessage = "Пак готов: применяю к драфту и назначаю ${layout.keyCount} клавиш…") }
+            applyPackToDraft()
+            val applied = _state.value
+            val draft = applied.draft
+            if (draft == null || applied.draftError != null) {
+                _state.update { it.copy(kitPipelineMessage = "Кит не собран: ${applied.draftError ?: "драфт не обновился"}") }
+                return@launch
+            }
+            val slots = draft.slots
+            val own = slots.indices.filter { !slots[it].isFactory && !slots[it].isWavetable }
+            val keys = ArrayList<KitKeyChoice>()
+            for (idx in own.takeLast(layout.keyCount)) keys += KitKeyChoice.user(slots[idx])
+            var fill = 0
+            while (keys.size < layout.keyCount) { keys += KitKeyChoice.factory(fill % layout.nfact); fill++ }
+            _state.update {
+                it.copy(
+                    kitBase = KitImage.of(layout.kits[0].img, layout), kitBaseId = "f0",
+                    kitName = KitMaker.cleanName(layout, name), kitKeys = keys,
+                    kitChanged = keys.indices.toSet(), kitSlot = slot ?: it.kitSlot ?: 0,
+                    kitError = null, kitReadback = null,
+                )
+            }
+            kitSave()
+            _state.update { it.copy(kitPipelineMessage = "Кит «${KitMaker.cleanName(layout, name)}»: банк + KIT_PUT отправлены (статус в Kit-секции)") }
+        }
+    }
+
 
     /** Moves a pack entry up ([delta] = -1) or down (+1); the order here is the order applied to the bank. */
     fun movePackPad(index: Int, delta: Int) {
@@ -2273,6 +2578,27 @@ class AssistantManager(
                         kitMessage = "Кит «${res.image.name}» сохранён в K${st.kitSlot + 1}. $bankNote $rb. " +
                             "На китовой дорожке: EDIT → SEL → KIT.".replace("  ", " ").trim(),
                     )
+                }
+                // Stage 3E: remember the saved kit (name, slot, keys, pads, seed) in the local library.
+                runCatching {
+                    val lib = generatedLibrary
+                    val keyTexts = st.kitKeys.map { k ->
+                        when (k.kind) {
+                            KitKeyChoice.Kind.USER -> "user:" + (slotsNow.firstOrNull { it.identity == k.slotId }?.file ?: k.slotId ?: "?")
+                            KitKeyChoice.Kind.FACTORY -> "factory:${k.factory}"
+                            KitKeyChoice.Kind.MODEL -> "model:${k.model}"
+                            KitKeyChoice.Kind.LOST -> "lost"
+                        }
+                    }
+                    val padIds = keyTexts.mapNotNull { t -> if (t.startsWith("user:")) lib.pads.firstOrNull { it.file == t.removePrefix("user:") }?.id else null }
+                    val seeds = padIds.mapNotNull { id -> lib.findPad(id)?.seed }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: 0L
+                    lib.addKit(
+                        GeneratedKit(
+                            name = res.image.name, slot = st.kitSlot, keys = keyTexts, pads = padIds,
+                            seed = seeds, model = if (padIds.isNotEmpty()) Stage3.MODEL_TINYGROOVE else "factory",
+                        )
+                    )
+                    refreshLibraryState()
                 }
             } catch (e: CancellationException) {
                 throw e

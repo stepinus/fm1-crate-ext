@@ -33,9 +33,10 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 object Notifications {
-    const val INSTALL = "install"; const val UPDATES = "updates"
+    const val INSTALL = "install"; const val UPDATES = "updates"; const val PACK = "pack"
     fun channels(c: Context) = c.getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(
         NotificationChannel(INSTALL, "fm1-assistant: installing firmware", NotificationManager.IMPORTANCE_LOW),
+        NotificationChannel(PACK, "fm1-assistant: sample pack generation", NotificationManager.IMPORTANCE_LOW),
         NotificationChannel(UPDATES, "fm1-assistant: new versions", NotificationManager.IMPORTANCE_DEFAULT)))
     private fun open(c: Context) = PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
     fun build(c: Context, channel: String, title: String, text: String) = Notification.Builder(c, channel).setSmallIcon(R.drawable.ic_stat)
@@ -58,6 +59,32 @@ class InstallService : Service() {
         fun start(c: Context) { runCatching { c.startForegroundService(Intent(c, InstallService::class.java)) } }
         fun stop(c: Context) { runCatching { c.stopService(Intent(c, InstallService::class.java)) } }
         fun update(c: Context, text: String, frac: Float?) = Notifications.show(c, ID, progress(c, text, frac))
+    }
+}
+
+/** Keeps the process alive and shows progress while a sample pack is generated (stage 3). */
+class PackService : Service() {
+    override fun onBind(intent: Intent?) = null
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val total = intent?.getIntExtra(EXTRA_TOTAL, 0) ?: 0
+        val n = notification(this, 0, total, "Генерация пака: 0 из $total…")
+        if (Build.VERSION.SDK_INT >= 34) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(ID, n)
+        return START_NOT_STICKY
+    }
+    companion object {
+        private const val ID = 8
+        private const val EXTRA_TOTAL = "total"
+        private fun notification(c: Context, done: Int, total: Int, text: String) =
+            Notifications.build(c, Notifications.PACK, "fm1-assistant · генерация пака", text)
+                .setOngoing(true).setOnlyAlertOnce(true)
+                .setProgress(total.coerceAtLeast(1), done.coerceIn(0, total.coerceAtLeast(1)), total <= 0).build()
+        fun start(c: Context, total: Int) { runCatching { c.startForegroundService(Intent(c, PackService::class.java).putExtra(EXTRA_TOTAL, total)) } }
+        fun stop(c: Context) { runCatching { c.stopService(Intent(c, PackService::class.java)) } }
+        fun update(c: Context, done: Int, total: Int, text: String) = Notifications.show(c, ID, notification(c, done, total, text))
+        fun finish(c: Context, text: String) {
+            runCatching { c.stopService(Intent(c, PackService::class.java)) }
+            Notifications.show(c, ID, Notifications.build(c, Notifications.PACK, "fm1-assistant · генерация пака", text).setAutoCancel(true).build())
+        }
     }
 }
 

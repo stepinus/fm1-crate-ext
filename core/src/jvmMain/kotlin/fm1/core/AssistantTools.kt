@@ -53,6 +53,10 @@ class AssistantToolSet(
      * in unit tests leaves it off so the tools can be exercised without the dialog.
      */
     val gated: Boolean = false,
+    /** Stage 3: directory of the generated library/queue (filesDir/generated); null = stage-3 tools answer honestly. */
+    val stage3Dir: java.io.File? = null,
+    /** Stage 3: kit layout parsed from assets/samples/kitdata.json; null = fm1_kit_build is unavailable. */
+    val kitLayout: KitLayout? = null,
 ) {
     val bank = BankSession(device, bankInbox)
     /** On-device drum sample generator (app TinyGrooveEngine); null when not wired (honest tool error). */
@@ -212,6 +216,11 @@ class AssistantToolSet(
     val midiLoopPlay = Fm1MidiLoopPlayTool(this)
     val midiLoopStop = Fm1MidiLoopStopTool(this)
 
+    // Stage 3 (beta.10): pack generation into the local library + kit from generated pads.
+    val samplePackGenerate = Fm1SamplePackGenerateTool(this)
+    val kitBuild = Fm1KitBuildTool(this)
+    val generatedLibrary = Fm1GeneratedLibraryTool(this)
+
     // Stage 1: wiki manuals (outline/read/search + citation check, no embeddings).
     val manualOutline = Fm1ManualOutlineTool(this)
     val manualRead = Fm1ManualReadTool(this)
@@ -235,6 +244,7 @@ class AssistantToolSet(
         patternGenerate,
         textureGenerate,
         midiLoopGenerate, midiLoopPlay, midiLoopStop,
+        samplePackGenerate, kitBuild, generatedLibrary,
     )
 
     fun registry(): ToolRegistry = ToolRegistry { for (t in tools) tool(t) }

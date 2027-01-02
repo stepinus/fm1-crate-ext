@@ -29,6 +29,7 @@ object ToolSafety {
         "fm1_bank_info", "fm1_bank_read", "fm1_bank_list_staged",
         "fm1_template_list", "fm1_template_plan",
         "fm1_audio_analyze", "review_audio",
+        "fm1_generated_library",
         "fm1_manual_outline", "fm1_manual_read", "fm1_manual_search",
     )
 
@@ -52,6 +53,8 @@ object ToolSafety {
         "fm1_lcp_menu_action", "fm1_lcp_confirm",
         // step recording overwrites the pattern
         "fm1_midi_record_steps",
+        // stage 3: bank commit + KIT_PUT (kit K1..K8 overwritten) from generated pads
+        "fm1_kit_build",
     )
 
     fun classOf(tool: String): ToolClass = when (tool) {
@@ -80,7 +83,7 @@ object ToolSafety {
         if (classOf(tool) != ToolClass.DESTRUCTIVE) return false
         val o = parseObj(argsJson) ?: return true
         return when (tool) {
-            "fm1_template_apply", "fm1_bank_commit", "fm1_midi_record_steps", "fm1_lcp_song_action" ->
+            "fm1_template_apply", "fm1_bank_commit", "fm1_midi_record_steps", "fm1_lcp_song_action", "fm1_kit_build" ->
                 o.bool("confirm") == true
             "fm1_lcp_project_save" -> o.bool("allowReplace") == true
             "fm1_lcp_project_load" -> o.bool("allowDiscard") == true || o.bool("allowCreate") == true
@@ -118,6 +121,10 @@ object ToolSafety {
             "fm1_lcp_menu_action" -> listOf("Пункт SEL-меню «${o.str("rowName") ?: o.str("row") ?: "?"}»" + (if ((o.int("opt") ?: -1) >= 0) " → вариант ${o.int("opt")}" else ""))
             "fm1_lcp_confirm" -> listOf("Ответ YES на открытый вопрос FM-1 (может стереть/заменить данные)")
             "fm1_midi_record_steps" -> listOf("Запись шагов на трек ${trkLabel(o.int("trk") ?: 0)} — паттерн перезаписывается")
+            "fm1_kit_build" -> listOf(
+                "Сэмпл-банк: пересобирается целиком с падами кита «${o.str("name") ?: "GenKit"}» (fm1_bank_commit)",
+                "Кит K${(o.int("slot") ?: 0) + 1} на FM-1 перезаписывается (KIT_PUT + KIT_GET)",
+            )
             "fm1_midi_loop_generate" -> listOf("Локальный MIDI-луп: ${o.str("model") ?: "модель?"} (${o.int("bars") ?: 4} такта, seed ${o.int("seed") ?: 0}) — FM-1 не меняется")
             "fm1_midi_loop_play" -> listOf("Живые MIDI-ноты на FM-1 (канал ${o.int("channel") ?: 13}) — данные FM-1 не меняются")
             "fm1_midi_loop_stop" -> listOf("Остановка отправки нот (note-off)")

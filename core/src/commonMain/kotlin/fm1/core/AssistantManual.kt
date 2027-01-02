@@ -103,5 +103,7 @@ T1 (trk 0), паттерн 0, длина 16:
 - `fm1_midi_loop_generate({"model":"drumsedge","bars":4,"bpm":124,"style":"hiphop","seed":42})` — драм-луп Drums Edge (в APK; 2 такта повторяются до 4/8 тактов). `model` — только ручной выбор, автовыбора нет.
 - `fm1_midi_loop_generate({"model":"midimus-v2","bars":4,"bpm":124,"key":"A","scale":"minor","instrument":"Electric Piano","noteCount":24,"seed":7})` — мелодия+бас MidiMus-GPT v2 (ONNX 48 МБ по требованию; не скачана — честная ошибка).
 - Луп сохраняется в библиотеку `loop-<uuid>`. `fm1_midi_loop_play({"loopId":"loop-<uuid>","channel":13})` — ноты на FM-1 в темпе (1 проход; `passes` 1..4), `fm1_midi_loop_stop({"channel":13})` — отпускает ноты. Приём зависит от MIDI-входа LOOM-8 (USB/BLE); Drums Edge шаблоном — `fm1_template_apply`.
+
+## 15. Пак и кит (`fm1_sample_pack_generate`, `fm1_kit_build`, `fm1_generated_library`): пак 1..32 с `applyToBank` → inbox+библиотека и план банка (писать только `fm1_bank_commit({"planId":"...","confirm":true})`); кит из 11 падов с `confirm:true` (согласие) — банк+KIT_PUT; библиотека (seed, теги).
 """.trimIndent()
 }

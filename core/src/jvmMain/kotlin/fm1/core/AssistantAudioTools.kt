@@ -364,6 +364,10 @@ data class Fm1ReviewAudioArgs(
     val file: String = "",
     @property:LLMDescription("What to check / the expected result for this iteration (e.g. kick density, offbeat hats, mix balance). Empty = general self-review of the loop render.")
     val goal: String = "",
+    @property:LLMDescription("Optional pack prefix (e.g. \"pack_\" / \"tg_\" / \"txt_\") or kit-filter in the source folder: reviews every matching WAV (up to limit) and returns a combined packet review. file must be empty.")
+    val pack: String = "",
+    @property:LLMDescription("Max WAVs reviewed when pack is set (1..16, default 8). Each WAV is sent to the audio model separately.")
+    val limit: Int = 8,
 ) : ToolArgs
 
 /**
@@ -392,6 +396,7 @@ class Fm1ReviewAudioTool(set: AssistantToolSet) : AssistantArgsTool<Fm1ReviewAud
     override fun summary(args: Fm1ReviewAudioArgs): String = buildJsonObject {
         put("source", args.source.trim().take(16))
         put("file", args.file.trim().take(80))
+        put("pack", args.pack.trim().take(40))
         put("goal", args.goal.trim().replace(Regex("\\s+"), " ").take(60))
     }.toString()
 
@@ -420,7 +425,8 @@ class Fm1ReviewAudioTool(set: AssistantToolSet) : AssistantArgsTool<Fm1ReviewAud
             else -> "Добавь WAV в панели Samples (кнопка «Добавить файл»)."
         }
         val file = args.file.trim()
-        if (file.isEmpty()) {
+        val packPrefix = args.pack.trim()
+        if (file.isEmpty() && packPrefix.isEmpty()) {
             return@withContext AudioTooling.listWavs(
                 dir, src, dirHint, "review_audio", missingHint,
                 "review_audio({\"source\":\"$src\",\"file\":\"<имя>\",\"goal\":\"...\"})",
@@ -443,24 +449,44 @@ class Fm1ReviewAudioTool(set: AssistantToolSet) : AssistantArgsTool<Fm1ReviewAud
         if (dir == null || !dir.isDirectory) {
             return@withContext "$dirHint недоступен. $missingHint"
         }
+        val goal = args.goal.trim().take(MAX_GOAL_CHARS).ifBlank { DEFAULT_GOAL }
+        if (packPrefix.isNotEmpty()) {
+            if (file.isNotEmpty()) return@withContext "укажи либо file, либо pack — не оба одновременно."
+            val files = dir.listFiles { f -> f.isFile && f.name.lowercase().endsWith(".wav") && f.name.startsWith(packPrefix) }
+                ?.sortedBy { it.name }?.take(args.limit.coerceIn(1, 16)) ?: emptyList()
+            if (files.isEmpty()) return@withContext "в $dirHint нет WAV с префиксом '$packPrefix' (source=$src)."
+            val parts = ArrayList<String>()
+            var ok = 0
+            for (f in files) {
+                val r = reviewOne(dir, dirHint, f.name, goal, model, base, key)
+                if (r.startsWith("Self-review")) ok++
+                parts += r
+            }
+            return@withContext "Пакет «$packPrefix» ($dirHint): review $ok из ${files.size} WAV.\n" +
+                parts.joinToString("\n\n").take(MAX_PACK_ANSWER_CHARS)
+        }
+        return@withContext reviewOne(dir, dirHint, file, goal, model, base, key)
+    }
+
+    /** Reviews one WAV from [dir] with the configured audio model; returns the text for the model/chat. */
+    private suspend fun reviewOne(dir: File, dirHint: String, file: String, goal: String, model: String, base: String, key: String): String {
         val safe = AudioTooling.checkFileName(file, dir)
-        if (safe != null) return@withContext safe
+        if (safe != null) return safe
         val f = File(dir, file)
         if (!f.isFile) {
-            return@withContext "файл '$file' не найден в $dirHint. Вызови review_audio без file, чтобы увидеть список доступных WAV."
+            return "файл '$file' не найден в $dirHint. Вызови review_audio без file, чтобы увидеть список доступных WAV."
         }
         if (f.length() > Fm1AudioAnalyzeTool.MAX_AUDIO_BYTES) {
-            return@withContext "файл '$file' больше ${Fm1AudioAnalyzeTool.MAX_AUDIO_BYTES / (1024 * 1024)} MB (${f.length()} B) — слишком большой для отправки."
+            return "файл '$file' больше ${Fm1AudioAnalyzeTool.MAX_AUDIO_BYTES / (1024 * 1024)} MB (${f.length()} B) — слишком большой для отправки."
         }
 
         val wav = try {
             AudioTooling.encodeForModel(f)
         } catch (e: Throwable) {
-            return@withContext "не удалось прочитать WAV '$file': ${AudioTooling.redact(e.message ?: e::class.simpleName ?: "ошибка", "", "").take(160)}"
+            return "не удалось прочитать WAV '$file': ${AudioTooling.redact(e.message ?: e::class.simpleName ?: "ошибка", "", "").take(160)}"
         }
-        if (wav == null) return@withContext "файл '$file' пустой или без звука — ревьюить нечего."
+        if (wav == null) return "файл '$file' пустой или без звука — ревьюить нечего."
 
-        val goal = args.goal.trim().take(MAX_GOAL_CHARS).ifBlank { DEFAULT_GOAL }
         val userText = "Цель self-review: $goal\nЗапись: '$file' ($dirHint, формат ${wav.seconds} с, 16 kHz mono). " +
             "Прослушай запись и дай структурированный self-review по пунктам 1–5, строго по тому, что реально слышно."
         val url = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
@@ -471,21 +497,22 @@ class Fm1ReviewAudioTool(set: AssistantToolSet) : AssistantArgsTool<Fm1ReviewAud
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            return@withContext "ошибка self-review звука (сеть/endpoint): ${AudioTooling.redact(e.message ?: e::class.simpleName ?: "ошибка", key, wav.base64).take(240)}"
+            return "ошибка self-review звука (сеть/endpoint): ${AudioTooling.redact(e.message ?: e::class.simpleName ?: "ошибка", key, wav.base64).take(240)}"
         }
         val answer = try {
             AudioTooling.parseContent(raw)
         } catch (e: Throwable) {
-            return@withContext "не удалось разобрать ответ модели self-review звука: ${AudioTooling.redact(e.message ?: "ошибка", key, wav.base64).take(160)}"
+            return "не удалось разобрать ответ модели self-review звука: ${AudioTooling.redact(e.message ?: "ошибка", key, wav.base64).take(160)}"
         }?.trim().orEmpty()
         if (answer.isEmpty()) {
-            return@withContext "модель self-review ($model) вернула пустой ответ. Проверь, что модель поддерживает аудио (например, google/gemini-2.5-flash)."
+            return "модель self-review ($model) вернула пустой ответ. Проверь, что модель поддерживает аудио (например, google/gemini-2.5-flash)."
         }
-        "Self-review '$file' ($dirHint, ${wav.seconds} с, 16 kHz mono):\n" + answer.take(Fm1AudioAnalyzeTool.MAX_ANSWER_CHARS)
+        return "Self-review '$file' ($dirHint, ${wav.seconds} с, 16 kHz mono):\n" + answer.take(Fm1AudioAnalyzeTool.MAX_ANSWER_CHARS)
     }
 
     companion object {
         const val MAX_GOAL_CHARS = 1000
+        const val MAX_PACK_ANSWER_CHARS = 12000
         const val DEFAULT_GOAL =
             "Оцени результат после создания/генерации/переноса лупов: темп и ритм, баланс и тембр инструментов, чистота; " +
                 "предложи конкретные следующие правки для FM-1/LOOM-8 и что проверить в следующей итерации."
