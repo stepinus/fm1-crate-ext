@@ -9,13 +9,16 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -48,6 +51,8 @@ import fm1.core.MidiLoopCatalog
 import fm1.core.LoopMode
 import fm1.core.MidiLoopOps
 import fm1.core.MidiLoopModels
+import fm1.core.PerformanceScene
+import fm1.core.PerformanceScenes
 
 /**
  * «Лупы (MIDI)» — on-device MIDI loops with ONLY manual model choice (Drums Edge or MidiMus-GPT v2).
@@ -673,6 +678,179 @@ private fun Stage7LiveAssistPanel(vm: CrateViewModel) {
             "Выключение приложения/устройства замирает assist — дорожка остаётся с последней валидной фразой. Сохранение проекта — как обычно (.loom8).",
         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
     )
+
+    Stage9ScenesPanel(vm)
+}
+
+/**
+ * Stage 9 (beta.16, experimental): «Сцены» — 8 named performance presets inside Live-assist.
+ * Same store and safe apply plan as the Perform screen: save/apply/delete/export/import.
+ */
+@Composable
+private fun Stage9ScenesPanel(vm: CrateViewModel) {
+    val st by vm.assistant.state.collectAsState()
+    val mgr = vm.assistant
+    var selected by remember { mutableStateOf<Int?>(null) }
+    var saveDialog by remember { mutableStateOf(false) }
+    var deleteDialog by remember { mutableStateOf<Int?>(null) }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) mgr.exportPerformanceScenesToUri(uri)
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) mgr.importPerformanceScenesFromUri(uri)
+    }
+    val current = mgr.currentPerformanceScene()
+
+    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+    Text("Сцены перформанса (8 слотов, JSON)", style = MaterialTheme.typography.titleSmall)
+    Text(
+        "Сцена сохраняет текущую настройку целиком: дорожка, модель (только вручную), такты, буфер вперёд, REPLACE/QUEUE, " +
+            "стиль/BPM/heat/fill/seed, continuation/variation, промпт MidiMus и ссылку на исходный луп/пару/библиотеку. " +
+            "Хранится в filesDir (переживает перезапуск), экспорт/импорт — JSON через системный выбор файла. " +
+            "Если assist включён, применение сначала покажет план: мягкий STOP → новые параметры → повторный старт.",
+        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
+    for (chunk in (0 until PerformanceScenes.MAX_SLOTS).chunked(2)) {
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (i in chunk) {
+                val scene = st.performanceScenes.getOrNull(i)
+                val isSelected = selected == i
+                val isActive = st.performanceSceneActive == i
+                val matches = scene != null && PerformanceScenes.matches(scene, current)
+                val changed = scene != null && isActive && !matches
+                val tag = when {
+                    scene == null -> ""
+                    changed -> " · изменена"
+                    isActive && matches -> " · активна"
+                    matches -> " · = текущая"
+                    else -> ""
+                }
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = when {
+                            isSelected -> MaterialTheme.colorScheme.secondaryContainer
+                            changed -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f)
+                            isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                        }
+                    ),
+                    modifier = Modifier.weight(1f).heightIn(min = 56.dp).clickable { selected = i },
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(8.dp)) {
+                        Text(
+                            "${i + 1}. ${scene?.displayName(i) ?: "пусто"}$tag",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                        )
+                        Text(
+                            scene?.summary() ?: "нажми «Сохранить сцену в слот…»",
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                        )
+                    }
+                }
+            }
+            if (chunk.size == 1) Spacer(Modifier.weight(1f))
+        }
+    }
+
+    val selScene = selected?.let { st.performanceScenes.getOrNull(it) }
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Button(
+            onClick = { saveDialog = true },
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+        ) { Text("Сохранить сцену в слот…", style = MaterialTheme.typography.labelMedium) }
+        OutlinedButton(
+            onClick = { selected?.let { mgr.requestApplyPerformanceScene(it) } },
+            enabled = selScene != null && st.performanceScenePending == null,
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+        ) { Text("Применить", style = MaterialTheme.typography.labelMedium) }
+        OutlinedButton(
+            onClick = { selected?.let { deleteDialog = it } },
+            enabled = selScene != null,
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+        ) { Text("Удалить", style = MaterialTheme.typography.labelMedium) }
+    }
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedButton(onClick = { exportLauncher.launch("fm1-scenes.json") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+            Text("Экспорт JSON", style = MaterialTheme.typography.labelMedium)
+        }
+        OutlinedButton(onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+            Text("Импорт JSON", style = MaterialTheme.typography.labelMedium)
+        }
+    }
+
+    st.performanceScenePending?.let { plan ->
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f)),
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("План применения сцены (нужно подтверждение)", style = MaterialTheme.typography.labelLarge)
+                Text(plan.summary, style = MaterialTheme.typography.labelSmall)
+                plan.notice?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary) }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(onClick = { mgr.confirmApplyPerformanceScene() }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                        Text("Подтвердить", style = MaterialTheme.typography.labelMedium)
+                    }
+                    OutlinedButton(onClick = { mgr.cancelApplyPerformanceScene() }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                        Text("Отмена", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
+    }
+    st.performanceSceneMessage?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 2.dp)) }
+    st.performanceSceneError?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 2.dp)) }
+
+    if (saveDialog) {
+        var slot by remember(saveDialog) { mutableStateOf((selected ?: 0).coerceIn(0, PerformanceScenes.MAX_SLOTS - 1)) }
+        var name by remember(saveDialog) { mutableStateOf(st.performanceScenes.getOrNull(slot)?.name ?: "") }
+        AlertDialog(
+            onDismissRequest = { saveDialog = false },
+            title = { Text("Сохранить сцену в слот") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Слот", style = MaterialTheme.typography.labelSmall)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for (i in 0 until PerformanceScenes.MAX_SLOTS) {
+                            OutlinedButton(
+                                onClick = { slot = i; name = st.performanceScenes.getOrNull(i)?.name ?: "" },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                contentPadding = PaddingValues(0.dp),
+                            ) { Text("${i + 1}", style = MaterialTheme.typography.labelMedium) }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it.take(60) },
+                        label = { Text("Название (пусто = «Сцена ${slot + 1}»)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text("Сохраняется: ${current.summary()}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            confirmButton = { TextButton(onClick = { mgr.savePerformanceScene(slot, name); selected = slot; saveDialog = false }) { Text("Сохранить") } },
+            dismissButton = { TextButton(onClick = { saveDialog = false }) { Text("Отмена") } },
+        )
+    }
+    deleteDialog?.let { slot ->
+        AlertDialog(
+            onDismissRequest = { deleteDialog = null },
+            title = { Text("Удалить сцену?") },
+            text = { Text("Слот ${slot + 1}: ${st.performanceScenes.getOrNull(slot)?.displayName(slot) ?: "пусто"}. Остальные слоты не меняются.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    mgr.deletePerformanceScene(slot)
+                    deleteDialog = null
+                    if (selected == slot) selected = null
+                }) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { deleteDialog = null }) { Text("Отмена") } },
+        )
+    }
 }
 
 /** Simple piano-roll / step-grid of the loop: bars, 16-step grid per bar and note blocks per part. */

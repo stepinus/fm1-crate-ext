@@ -1,5 +1,9 @@
 package fm1.core
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -181,4 +185,127 @@ class Stage7HostE2eTest {
     }
 
     private fun statusAfterToVisual(trk: Int, on: Boolean) = LiveAssistStatus(on = on, trk = trk)
+
+    /**
+     * Stage 9 (beta.16, experimental): save a scene (8-slot JSON), reopen the store (restart),
+     * change the state, apply the saved scene while the assist is on — plan → confirm → soft STOP
+     * → new parameters → restart — and check the device/status really got the scene's parameters
+     * (track, bars, buffer ahead, policy, model) and the applied phrase.
+     */
+    @Test
+    fun sceneSaveChangeApplyStopRestartAgainstHostFirmware() = runBlocking {
+        val bin = binary() ?: return@runBlocking
+        val dir = File(outDir(), "scene-${System.currentTimeMillis()}").apply { mkdirs() }
+        val dev = HostEmuAssistantDevice(bin, dir)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val svc = LiveAssistService(dev, DefaultLiveAssistGenerator(), scope)
+        try {
+            val snap = dev.connect()
+            assertTrue(snap.connected && snap.lcp, "host emulator connected: $snap")
+            assertTrue(dev.play(), "transport started")
+            val set = AssistantToolSet(dev, gated = true, maxOps = 400)
+
+            // 1. Save scene «Сет A» into slot 2 of the JSON store.
+            val storeFile = File(dir, "assistant/performance-scenes.json")
+            val store = PerformanceSceneStore(storeFile)
+            val sceneA = PerformanceScene(
+                name = "Сет A", trk = 2, modelId = MidiLoopModels.DRUMS_EDGE, bars = 4, ahead = 3,
+                policy = "queue", style = "funk", bpm = 96, heat = 1.2, fill = true, seed = 42L,
+                mode = LoopMode.VARIATION.id, prompt = "", loopId = "loop-a", libraryRef = "loop-a-name",
+            )
+            store.put(1, sceneA)
+            // 2. Restart: a new store instance reads the same file.
+            val reopened = PerformanceSceneStore(storeFile).load()
+            assertEquals(sceneA, reopened[1], "scene survives a restart: ${reopened[1]}")
+            val cfgA = reopened[1]!!.toConfig()!!
+            val planOff = SceneApplyModel.plan(1, reopened[1], assistOn = false)
+            assertTrue(planOff.valid && !planOff.requiresConfirm, "assist off: apply is one step: $planOff")
+
+            // 3. Apply scene A: start the assist with its config on the real firmware.
+            val startA = svc.start(cfgA)
+            assertTrue(startA.ok && startA.status.on, "assist started with scene A: $startA")
+            assertEquals(2, startA.status.trk, "scene track T3: ${startA.status}")
+            assertEquals(4, startA.status.bars, "scene bars: ${startA.status}")
+            assertEquals(3, startA.status.ahead, "scene buffer ahead: ${startA.status}")
+            assertEquals(AiProtocol.POLICY_QUEUE, startA.status.policy, "scene policy QUEUE: ${startA.status}")
+            assertEquals(MidiLoopModels.DRUMS_EDGE, startA.status.modelId, "scene model: ${startA.status}")
+            var stA = startA.status
+            val deadlineA = System.currentTimeMillis() + 30_000
+            while (System.currentTimeMillis() < deadlineA) {
+                delay(400)
+                stA = svc.status
+                if (stA.applied >= 1 && stA.generated >= 1) break
+            }
+            assertTrue(stA.applied >= 1, "scene A phrase was applied on the firmware: $stA")
+            val infoA = obj(set.aiTrackInfo.execute(Fm1AiTrackInfoArgs(trk = 2)))
+            assertTrue(infoA["ok"]!!.jsonPrimitive.boolean, infoA.toString())
+            assertTrue(infoA["phrases"]!!.jsonPrimitive.int >= 1, "AI phrase counter on T3: $infoA")
+            assertTrue(infoA["length"]!!.jsonPrimitive.int > 16, "scene A phrase is really in the track: $infoA")
+            report("scene_a", "status=$stA info=$infoA")
+
+            // 4. User changes the state and saves another scene «Сет B» into slot 3.
+            val sceneB = PerformanceScene(
+                name = "Сет B", trk = 1, modelId = MidiLoopModels.DRUMS_EDGE, bars = 2, ahead = 2,
+                policy = "replace", style = "rock", bpm = 130, heat = 0.8, fill = false, seed = 7L,
+                mode = LoopMode.CONTINUATION.id, prompt = "",
+            )
+            store.put(2, sceneB)
+            val reloadedB = PerformanceSceneStore(storeFile).load()[2]!!
+            assertEquals(sceneB, reloadedB)
+
+            // 5. Apply scene B while the assist is on: plan → confirm → soft STOP → params → restart.
+            val planOn = SceneApplyModel.plan(2, reloadedB, assistOn = stA.on, connected = true)
+            assertTrue(planOn.valid, "$planOn")
+            assertTrue(planOn.requiresConfirm, "assist on: explicit confirmation is required")
+            assertEquals(
+                listOf(SceneApplyModel.STEP_ASSIST_STOP, SceneApplyModel.STEP_APPLY_PARAMS, SceneApplyModel.STEP_ASSIST_RESTART),
+                planOn.steps,
+            )
+            assertTrue(planOn.willRestartAssist)
+            // confirm → soft STOP (the FM-1 keeps the last valid phrase)
+            val softStop = svc.stop()
+            assertTrue(softStop.ok, "soft STOP: $softStop")
+            assertFalse(svc.status.on, "assist is off after the soft STOP")
+            val infoAfterStop = obj(set.aiTrackInfo.execute(Fm1AiTrackInfoArgs(trk = 2)))
+            assertTrue(infoAfterStop["length"]!!.jsonPrimitive.int >= infoA["length"]!!.jsonPrimitive.int, "last valid phrase stays on T3: $infoAfterStop")
+            // new parameters from scene B → restart the assist with scene B's config
+            val cfgB = reloadedB.toConfig()!!
+            assertEquals(1, cfgB.trk); assertEquals(2, cfgB.bars); assertEquals(2, cfgB.ahead)
+            assertEquals(AiProtocol.POLICY_REPLACE, cfgB.policy); assertEquals(130, cfgB.bpm)
+            assertEquals("rock", cfgB.style); assertEquals(7L, cfgB.seed)
+            assertEquals(LoopMode.CONTINUATION, cfgB.mode)
+            val startB = svc.start(cfgB)
+            assertTrue(startB.ok && startB.status.on, "assist restarted with scene B: $startB")
+            assertEquals(1, startB.status.trk, "scene B track T2: ${startB.status}")
+            assertEquals(2, startB.status.bars, "scene B bars: ${startB.status}")
+            assertEquals(2, startB.status.ahead, "scene B buffer ahead: ${startB.status}")
+            assertEquals(AiProtocol.POLICY_REPLACE, startB.status.policy, "scene B policy REPLACE: ${startB.status}")
+            assertEquals(MidiLoopModels.DRUMS_EDGE, startB.status.modelId, "scene B model: ${startB.status}")
+            var stB = startB.status
+            val deadlineB = System.currentTimeMillis() + 30_000
+            while (System.currentTimeMillis() < deadlineB) {
+                delay(400)
+                stB = svc.status
+                if (stB.applied >= 1) break
+            }
+            assertTrue(stB.applied >= 1, "scene B phrase applied on the firmware: $stB")
+            val infoB = obj(set.aiTrackInfo.execute(Fm1AiTrackInfoArgs(trk = 1)))
+            assertTrue(infoB["ok"]!!.jsonPrimitive.boolean, infoB.toString())
+            assertTrue(infoB["phrases"]!!.jsonPrimitive.int >= 1, "AI phrase counter on T2: $infoB")
+            assertTrue(infoB["length"]!!.jsonPrimitive.int >= 32, "scene B 2-bar phrase on T2: $infoB")
+            report("scene_b", "status=$stB info=$infoB")
+
+            // 6. Safe STOP at the end leaves the last phrase.
+            val end = svc.stop()
+            assertTrue(end.ok && !svc.status.on, "final soft STOP: $end")
+            val infoEnd = obj(set.aiTrackInfo.execute(Fm1AiTrackInfoArgs(trk = 1)))
+            assertTrue(infoEnd["length"]!!.jsonPrimitive.int >= 32, "last phrase stays after stop: $infoEnd")
+        } finally {
+            runCatching { svc.stop() }
+            runCatching { scope.cancel() }
+            runCatching { dev.stop() }
+            runCatching { dev.disconnect() }
+            runCatching { dev.closeAndLog() }
+        }
+    }
 }

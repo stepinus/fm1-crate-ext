@@ -1,5 +1,58 @@
 # Changelog
 
+## 0.8.0-beta.16-experimental (2 January 2027) — EXPERIMENTAL
+
+Второй экспериментальный релиз: **сцены перформанса (Performance Scenes)** — 8 именованных
+снимков состояния перформанса с JSON-хранилищем в `filesDir`, экспортом/импортом через SAF и
+безопасным переключением при включённом assist. Старые 4 таба, тёмная тема и 94 инструмента
+не менялись; новых протоколов/прошивки нет — только приложение и ядро.
+
+- **Core `PerformanceScene`.** `core/src/jvmMain/kotlin/fm1/core/PerformanceScene.kt`:
+  `@Serializable PerformanceScene` — имя, дорожка 1..8 (`trk` 0..7), модель (только ручной
+  выбор `drumsedge` | `midimus-v2`, без автоподмены), такты 2..4 и длина, буфер вперёд 1..3,
+  политика `REPLACE`/`QUEUE`, style/BPM/heat/fill/seed, режим `continuation`/`variation`,
+  промпт MidiMus, ссылка на исходный луп/пару/библиотеку и параметры этого лупа
+  (`SceneLoopParams`: bars/bpm/key/scale/style/prompt/heat/fill/seed). `toConfig()` 1:1
+  превращает сцену в `LiveAssistConfig`, `validate()` честно отказывает на неизвестной модели
+  и неверных полях. `PerformanceScenes` — 8 слотов, нормализация, `encode/decode` с мягкой
+  миграцией пустых/старых/битых файлов (`SceneDecode.ok/error/slots/migrated/skipped`).
+  `PerformanceSceneStore(file)` — `load/save/put/delete/importJson/exportJson`, атомарная
+  запись (tmp → `Files.move(ATOMIC_MOVE)` с fallback), переживает перезапуск. `SceneApplyModel`
+  — чистый план переключения: assist выкл → один шаг (параметры); assist вкл → обязательное
+  подтверждение (`requiresConfirm`), шаги «мягкий STOP → новые параметры → перезапуск assist»,
+  при отсутствии связи/модели/занятости — честный отказ, без молчаливых кликов.
+- **Хранилище и SAF.** `AssistantManager`: `performanceSceneStore` =
+  `filesDir/assistant/performance-scenes.json`; активный слот в prefs (`perform_scene_active`);
+  `savePerformanceScene(slot, name)`, `deletePerformanceScene(slot)`,
+  `requestApplyPerformanceScene(slot)` → (если assist вкл) `confirmApplyPerformanceScene()` /
+  `cancelApplyPerformanceScene()`, `exportPerformanceScenesToUri(uri)` (JSON, SAF
+  `CreateDocument("application/json")`), `importPerformanceScenesFromUri(uri)` (SAF
+  `OpenDocument`, валидация до записи, импорт заменяет все 8 слотов). Применение при
+  включённом assist: мягкий STOP (`liveAssist.stop()`, FM-1 держит последнюю фразу) → запись
+  параметров в state+prefs → восстановление ссылки на луп/пару (если ещё есть, иначе честная
+  строка) → `liveAssist.start(cfg)` с конфигом сцены; ошибки показываются, ничего не глотается.
+- **UI.** На «Сцене» (`PerformScreen.kt`, ландшафт и портрет): панель «Сцены» — 8 крупных
+  тайлов (≥60 dp, двухколоночная сетка) с номером, именем и короткой сводкой, метки
+  «активна»/«изменена»/«= текущая» (`PerformanceScenes.matches`), кнопки ≥48 dp «Сохранить в
+  слот…» (диалог: слот + имя), «Применить», «Удалить» (подтверждение), «Экспорт»/«Импорт»;
+  при assist вкл карточка плана «Подтвердить/Отмена». В `MidiLoopsSection.kt` (Live-assist
+  My FM1) — та же секция «Сцены перформанса (8 слотов, JSON)»: выбор слота, сохранение с
+  именем, применение (план→подтверждение), удаление, экспорт/импорт. Haptic/keep-screen-on/
+  immersion/ландшафт и тёмная тема сохранены; новых разрешений нет.
+- **Тесты (+25 к 712 = 737).** `PerformanceSceneStoreTest` (8 слотов, перезапуск, битый/пустой/
+  старый файл, экспорт/импорт, все поля, детерминизм, валидация модели),
+  `PerformanceSceneApplyTest` (план/подтверждение/мягкий STOP/перезапуск/отказы),
+  `PerformanceSceneUiContractTest` (4 теста: тайлы ≥48 dp, имя+сводка, активна/изменена,
+  все кнопки, SAF, план→подтверждение, отсутствие автовыбора/бенчмарков, сохранность
+  haptic/keepScreenOn), host-e2e
+  `Stage7HostE2eTest.sceneSaveChangeApplyStopRestartAgainstHostFirmware` (реальная
+  host-прошивка AI v2: сцена A → перезапуск стора → смена состояния → сцена B при включённом
+  assist: план→подтверждение→мягкий STOP→перезапуск; проверены дорожка, такты, буфер вперёд,
+  REPLACE/QUEUE, модель и применённые фразы; отчёт `report.txt`).
+- **Осталось на физический FM-1/S23:** Cuttlefish-прогон UI-сценария выполнен (см. отчёт);
+  на реальном устройстве — тактильность/immersion, FGS при kill процесса, поведение SAF-
+  пикеров на прошивке телефона, BLE-реконнект с backoff (не в этом релизе).
+
 ## 0.8.0-beta.15-experimental (2 January 2027) — EXPERIMENTAL
 
 Первый **экспериментальный** релиз после роадмапа: экран «Сцена» (Perform) и минимальная

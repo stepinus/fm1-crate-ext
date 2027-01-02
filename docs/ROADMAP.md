@@ -39,6 +39,14 @@ A real-time advisor while the user plays the physical FM-1 themselves.
   or drives a **separate, linked FM-1**.
 - Both sides stay synchronized for a collaborative / duet performance.
 
+## Experimental: сцены перформанса (v0.8.0-beta.16-experimental, 2 января 2027)
+
+Второй экспериментальный релиз — приложение/ядро, без прошивки и протокола: 8 именованных
+сцен (`PerformanceScene`), JSON-хранилище в `filesDir` с атомарной записью и миграцией,
+экспорт/импорт JSON через SAF, безопасное переключение (план → подтверждение → мягкий STOP →
+новые параметры → перезапуск assist), панель сцен на «Сцене» и в Live-assist. Остаток: BLE
+auto-reconnect с backoff, «Поймать фразу» (#6), физический FM-1/S23.
+
 ## Experimental: экран «Сцена» (v0.8.0-beta.15-experimental, 2 января 2027)
 
 Первый экспериментальный релиз после роадмапа — приложение/ядро, без прошивки и протокола:

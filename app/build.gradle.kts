@@ -19,8 +19,8 @@ android {
         applicationId = "com.toonvank.crate"
         minSdk = 26
         targetSdk = 36
-        versionCode = 25
-        versionName = "0.8.0-beta.15-experimental"
+        versionCode = 26
+        versionName = "0.8.0-beta.16-experimental"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
     signingConfigs {

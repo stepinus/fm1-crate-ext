@@ -39,6 +39,12 @@ import fm1.core.LoopContinuation
 import fm1.core.LoopDiff
 import fm1.core.LoopMode
 import fm1.core.LoopPair
+import fm1.core.PerformanceScene
+import fm1.core.PerformanceSceneStore
+import fm1.core.PerformanceScenes
+import fm1.core.SceneApplyModel
+import fm1.core.SceneApplyPlan
+import fm1.core.SceneLoopParams
 import fm1.core.lastLoopOrNull
 import fm1.core.pairLoops
 import fm1.core.pairs
@@ -349,6 +355,14 @@ data class AssistantUiState(
     val liveAssistError: String? = null,
     /** Short result line of a Perform-screen transport/panic action. */
     val performMessage: String? = null,
+    // ---- Stage 9 (beta.16, experimental): «Сцены» — 8 named performance presets (JSON in filesDir) ----
+    val performanceScenes: List<PerformanceScene?> = PerformanceScenes.emptySlots(),
+    /** Slot last saved/applied (persisted), or null. */
+    val performanceSceneActive: Int? = null,
+    /** Plan waiting for explicit confirmation (assist is on: soft STOP → params → restart). */
+    val performanceScenePending: SceneApplyPlan? = null,
+    val performanceSceneMessage: String? = null,
+    val performanceSceneError: String? = null,
 )
 
 /** One pad of the generated pack as shown in the UI (file name inside the Samples inbox). */
@@ -425,6 +439,8 @@ class AssistantManager(
     val midiMusGenerator = MidiMusGenerator(midiMusEngine)
     /** Local MIDI loop library (filesDir/assistant/midi-loops, JSON + .mid). */
     val midiLoopLibrary = MidiLoopLibrary(File(app.filesDir, "assistant/midi-loops"))
+    /** Stage 9 (beta.16): 8 performance scenes in filesDir (atomic JSON, survives restarts). */
+    val performanceSceneStore = PerformanceSceneStore(File(app.filesDir, "assistant/${PerformanceScenes.FILE_NAME}"))
     /** Export/import folders for .mid files: app-private exports + adb-pushable external import folder. */
     val midiLoopExportsDir: File = File(app.filesDir, "exports").also { it.mkdirs() }
     val midiLoopImportDir: File = File(app.getExternalFilesDir(null) ?: app.filesDir, "import").also { it.mkdirs() }
@@ -487,6 +503,8 @@ class AssistantManager(
     private val _state = MutableStateFlow(AssistantUiState(
         configured = configured(loadSettings()),
         bleSaved = ble.savedTarget(),
+        performanceScenes = runCatching { performanceSceneStore.load() }.getOrDefault(PerformanceScenes.emptySlots()),
+        performanceSceneActive = prefs.getInt("perform_scene_active", -1).takeIf { it in 0 until PerformanceScenes.MAX_SLOTS },
         liveAssistTrk = prefs.getInt("live_assist_trk", 0).coerceIn(0, 7),
         liveAssistModel = prefs.getString("live_assist_model", MidiLoopModels.DRUMS_EDGE)
             ?.takeIf { it == MidiLoopModels.DRUMS_EDGE || it == MidiLoopModels.MIDIMUS_V2 } ?: MidiLoopModels.DRUMS_EDGE,
@@ -3687,6 +3705,313 @@ class AssistantManager(
             val ok = runCatching { deviceFacade.stop() }.getOrDefault(false)
             _state.update { it.copy(performMessage = if (ok) "FM-1 STOP отправлен" else "FM-1 не принял STOP (нет связи?)") }
         }
+    }
+
+    // ---- Stage 9 (beta.16, experimental): «Сцены» — 8 named performance presets (JSON in filesDir + SAF) ----
+
+    /** Snapshot of the current performance setup (what «Сохранить в слот…» captures). */
+    fun currentPerformanceScene(name: String = ""): PerformanceScene {
+        val s = _state.value
+        val loop = s.midiLoopCurrent
+        val params = if (loop != null) SceneLoopParams(
+            bars = loop.bars, bpm = loop.bpm, key = loop.key, scale = loop.scale, style = loop.style,
+            prompt = loop.prompt, heat = loop.heat, fill = loop.fill, seed = loop.seed,
+        ) else SceneLoopParams(
+            bars = s.liveAssistBars, bpm = s.liveAssistBpm, key = "", scale = "", style = s.liveAssistStyle,
+            prompt = s.liveAssistPrompt, heat = s.liveAssistHeat, fill = s.liveAssistFill, seed = s.liveAssistSeed,
+        )
+        return PerformanceScene(
+            name = name.trim().take(60),
+            trk = s.liveAssistTrk,
+            modelId = s.liveAssistModel,
+            bars = s.liveAssistBars,
+            ahead = s.liveAssistAhead,
+            policy = s.liveAssistPolicy,
+            style = s.liveAssistStyle,
+            bpm = s.liveAssistBpm,
+            heat = s.liveAssistHeat,
+            fill = s.liveAssistFill,
+            seed = s.liveAssistSeed,
+            mode = s.liveAssistMode,
+            prompt = s.liveAssistPrompt,
+            loopId = loop?.id,
+            pairId = s.midiDevPairId,
+            libraryRef = loop?.name?.takeIf { it.isNotBlank() },
+            loopParams = params,
+        )
+    }
+
+    /** Saves the current setup into one of the 8 slots (atomic JSON in filesDir, survives restarts). */
+    fun savePerformanceScene(slot: Int, name: String? = null) {
+        if (slot !in 0 until PerformanceScenes.MAX_SLOTS) return
+        val existing = _state.value.performanceScenes.getOrNull(slot)?.name ?: ""
+        val chosenName = (name?.trim()?.takeIf { it.isNotEmpty() } ?: existing).take(60)
+        val scene = PerformanceScenes.normalize(currentPerformanceScene("").copy(name = chosenName))
+        val err = scene.validate()
+        if (err != null) {
+            _state.update { it.copy(performanceSceneError = "Сцена не сохранена: $err", performanceSceneMessage = null) }
+            return
+        }
+        try {
+            withContextBlocking { performanceSceneStore.put(slot, scene) }
+        } catch (e: Throwable) {
+            _state.update { it.copy(performanceSceneError = "Сцена не сохранена: ${(e.message ?: "ошибка").take(200)}", performanceSceneMessage = null) }
+            return
+        }
+        prefs.edit().putInt("perform_scene_active", slot).apply()
+        val slots = runCatching { performanceSceneStore.load() }.getOrDefault(PerformanceScenes.emptySlots())
+        _state.update {
+            it.copy(
+                performanceScenes = slots, performanceSceneActive = slot,
+                performanceSceneMessage = "Сцена «${scene.displayName(slot)}» сохранена в слот ${slot + 1}: ${scene.summary()}",
+                performanceSceneError = null,
+            )
+        }
+    }
+
+    /** Clears one scene slot (the JSON file keeps the other 7). */
+    fun deletePerformanceScene(slot: Int) {
+        if (slot !in 0 until PerformanceScenes.MAX_SLOTS) return
+        val name = _state.value.performanceScenes.getOrNull(slot)?.displayName(slot) ?: "Слот ${slot + 1}"
+        try {
+            withContextBlocking { performanceSceneStore.delete(slot) }
+        } catch (e: Throwable) {
+            _state.update { it.copy(performanceSceneError = "Слот не очищен: ${(e.message ?: "ошибка").take(200)}") }
+            return
+        }
+        val slots = runCatching { performanceSceneStore.load() }.getOrDefault(PerformanceScenes.emptySlots())
+        val active = _state.value.performanceSceneActive
+        val newActive = if (active == slot) null else active
+        if (newActive == null) prefs.edit().remove("perform_scene_active").apply()
+        _state.update {
+            it.copy(
+                performanceScenes = slots, performanceSceneActive = newActive,
+                performanceScenePending = it.performanceScenePending?.takeIf { p -> p.slot != slot },
+                performanceSceneMessage = "Слот ${slot + 1} («$name») очищен", performanceSceneError = null,
+            )
+        }
+    }
+
+    /**
+     * Applies a scene. Assist off → parameters are applied at once. Assist on → nothing happens
+     * until [confirmApplyPerformanceScene]: the plan is shown (soft STOP → new parameters →
+     * restart). Never clicks silently and never substitutes the scene's model.
+     */
+    fun requestApplyPerformanceScene(slot: Int) {
+        if (slot !in 0 until PerformanceScenes.MAX_SLOTS) return
+        val s = _state.value
+        if (s.performanceScenePending != null) {
+            _state.update { it.copy(performanceSceneError = "Сначала подтверди или отмени применение другой сцены", performanceSceneMessage = null) }
+            return
+        }
+        val scene = s.performanceScenes.getOrNull(slot)
+        val plan = SceneApplyModel.plan(
+            slot = slot, scene = scene,
+            assistOn = s.liveAssist.on,
+            modelReady = s.midiMusModelReady,
+            connected = device.value.connected,
+            busy = s.liveAssistBusy,
+        )
+        if (!plan.valid) {
+            _state.update { it.copy(performanceScenePending = null, performanceSceneError = plan.error, performanceSceneMessage = null) }
+            return
+        }
+        if (plan.requiresConfirm) {
+            _state.update { it.copy(performanceScenePending = plan, performanceSceneMessage = plan.summary, performanceSceneError = null) }
+            return
+        }
+        executeApplyPerformanceScene(plan, scene ?: return)
+    }
+
+    /** Explicit «Подтвердить» of the scene plan: soft STOP → apply parameters → restart assist. */
+    fun confirmApplyPerformanceScene() {
+        val pending = _state.value.performanceScenePending ?: return
+        val scene = _state.value.performanceScenes.getOrNull(pending.slot)
+        _state.update { it.copy(performanceScenePending = null) }
+        if (scene == null) {
+            _state.update { it.copy(performanceSceneError = "Слот ${pending.slot + 1} пуст — сцена не применена") }
+            return
+        }
+        executeApplyPerformanceScene(pending, scene)
+    }
+
+    fun cancelApplyPerformanceScene() {
+        _state.update { it.copy(performanceScenePending = null, performanceSceneMessage = "Применение сцены отменено", performanceSceneError = null) }
+    }
+
+    private fun executeApplyPerformanceScene(plan: SceneApplyPlan, scene: PerformanceScene) {
+        val slot = plan.slot
+        val alreadyOn = _state.value.liveAssist.on
+        _state.update {
+            it.copy(
+                liveAssistBusy = true, performanceSceneError = null,
+                performanceSceneMessage = "Применяю сцену «${scene.displayName(slot)}»" + (if (plan.steps.contains(SceneApplyModel.STEP_ASSIST_STOP)) ": мягкий STOP…" else "…"),
+            )
+        }
+        work.launch {
+            val problems = ArrayList<String>()
+            var tail = ""
+            try {
+                // 1. Soft STOP of the active assist (the FM-1 keeps the last phrase), only if it was on.
+                if (plan.steps.contains(SceneApplyModel.STEP_ASSIST_STOP) && alreadyOn) {
+                    val r = runCatching { liveAssist.stop() }.getOrElse { fm1.core.LiveAssistResult(false, error = (it.message ?: "ошибка").take(200)) }
+                    _state.update {
+                        it.copy(
+                            liveAssist = r.status,
+                            liveAssistMessage = if (r.ok) r.message.ifBlank { it.liveAssistMessage } else it.liveAssistMessage,
+                        )
+                    }
+                    if (!r.ok) problems += "мягкий STOP: ${r.error ?: "не подтверждён"}"
+                }
+                // 2. New parameters into state and prefs (the same fields the Live-assist panel edits).
+                applyPerformanceSceneParams(scene)
+                // 3. Restore the loop/pair/library reference if it still exists (best effort, honest note).
+                restorePerformanceSceneRefs(scene, problems)
+                // 4. Mark the slot active.
+                prefs.edit().putInt("perform_scene_active", slot).apply()
+                val slots = runCatching { performanceSceneStore.load() }.getOrDefault(PerformanceScenes.emptySlots())
+                _state.update { it.copy(performanceSceneActive = slot, performanceScenes = slots) }
+                // 5. Restart the assist with the scene's config when the plan says so.
+                if (plan.steps.contains(SceneApplyModel.STEP_ASSIST_RESTART)) {
+                    val cfg = scene.toConfig()
+                    if (cfg == null) {
+                        problems += "конфиг сцены невалиден — assist не перезапущен"
+                    } else if (cfg.modelId == MidiLoopModels.MIDIMUS_V2 && !_state.value.midiMusModelReady) {
+                        problems += "MidiMus-GPT v2 не скачана — assist не перезапущен"
+                    } else {
+                        val r = runCatching { liveAssist.start(cfg) }.getOrElse { fm1.core.LiveAssistResult(false, error = (it.message ?: "ошибка").take(200)) }
+                        _state.update {
+                            it.copy(
+                                liveAssist = r.status,
+                                liveAssistMessage = if (r.ok) r.message else it.liveAssistMessage,
+                                liveAssistError = if (r.ok) null else r.error,
+                            )
+                        }
+                        if (r.ok) tail = " · assist перезапущен с новыми параметрами" else problems += "перезапуск assist: ${r.error ?: "ошибка"}"
+                    }
+                } else if (plan.wasAssistOn && !plan.willRestartAssist) {
+                    tail = " · assist остановлен, FM-1 не подключён — параметры применены"
+                }
+            } finally {
+                val msg = "Сцена «${scene.displayName(slot)}» применена: ${scene.summary()}$tail"
+                _state.update {
+                    it.copy(
+                        liveAssistBusy = false,
+                        performanceSceneMessage = msg,
+                        performanceSceneError = if (problems.isEmpty()) null else problems.joinToString("; ").take(240),
+                    )
+                }
+            }
+        }
+    }
+
+    /** Writes the scene's live-assist fields into state and prefs (identical keys to the panel). */
+    private fun applyPerformanceSceneParams(scene: PerformanceScene) {
+        val v = PerformanceScenes.normalize(scene)
+        prefs.edit()
+            .putInt("live_assist_trk", v.trk)
+            .putString("live_assist_model", v.normalizedModel)
+            .putInt("live_assist_ahead", v.ahead)
+            .putInt("live_assist_bars", v.bars)
+            .putString("live_assist_policy", v.normalizedPolicy)
+            .putString("live_assist_style", v.normalizedStyle)
+            .putInt("live_assist_bpm", v.bpm)
+            .putFloat("live_assist_heat", v.heat.toFloat())
+            .putBoolean("live_assist_fill", v.fill)
+            .putLong("live_assist_seed", v.seed)
+            .putString("live_assist_mode", v.normalizedMode)
+            .putString("live_assist_prompt", v.prompt)
+            .apply()
+        _state.update {
+            it.copy(
+                liveAssistTrk = v.trk, liveAssistModel = v.normalizedModel, liveAssistAhead = v.ahead,
+                liveAssistBars = v.bars, liveAssistPolicy = v.normalizedPolicy, liveAssistStyle = v.normalizedStyle,
+                liveAssistBpm = v.bpm, liveAssistHeat = v.heat, liveAssistFill = v.fill,
+                liveAssistSeed = v.seed, liveAssistMode = v.normalizedMode, liveAssistPrompt = v.prompt,
+                liveAssistError = null,
+            )
+        }
+    }
+
+    /** Restores the source loop/pair reference saved in the scene; says so when it is gone. */
+    private suspend fun restorePerformanceSceneRefs(scene: PerformanceScene, problems: MutableList<String>) {
+        val library = withContext(Dispatchers.IO) { runCatching { midiLoopLibrary.list() }.getOrDefault(emptyList()) }
+        val pairs = withContext(Dispatchers.IO) { runCatching { midiLoopLibrary.pairs() }.getOrDefault(emptyList()) }
+        _state.update { it.copy(midiLoopLibrary = library.ifEmpty { it.midiLoopLibrary }, midiDevPairs = pairs.ifEmpty { it.midiDevPairs }) }
+        val loopId = scene.loopId
+        if (loopId != null) {
+            val loop = library.firstOrNull { it.id == loopId }
+                ?: withContext(Dispatchers.IO) { runCatching { midiLoopLibrary.load(loopId) }.getOrNull() }
+            if (loop != null) _state.update { it.copy(midiLoopCurrent = loop) }
+            else problems += "луп $loopId не найден в библиотеке — применены параметры сцены"
+        } else if (scene.libraryRef != null) {
+            val loop = library.firstOrNull { it.name == scene.libraryRef }
+            if (loop != null) _state.update { it.copy(midiLoopCurrent = loop) }
+            else problems += "запись «${scene.libraryRef}» не найдена — применены параметры сцены"
+        }
+        val pairId = scene.pairId
+        if (pairId != null) {
+            if (pairs.any { it.pairId == pairId }) selectMidiDevPair(pairId)
+            else problems += "пара $pairId не найдена в библиотеке — применены параметры сцены"
+        }
+    }
+
+    /** Writes all 8 slots as JSON to a user-picked SAF document (application/json). */
+    fun exportPerformanceScenesToUri(uri: Uri) {
+        work.launch {
+            try {
+                val text = withContext(Dispatchers.IO) { performanceSceneStore.exportJson() }
+                withContext(Dispatchers.IO) {
+                    app.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                        ?: throw IllegalStateException("не удалось открыть файл для записи")
+                }
+                val n = _state.value.performanceScenes.count { it != null }
+                _state.update {
+                    it.copy(
+                        performanceSceneMessage = "Сцены экспортированы: JSON, занято $n из 8 (${text.toByteArray(Charsets.UTF_8).size} Б)",
+                        performanceSceneError = null,
+                    )
+                }
+            } catch (e: Throwable) {
+                _state.update { it.copy(performanceSceneError = "Экспорт сцен не удался: ${(e.message ?: "ошибка").take(200)}") }
+            }
+        }
+    }
+
+    /** Imports 8-slot scenes JSON picked through SAF; validates and replaces the slots atomically. */
+    fun importPerformanceScenesFromUri(uri: Uri) {
+        work.launch {
+            try {
+                val text = withContext(Dispatchers.IO) {
+                    app.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+                        ?: throw IllegalStateException("не удалось открыть файл")
+                }
+                val dec = withContext(Dispatchers.IO) { performanceSceneStore.importJson(text) }
+                if (!dec.ok) {
+                    _state.update { it.copy(performanceSceneError = "Импорт сцен не выполнен: ${dec.error ?: "ошибка"}") }
+                    return@launch
+                }
+                val slots = runCatching { performanceSceneStore.load() }.getOrDefault(PerformanceScenes.emptySlots())
+                prefs.edit().remove("perform_scene_active").apply()
+                _state.update {
+                    it.copy(
+                        performanceScenes = slots, performanceSceneActive = null, performanceScenePending = null,
+                        performanceSceneMessage = "Импортировано сцен: ${slots.count { s -> s != null }} из 8 (JSON заменяет слоты)",
+                        performanceSceneError = null,
+                    )
+                }
+            } catch (e: Throwable) {
+                _state.update { it.copy(performanceSceneError = "Импорт сцен не удался: ${(e.message ?: "ошибка").take(200)}") }
+            }
+        }
+    }
+
+    /** Small synchronous store write off the main thread (the JSON file is a few KB). */
+    private fun withContextBlocking(block: () -> Unit) {
+        val t = Thread(null, block, "fm1-scene-store", 512 * 1024)
+        t.start()
+        t.join(3_000)
+        if (t.isAlive) throw IllegalStateException("запись сцен не завершилась")
     }
 
     // ---- Stage 6 (beta.13): continuation / variation of a phrase, A/B listening, library pair ----
