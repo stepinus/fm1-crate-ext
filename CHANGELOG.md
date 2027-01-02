@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+- **Эмуляторный стенд задокументирован: `docs/EMULATOR_TESTING.md`.** Русский
+  runbook для агента: что работает сейчас (Cuttlefish arm64 Android 17, сборка
+  17364428, Bluetooth через netsim/rootcanal, BLE-MIDI периферия FM-1 через
+  Bumble, `fm1-live` + прошивка `loom-0.47`, APK `com.toonvank.crate.debug`,
+  serial `127.0.0.1:6520`, web 8443), пошаговый запуск (host-resources после
+  ребута, `cvd.sh`, `enable-midi.sh` и потеря MIDI-overlay, `fm1-live`, мост,
+  ADB install/prefs/запуск, проверки `dumpsys bluetooth_manager`/`dumpsys midi`),
+  JVM-тесты и e2e сценарий скан→connect→LCP/SR, исправленные грабли (SysEx через
+  ALSA ctypes, BLE-MIDI таймстемпы внутри SysEx, перезапуск моста после
+  `fm1-live`, адрес `F1:5B:1D:00:00:01`, prefs `tutor_physical_firmware=loom8`,
+  отдельное подключение Screen, RouterAI key не хранится в репозитории) и
+  ограничения (USB passthrough/реальное железо).
+- **Рабочие скрипты стенда добавлены в репозиторий:** `tools/emulator/cuttlefish/`
+  (`cvd.sh`, `enable-midi.sh` + README) и `tools/emulator/ble-midi/`
+  (`fm1_ble_peripheral.py`, `alsaseq_out.py` + README). Секретов нет; пути к
+  образам/бинарникам/venv остаются хостовыми. Отчёты стенда скопированы в
+  `docs/emulator/`.
+- **README:** ссылка на `docs/EMULATOR_TESTING.md` в разделе сборки/эмулятора.
+- **Проверено:** `./gradlew :core:jvmTest --console=plain` — 568 тестов, 0 fail
+  (на beta.6; в beta.5 было 562).
+
 ## 0.8.0-beta.6 (2 January 2027)
 
 - **Tutor скрыт из интерфейса и отложен на неопределённый срок (в самый конец бэклога).**

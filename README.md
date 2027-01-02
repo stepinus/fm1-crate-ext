@@ -138,6 +138,9 @@ You need JDK 17, the Android SDK (platform 36) with an NDK, and Rust.
 ```
 
 On an Android emulator the debug build connects to a simulated FM-1, so you can go through a whole install without one.
+For the full **Cuttlefish arm64 + BLE-MIDI FM-1** emulator rig (virtual BLE-MIDI peripheral
+over netsim, `fm1-live` with LOOM-8, `enable-midi.sh`, ADB/APK/prefs steps and e2e checks),
+see [docs/EMULATOR_TESTING.md](docs/EMULATOR_TESTING.md) (in Russian).
 [SKILLS.md](SKILLS.md) explains the code for contributors and AI assistants.
 
 The web and desktop versions:
