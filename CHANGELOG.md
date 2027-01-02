@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.8.0-beta.9.1 (2 January 2027)
+
+- **Фикс: модель MidiMus-GPT v2 снова скачивается.** В beta.9 она качалась с release-ассета
+  форка `models-v1` (`https://github.com/stepinus/fm1-crate-ext/releases/download/models-v1/midimus_v2_kv.onnx`),
+  но этот ассет не был создан (fail closed на remote-write), и URL отдавал **404** — карточка
+  MidiMus в «Лупы (MIDI)» не могла скачать модель, а значит и сгенерировать луп.
+- **ONNX-файл теперь лежит в репозитории форка: `models/midimus_v2_kv.onnx`** (48 093 959 Б, sha256
+  `57b38f6accac5be3ee287ce8952214f6e624e12a0dce5d4bbe353bb3b8655124`, Apache-2.0,
+  `RedCatTeam/MidiMus-GPT-v2`), в `.gitattributes` добавлено `*.onnx binary`. В APK файла нет
+  (он не в `assets/`), по-прежнему качается по требованию в `filesDir/models/midimus-v2`.
+- **URL модели:** primary — raw в репо
+  `https://raw.githubusercontent.com/stepinus/fm1-crate-ext/dev/models/midimus_v2_kv.onnx`
+  (`MidiLoopCatalog.MODELS_RAW_BASE` / `MIDIMUS_ONNX_URL`); старый release-URL оставлен
+  fallback-ом (`MIDIMUS_ONNX_FALLBACK_URL`), который `MidiMusModelStore` пробует один раз, если
+  primary-загрузка не удалась (отмена не ретраится). Размер и SHA-256 не менялись, проверка
+  размера + SHA-256 перед `ready()` та же.
+- **Тесты.** `MidiLoopStage2Test`: проверка новых URL модели, `MidiMusModelStore` тянет raw-URL
+  первым и падает на release-URL только вторым, отмена не приводит к fallback.
+- MIDI-GPT `yellow_small` по-прежнему не включён (перенесён дальше).
+
 ## 0.8.0-beta.9 (2 January 2027)
 
 - **Этап 2: on-device MIDI-лупы (Drums Edge + MidiMus-GPT v2), ручной выбор модели.** Новый раздел
@@ -18,7 +38,9 @@
   (48 093 959 Б, fp32 single-graph KV-cache, Apache-2.0, `RedCatTeam/MidiMus-GPT-v2`, sha256
   `57b38f6a…8655124`) скачивается по требованию в `filesDir/models/midimus-v2` с проверкой
   размера + SHA-256 (`MidiMusModelStore`, требует ≥2× свободного места, отменяемо) из
-  release-ассета форка `models-v1` (`https://github.com/stepinus/fm1-crate-ext/releases/download/models-v1/midimus_v2_kv.onnx`).
+  release-ассета форка `models-v1` (`https://github.com/stepinus/fm1-crate-ext/releases/download/models-v1/midimus_v2_kv.onnx`)
+  — в beta.9.1 заменено на raw `models/` в репо, т.к. ассет `models-v1` не был создан и URL отдавал 404
+  (см. 0.8.0-beta.9.1).
   Токенизатор портирован в Kotlin по Python-референсу (`text_vocab.json`, 1262 токена: BOS/SEP/EOS,
   SHIFT_0..49, TRK_0/1, P_0..127, D_1..96, `w:<слово>`; цифры в промпте посимвольно). ONNX-граф:
   `idx [1,T]`, `past_k/past_v [6,1,6,L,64]`, `start` → `logits [1,1262]`, `present_k/v`.

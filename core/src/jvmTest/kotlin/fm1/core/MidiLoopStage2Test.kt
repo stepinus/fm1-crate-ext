@@ -169,7 +169,9 @@ class MidiLoopStage2Test {
         assertTrue(mm.supportsPrompt && mm.supportsKey && mm.supportsScale && mm.supportsBpm)
         assertEquals(48_093_959L, mm.sizeBytes)
         assertEquals(64, mm.sha256.length)
-        assertTrue(mm.url.startsWith("https://github.com/stepinus/fm1-crate-ext/releases/download/models-v1/"))
+        assertTrue(mm.url.startsWith("https://raw.githubusercontent.com/stepinus/fm1-crate-ext/dev/models/"))
+        assertEquals("https://raw.githubusercontent.com/stepinus/fm1-crate-ext/dev/models/midimus_v2_kv.onnx", mm.url)
+        assertEquals("https://github.com/stepinus/fm1-crate-ext/releases/download/models-v1/midimus_v2_kv.onnx", MidiLoopCatalog.MIDIMUS_ONNX_FALLBACK_URL)
         assertNull(MidiLoopCatalog.capabilities("auto"))
         assertNull(MidiLoopCatalog.capabilities(""))
         // The card has no quality/benchmark/speed field: there is nothing for an auto-pick to rank.
@@ -183,6 +185,40 @@ class MidiLoopStage2Test {
         assertFalse(Json.parseToJsonElement(res).jsonObject["ok"]!!.jsonPrimitive.boolean)
         assertTrue(res.contains("Автовыбора нет"), res)
         assertNull(set.lastLoopId)
+    }
+
+    @Test fun midiMusModelStoreTriesRawPrimaryThenReleaseFallback() = runBlocking {
+        val urls = ArrayList<String>()
+        val failing: ModelFetcher = { url, _, _, _ ->
+            urls += url
+            throw IllegalStateException("Download failed: HTTP 404")
+        }
+        val store = MidiMusModelStore(tempDir("midimus-store"), failing)
+        assertEquals(
+            listOf(ModelFileSpec(MidiLoopCatalog.MIDIMUS_ONNX, MidiLoopCatalog.MIDIMUS_ONNX_URL, 48_093_959L, MidiLoopCatalog.MIDIMUS_ONNX_SHA256)),
+            store.specs,
+        )
+        var failed = false
+        try { store.ensure() } catch (e: IllegalStateException) { failed = true }
+        assertTrue(failed)
+        assertEquals(listOf(MidiLoopCatalog.MIDIMUS_ONNX_URL, MidiLoopCatalog.MIDIMUS_ONNX_FALLBACK_URL), urls)
+        // Raw first, then the legacy release asset; never a third attempt, nothing half-stored.
+        assertFalse(store.ready())
+        assertFalse(File(store.dir, "${MidiLoopCatalog.MIDIMUS_ONNX}.part").exists())
+    }
+
+    @Test fun midiMusModelStoreDoesNotFallBackOnCancellation() = runBlocking {
+        val urls = ArrayList<String>()
+        val cancelling: ModelFetcher = { url, _, _, _ ->
+            urls += url
+            throw kotlinx.coroutines.CancellationException("Загрузка отменена")
+        }
+        val store = MidiMusModelStore(tempDir("midimus-store-cancel"), cancelling)
+        var cancelled = false
+        try { store.ensure() } catch (e: kotlinx.coroutines.CancellationException) { cancelled = true }
+        assertTrue(cancelled)
+        assertEquals(listOf(MidiLoopCatalog.MIDIMUS_ONNX_URL), urls)
+        assertFalse(store.ready())
     }
 
     @Test fun tokenizerMatchesReferenceLayoutAndRoundTrips() {

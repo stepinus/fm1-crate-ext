@@ -1,5 +1,6 @@
 package fm1.core
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 
 /** What a MIDI loop model can do; shown to the user and used for parameter validation. */
@@ -80,12 +81,19 @@ data class MidiLoopModelCard(
 
 object MidiLoopCatalog {
     const val MODELS_TAG: String = "models-v1"
+
+    /** Legacy release asset base: `models-v1` is not published (404), kept only as a last-resort fallback. */
     const val RELEASE_BASE: String = "https://github.com/stepinus/fm1-crate-ext/releases/download/$MODELS_TAG"
+
+    /** Primary source: the ONNX file is committed in the fork repo under `models/` and served raw. */
+    const val MODELS_RAW_BASE: String = "https://raw.githubusercontent.com/stepinus/fm1-crate-ext/dev/models"
 
     const val MIDIMUS_ONNX: String = "midimus_v2_kv.onnx"
     const val MIDIMUS_ONNX_BYTES: Long = 48_093_959L
     /** SHA-256 of the fp32 KV-cache single-graph export (`midimus_v2_kv.onnx`). */
     const val MIDIMUS_ONNX_SHA256: String = "57b38f6accac5be3ee287ce8952214f6e624e12a0dce5d4bbe353bb3b8655124"
+    const val MIDIMUS_ONNX_URL: String = "$MODELS_RAW_BASE/$MIDIMUS_ONNX"
+    const val MIDIMUS_ONNX_FALLBACK_URL: String = "$RELEASE_BASE/$MIDIMUS_ONNX"
     const val MIDIMUS_VOCAB_SHA256: String = "c553b02374200ea4ca1da98b1dc8499bfa7780ca776838fd24445200b314e1d7"
 
     val DRUMS_EDGE: MidiLoopCapabilities = MidiLoopCapabilities(
@@ -129,7 +137,7 @@ object MidiLoopCatalog {
         supportsSeed = true,
         sizeBytes = MIDIMUS_ONNX_BYTES,
         sha256 = MIDIMUS_ONNX_SHA256,
-        url = "$RELEASE_BASE/$MIDIMUS_ONNX",
+        url = MIDIMUS_ONNX_URL,
         inApk = false,
         requiresDownload = true,
         license = "Apache-2.0",
@@ -180,9 +188,27 @@ class MidiMusModelStore(
     fetch: ModelFetcher = defaultModelFetcher,
 ) {
     val specs: List<ModelFileSpec> = listOf(
-        ModelFileSpec(MidiLoopCatalog.MIDIMUS_ONNX, "${MidiLoopCatalog.RELEASE_BASE}/${MidiLoopCatalog.MIDIMUS_ONNX}", MidiLoopCatalog.MIDIMUS_ONNX_BYTES, MidiLoopCatalog.MIDIMUS_ONNX_SHA256),
+        ModelFileSpec(MidiLoopCatalog.MIDIMUS_ONNX, MidiLoopCatalog.MIDIMUS_ONNX_URL, MidiLoopCatalog.MIDIMUS_ONNX_BYTES, MidiLoopCatalog.MIDIMUS_ONNX_SHA256),
     )
-    private val inner = TinyGrooveModelStore(dir, specs, fetch)
+    /**
+     * Primary URL is the raw file in the fork repo's `models/`; if that transfer fails the legacy
+     * release asset is tried once as a fallback (it is not published today, so the raw URL is the
+     * one that works). Cancellation is never retried.
+     */
+    private val fallbackFetch: ModelFetcher = { url, dest, maxBytes, progress ->
+        try {
+            fetch(url, dest, maxBytes, progress)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (url == MidiLoopCatalog.MIDIMUS_ONNX_URL) {
+                fetch(MidiLoopCatalog.MIDIMUS_ONNX_FALLBACK_URL, dest, maxBytes, progress)
+            } else {
+                throw e
+            }
+        }
+    }
+    private val inner = TinyGrooveModelStore(dir, specs, fallbackFetch)
     val onnxFile: java.io.File get() = java.io.File(dir, MidiLoopCatalog.MIDIMUS_ONNX)
     val totalBytes: Long get() = inner.totalBytes
     fun ready(): Boolean = inner.ready()
