@@ -39,6 +39,16 @@ class AssistantToolSet(
     textureGenerator: TextureGenerator? = null,
     textureLocalReady: Boolean = textureGenerator != null,
     sfxBackend: SfxBackend? = null,
+    /** Wiki manuals (LOOM-8, FM-1, SHRUB); null = not loaded -> manual tools answer honestly. */
+    val manuals: ManualLibrary? = null,
+    /** Per-session cache of sections already read by fm1_manual_read (LRU + character budget). */
+    val manualCache: ManualReadCache = ManualReadCache(),
+    /**
+     * Production gate (AssistantAgent.runTurn sets true): a destructive call is held as a
+     * «План → Подтвердить» card and nothing is written until [confirmPending]; direct construction
+     * in unit tests leaves it off so the tools can be exercised without the dialog.
+     */
+    val gated: Boolean = false,
 ) {
     val bank = BankSession(device, bankInbox)
     /** On-device drum sample generator (app TinyGrooveEngine); null when not wired (honest tool error). */
@@ -63,6 +73,10 @@ class AssistantToolSet(
     }
     private val lock = Any()
     private var ops = 0
+    private var approvedKey: String? = null
+    private var pendingCard: DestructiveCard? = null
+    private var pendingRun: (suspend () -> String)? = null
+    private var rollbackPoint: SafetySnapshot? = null
     private val _traces = ArrayList<ToolTrace>()
     private val callCounts = HashMap<String, Int>()
     private var lcpUnavailableLatch = false
@@ -155,7 +169,13 @@ class AssistantToolSet(
     // Phase 3c: textures (TinyAudio-MF on-device / Stable Audio 3 cloud) into the Samples inbox.
     val textureGenerate = Fm1TextureGenerateTool(this)
 
+    // Stage 1: wiki manuals (outline/read/search + citation check, no embeddings).
+    val manualOutline = Fm1ManualOutlineTool(this)
+    val manualRead = Fm1ManualReadTool(this)
+    val manualSearch = Fm1ManualSearchTool(this)
+
     val tools: List<SimpleTool<*>> = listOf(
+        manualOutline, manualRead, manualSearch,
         connect, disconnect, status, events, button, turn, note, play, stop, master, releaseAll, wait,
         lcpStatus, lcpGetState, lcpMenu, lcpMenuAction, lcpConfirm, lcpUiNav,
         lcpParamSet, lcpParamDelta, lcpParamOptions, lcpSelectTrack, lcpTransport, lcpTempo,
@@ -191,6 +211,28 @@ class AssistantToolSet(
                 else -> null
             }
         }
+        // Safety gate (production only): a destructive call is not executed. It is returned to the
+        // model as a «План → Подтвердить» card with an auto-snapshot for «Откатить»; only
+        // [confirmPending] (the UI button) runs the held call.
+        if (guard == null && n < maxOps && gated && ToolSafety.wouldMutate(tool, args)) {
+            val preApproved = synchronized(lock) { val a = approvedKey == key; if (a) approvedKey = null; a }
+            if (!preApproved) {
+                val snap = runCatching { SafetySnapshot(device.snapshot(), device.lcpState(), System.currentTimeMillis()) }.getOrNull()
+                val card = DestructiveCard(
+                    id = "card-$n-$tool", tool = tool, argsJson = args,
+                    targets = ToolSafety.targets(tool, args, snap?.snapshot),
+                    summary = "Изменение на FM-1: $tool ${args.take(200)}",
+                    snapshot = snap, createdAt = System.currentTimeMillis(),
+                )
+                val text = card.toJson()
+                synchronized(lock) {
+                    pendingCard = card
+                    pendingRun = work
+                    _traces += ToolTrace(tool, args, text.take(2000))
+                }
+                return text
+            }
+        }
         val result = when {
             n >= maxOps -> "Device operation limit reached ($maxOps). Ask the user before continuing."
             guard != null -> guard
@@ -210,6 +252,58 @@ class AssistantToolSet(
             _traces += ToolTrace(tool, args, result.take(2000))
         }
         return result
+    }
+
+    /** The destructive card waiting for the user, if any (nothing has been written yet). */
+    val pending: DestructiveCard? get() = synchronized(lock) { pendingCard }
+    /** Snapshot that «Откатить» will restore, if a confirmed destructive call was made. */
+    val rollbackAvailable: Boolean get() = synchronized(lock) { rollbackPoint != null }
+
+    /**
+     * Runs the call held by the «План → Подтвердить» card (the UI «Подтвердить» button). The
+     * snapshot taken when the card was created becomes the rollback point.
+     */
+    suspend fun confirmPending(): String {
+        val held = synchronized(lock) {
+            val c = pendingCard ?: return "нет плана, ожидающего подтверждения"
+            val r = pendingRun
+            pendingCard = null
+            pendingRun = null
+            c to r
+        }
+        val (card, run) = held
+        if (run == null) return "план ${card.id} не может быть выполнен (вызов потерян)"
+        val result = try {
+            run()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            "error: ${(e.message ?: e::class.simpleName ?: "unknown").take(200)}"
+        }
+        synchronized(lock) {
+            if (card.snapshot != null) rollbackPoint = card.snapshot
+            _traces += ToolTrace(card.tool + "#confirm", card.argsJson, result.take(2000))
+        }
+        return result
+    }
+
+    /** «Откатить»: re-applies the snapshot taken before the last confirmed destructive call. */
+    suspend fun rollbackLast(): String {
+        val snap = synchronized(lock) { rollbackPoint } ?: return "откат недоступен: не было подтверждённых destructive-действий"
+        val res = snap.restore(device)
+        synchronized(lock) {
+            rollbackPoint = null
+            _traces += ToolTrace("rollback", "{}", res.take(2000))
+        }
+        return res
+    }
+
+    /** Drops the held call without executing it (the user dismissed the card). */
+    fun dismissPending(): Boolean = synchronized(lock) {
+        val had = pendingCard != null
+        pendingCard = null
+        pendingRun = null
+        had
     }
 
     companion object {

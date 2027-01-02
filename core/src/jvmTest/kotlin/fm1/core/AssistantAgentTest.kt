@@ -159,6 +159,7 @@ class AssistantAgentTest {
         // First model call: all tools (base 12 + LCP 31), the built-in system prompt + summary, history after summarizedUpTo, current user.
         assertEquals(2, fake.prompts.size, "tool call round, then final answer")
         val expectedTools = setOf(
+            "fm1_manual_outline", "fm1_manual_read", "fm1_manual_search",
             "fm1_connect", "fm1_disconnect", "fm1_status", "fm1_events", "fm1_button", "fm1_turn", "fm1_note",
             "fm1_play", "fm1_stop", "fm1_master", "fm1_release_all", "fm1_wait",
         ) + setOf(

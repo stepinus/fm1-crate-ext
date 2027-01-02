@@ -26,6 +26,11 @@ import fm1.core.DrumsEdge
 import fm1.core.MagentaPattern
 import fm1.core.PatternGenerateRequest
 import fm1.core.AssistantToolSet
+import fm1.core.DestructiveCard
+import fm1.core.ManualCitations
+import fm1.core.ManualLibrary
+import fm1.core.ManualReadCache
+import fm1.core.ManualStore
 import fm1.core.Fm1TextureGenerateArgs
 import fm1.core.TransportKind
 import fm1.core.BankPackPlan
@@ -214,6 +219,18 @@ data class AssistantUiState(
     val textureFile: String? = null,
     val texturePath: String? = null,
     val modelsPlaying: String? = null,
+    // ---- Stage 1 (beta.8): wiki manuals (remote-first) + destructive confirm card / rollback ----
+    /** `LOOM-8 v0.46 (с сервера) · SHRUB v2.95 (встроен в APK) · FM-1 v1.0 (встроен в APK)` or a loading note. */
+    val manualsLine: String = "",
+    /** Manuals note: why remote manuals were not used (fell back to cache/bundled), null when clean. */
+    val manualsNote: String? = null,
+    /** Destructive tool call held by the safety gate, waiting for «Подтвердить» (nothing written yet). */
+    val pendingCard: DestructiveCard? = null,
+    /** A confirmed destructive call left an auto-snapshot that «Откатить» can restore. */
+    val rollbackAvailable: Boolean = false,
+    val safetyBusy: Boolean = false,
+    val safetyMessage: String? = null,
+    val safetyError: String? = null,
 )
 
 /** One pad of the generated pack as shown in the UI (file name inside the Samples inbox). */
@@ -278,6 +295,16 @@ class AssistantManager(
     val tinyAudioEngine = TinyAudioEngine(tinyAudioModelDir, tinyAudioModelStore)
     /** Generated pattern templates (magenta-<uuid>) shared between turns for fm1_template_apply. */
     val patternStore = GeneratedPatternStore(File(app.filesDir, "assistant/generated-patterns"))
+    /** Wiki manuals (LOOM-8, FM-1, SHRUB): remote first, disk cache here, bundled APK copies as fallback. */
+    val manualCacheDir: File = File(app.filesDir, "assistant/manuals")
+    private val manualStore = ManualStore(manualCacheDir, bundled = { bundledManuals() })
+    /** Loaded manuals (null until the first load finishes); tools read this. */
+    @Volatile var manuals: ManualLibrary? = null
+        private set
+    /** Per-chat cache of sections already read by fm1_manual_read (LRU + character budget). */
+    val manualReadCache = ManualReadCache()
+    /** Tool set of the last turn: «Подтвердить»/«Откатить» run the held call and the snapshot on it. */
+    @Volatile private var lastTools: AssistantToolSet? = null
     private var modelJob: kotlinx.coroutines.Job? = null
     private var magentaModelJob: kotlinx.coroutines.Job? = null
     private var tinyAudioJob: kotlinx.coroutines.Job? = null
@@ -328,6 +355,7 @@ class AssistantManager(
             }
         }
         refreshStaged()
+        work.launch { loadManuals(online = true) }
         work.launch { refreshModelState() }
         work.launch { refreshMagentaModelState() }
         work.launch { refreshTinyAudioModelState() }
@@ -338,6 +366,79 @@ class AssistantManager(
             }
         }
         work.launch { loadInitial() }
+    }
+
+    /** Bundled manuals from APK assets (assets/manuals/<id>.md + index.json): the offline fallback. */
+    private fun bundledManuals(): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        runCatching {
+            val names = app.assets.list("manuals").orEmpty().filter { it.endsWith(".md") || it == ManualStore.INDEX_NAME }
+            for (n in names.sorted()) {
+                app.assets.open("manuals/$n").use { st -> out[n] = st.readBytes().toString(Charsets.UTF_8) }
+            }
+        }
+        return out
+    }
+
+    /**
+     * Loads the wiki manuals: remote index + files (validated, cached atomically on disk), then the
+     * disk cache, then the bundled APK copies. Never throws; the state line says honestly what is loaded.
+     */
+    suspend fun loadManuals(online: Boolean = true) {
+        val loaded = withContext(Dispatchers.IO) { runCatching { manualStore.load(online) }.getOrNull() }
+        if (loaded == null) {
+            _state.update { it.copy(manualsLine = "мануалы не загружены", manualsNote = "ошибка чтения встроенных мануалов") }
+            return
+        }
+        manuals = loaded.library
+        _state.update {
+            it.copy(manualsLine = loaded.line().ifBlank { "мануалы не найдены" }, manualsNote = loaded.remoteError)
+        }
+    }
+
+    /**
+     * «Подтвердить» on the destructive plan card: runs the held call on the same tool set (the
+     * snapshot taken before the card becomes the rollback point).
+     */
+    fun confirmDestructive() {
+        val t = lastTools ?: return
+        if (_state.value.safetyBusy) return
+        _state.update { it.copy(safetyBusy = true, safetyError = null, safetyMessage = null) }
+        work.launch {
+            val res = t.confirmPending()
+            val ok = !res.startsWith("error") && !res.startsWith("нет плана, ожидающего")
+            _state.update {
+                it.copy(
+                    safetyBusy = false, pendingCard = t.pending, rollbackAvailable = t.rollbackAvailable,
+                    safetyMessage = if (ok) res.take(400) else null,
+                    safetyError = if (ok) null else res.take(400),
+                )
+            }
+        }
+    }
+
+    /** Closes the destructive plan card without executing it. */
+    fun dismissDestructive() {
+        lastTools?.dismissPending()
+        _state.update { it.copy(pendingCard = null) }
+    }
+
+    /** «Откатить»: restores the LCP-visible state snapshot taken before the last destructive call. */
+    fun rollbackDestructive() {
+        val t = lastTools ?: return
+        if (_state.value.safetyBusy) return
+        _state.update { it.copy(safetyBusy = true, safetyError = null, safetyMessage = null) }
+        work.launch {
+            val res = t.rollbackLast()
+            val ok = !res.startsWith("Откат недоступен") && !res.startsWith("откат недоступен") && !res.startsWith("Откат не удался")
+            _state.update {
+                it.copy(
+                    safetyBusy = false, rollbackAvailable = t.rollbackAvailable,
+                    safetyMessage = if (ok) res.take(400) else null,
+                    safetyError = if (ok) null else res.take(400),
+                )
+            }
+        }
     }
 
     /** Endpoint/key/model/prompt from prefs; blanks fall back to the Tutor settings, then RouterAI defaults. */
@@ -447,12 +548,14 @@ class AssistantManager(
                         patternGenerator = magentaEngine, patternStore = patternStore,
                         textureGenerator = tinyAudioEngine, textureLocalReady = localReady,
                         sfxBackend = buildSfxBackend(settings),
+                        manuals = manuals, manualCache = manualReadCache,
                     )
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
                     AssistantTurn("Ошибка ассистента: ${(e.message ?: e::class.simpleName ?: "unknown").take(200)}")
                 }
+                lastTools = turn.tools
                 val at = System.currentTimeMillis()
                 val answer = ChatMessage("assistant", turn.answer, at, turn.traces)
                 val finished = storeLock.withLock {
@@ -470,6 +573,9 @@ class AssistantManager(
                 _state.update {
                     it.copy(
                         busy = false,
+                        pendingCard = turn.pending,
+                        rollbackAvailable = turn.tools?.rollbackAvailable == true,
+                        safetyMessage = null, safetyError = null,
                         bankPlan = when {
                             committed || aborted -> null
                             plan != null -> plan

@@ -1,6 +1,75 @@
 # Changelog
 
-## Unreleased
+## 0.8.0-beta.8 (2 January 2027)
+
+- **Мануалы в репозитории (вики-структура, markdown): LOOM-8 v0.46, SHRUB v2.95, FM-1 v1.0.**
+  `app/src/main/assets/manuals/` — `loom8.md` (30 разделов, из `charlesvestal/fm1-loom`
+  `docs/MANUAL.md`), `shrub.md` (33 раздела, из `shrub.audio/guide`, включая Appendix C —
+  factory MIDI CC map, MIDI/USB, drums, shortcuts), `fm1.md` (6 авторских разделов: управление,
+  прошивка, LCP, MIDI/USB/BLE, бэкап LM8B v2) и `index.json` (schema 1: id, title, short, version,
+  tier, file, sections, bytes). Формат раздела: `## Заголовок {#section_id}` + `Summary:` в
+  1–2 строки + тело; front-matter с `version`, `tier`, `updated`, `source` и `aliases`
+  (редиректы: `tempo → midi`, `kit → bank-kit`, `lcp-v1 → lcp`, `samples → slices`, …).
+  Сборка — `python3 tools/manuals/build_manuals.py` (источники в `tools/manuals/sources/`,
+  скрипт детерминированно пишет `.md` + `index.json`).
+- **Remote-first загрузчик `fm1.core.ManualStore` (jvmMain).** `index.json` + `<id>.md`
+  тянутся с `raw.githubusercontent.com/stepinus/fm1-crate-ext/dev/app/src/main/assets/manuals/`
+  → валидация (парсится, id совпадает, версия не старше встроенной, без дублей section_id и
+  висячих алиасов) → атомарная запись в дисковый кэш (`Files.move(ATOMIC_MOVE)`-стиль, `.tmp-`
+  не остаётся) → offline/ошибка сети/битая загрузка → последний валидный кэш → bundled из APK.
+  Строка статуса в UI: `LOOM-8 v0.46 (с сервера) · SHRUB v2.95 (встроен в APK) · FM-1 v1.0
+  (встроен в APK)`; при отказе от remote — заметка, почему. **Обновление мануала не требует
+  пересборки APK** (достаточно положить новую версию в `manuals/` в ветке `dev`).
+- **Слой мануалов для ассистента.** Инструменты `fm1_manual_outline(manual_id)` (компактное
+  оглавление: section_id + 1–2 строки, без полного текста), `fm1_manual_read(manual_id,
+  section_id, part, max_chars)` (постранично, `has_more`, лимит 400..8000 символов, возвращает
+  `citation` вида `[LOOM-8 guide → MIDI]`), `fm1_manual_search(manual_id, query, limit)`
+  (keyword/подстрочный поиск, все слова, сниппеты + section_id, без эмбеддингов). Алиасы и
+  заголовки резолвятся на чтение (`tempo` → `midi`). Прочитанные разделы кэшируются в сессии
+  (`ManualReadCache`: LRU по числу и символам, вытеснение устаревших, повторный `manual_read`
+  отдаёт `cached:true`). В системный промпт кладётся только компактное оглавление
+  (`ManualPrompt`, бюджет символов) + инструкция брать раздел инструментом и ссылаться
+  `[LOOM-8 guide → MIDI]`; полные тексты в промпт не попадают.
+- **Офлайн-проверка цитат (`ManualCitations`).** Каждая ссылка `[мануал → раздел]` в ответе
+  проверяется: раздел существует, а кавычечная цитата (если есть) дословно находится в тексте
+  этого раздела (нормализация пробелов/пунктуации). Несуществующий раздел, цитата не из
+  раздела или цитата «из головы» → `no_basis`: в UI ответ помечается «нет опоры в мануале»,
+  рядом показываются источники ответа и счётчик найденных цитат.
+- **Безопасное управление (классы инструментов).** `fm1.core.ToolSafety`: `READ` /
+  `REVERSIBLE` / `DESTRUCTIVE` для всего реестра (71 инструмент). Read и reversible (кнопки,
+  энкодеры, транспорт, навигация, LCP-чтение, мануалы) идут сразу. Destructive
+  (`fm1_template_apply` с confirm, `fm1_bank_commit`, `fm1_lcp_pattern_clear`,
+  `fm1_lcp_pattern_clone` с overwrite, `fm1_lcp_clip_paste`, `fm1_lcp_scene_clear`,
+  `fm1_lcp_scene_create`, `fm1_lcp_project_save` с allowReplace, `fm1_lcp_project_load` с
+  allowDiscard, `fm1_lcp_song_edit_slot`, `fm1_lcp_song_action`, `fm1_lcp_preset_step`,
+  `fm1_lcp_menu_action`, `fm1_lcp_confirm`, `fm1_midi_record_steps`) НЕ исполняются: gate в
+  `AssistantToolSet.track()` (включён всегда в `AssistantAgent.runTurn`) снимает автоснимок
+  (`SafetySnapshot`: транспорт/темп/сцена/выбор трека/паттерны/параметры) и возвращает карточку
+  `DestructiveCard` (`confirm_required`, `card_id`, `tool`, `args`, `targets` — список
+  затронутых слотов/паттернов/song-слотов, `snapshot`, сообщение «Ничего не изменено…»).
+  В UI — карточка «План → Подтвердить» с кнопками **Подтвердить** / **Отменить** и кнопка
+  **Откатить** после подтверждённого изменения. «Откатить» переприменяет снимок по LCP и честно
+  пишет, что снимок не перезаписывает (шаги паттернов, банк, содержимое `.loom8`).
+- **Проверка достижимости и профиля (честные отказы).** `fm1.core.Reachability`:
+  `FM-1 не найден…`, `не тот профиль прошивки…` (x0x — нет LCP/SR; LOOM-8 без LCP — «нужна
+  LOOM-8 Control 0.47»; «причина: no hello reply»), `нужен USB…` (банк/`.loom8`/бэкап по BLE
+  недоступны), строка профиля `LOOM-8 0.47 · USB · LCP v1 · банк/restore: доступны` /
+  `… · BLE · без LCP · банк/restore: только USB`; офлайн-подготовка всегда. Инструмент после
+  пропажи устройства отвечает «not connected», а не «готово».
+- **Eval-набор по мануалу: 38 вопросов** (`core/src/jvmTest/resources/manuals/eval.json`:
+  команды меню, энкодеры, bank/kit, slices, LCP-эквиваленты, темп/длина паттерна, сцены, MIDI,
+  SHRUB CC-карта, drums, USB/MIDI, восстановление) + тест `ManualWikiTest`: раздел существует,
+  все ключевые слова есть в тексте раздела, ответ с дословной цитатой проходит проверку цитат, а
+  выдуманная цитата с той же ссылкой — нет.
+- **E2E на реальном коде прошивки (`Stage1HostE2eTest`)** против `loom_host_serve` (C-исходники
+  LOOM-8 на хосте): outline → search → read → citation ok / fabricated → no_basis; destructive
+  `fm1_lcp_pattern_clear` удержан карточкой (состояние FM-1 не меняется) → Подтвердить (паттерн
+  очищен) → Откатить (сцена/темп/выбранный трек/параметры возвращены; шаги паттернов — честное
+  ограничение снимка) → после disconnect «FM-1 не найден». Отчёт: `build/stage1-e2e-run/report.txt`
+  (запуск с `FM1_HOST_EMU=…/loom_host_serve`).
+- **Тесты:** 607 (`:core:jvmTest`), 0 fail — было 587; добавлены `ManualWikiTest`,
+  `ManualStoreTest`, `ToolSafetyTest`, `Stage1HostE2eTest`; реестр инструментов 68 → 71
+  (мануалы) в контрактных тестах. APK: versionCode **17**, versionName `0.8.0-beta.8`.
 
 - **Эмуляторный стенд задокументирован: `docs/EMULATOR_TESTING.md`.** Русский
   runbook для агента: что работает сейчас (Cuttlefish arm64 Android 17, сборка

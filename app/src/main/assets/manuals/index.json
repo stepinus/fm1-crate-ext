@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "updated": "2027-01-02",
+  "manuals": [
+    {
+      "id": "loom8",
+      "title": "LOOM-8 guide",
+      "short": "LOOM-8",
+      "version": "0.46",
+      "tier": "upstream",
+      "file": "loom8.md",
+      "sections": 30,
+      "bytes": 115613
+    },
+    {
+      "id": "shrub",
+      "title": "SHRUB guide",
+      "short": "SHRUB",
+      "version": "2.95",
+      "tier": "upstream",
+      "file": "shrub.md",
+      "sections": 33,
+      "bytes": 133716
+    },
+    {
+      "id": "fm1",
+      "title": "FM-1 guide",
+      "short": "FM-1",
+      "version": "1.0",
+      "tier": "bundled",
+      "file": "fm1.md",
+      "sections": 6,
+      "bytes": 7083
+    }
+  ]
+}

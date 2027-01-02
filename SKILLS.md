@@ -15,6 +15,9 @@ description: Work on FM-1 Crate, the native Android app that browses, previews a
 | `core/…/Catalog.kt` | The hub's list, and verified downloads |
 | `core/…/Discover.kt` | Orders, filters, sharing. Add a `Sort` or `Trait` here and it shows up in the app |
 | `core/…/Library.kt` | Wishlist, queue, ratings, notes, history, and merging two copies |
+| `core/…/Manual.kt`, `ManualStore.kt`, `ManualTools.kt` | Manual wiki (LOOM-8/SHRUB/FM-1): parser, `manual_outline`/`manual_read`/`manual_search`, session read cache, prompt outline, citation check; remote-first loader (remote → disk cache → bundled APK) |
+| `app/src/main/assets/manuals/` + `tools/manuals/build_manuals.py` | The manual markdown wiki (`index.json` + `<id>.md`) and the generator that rebuilds it from `tools/manuals/sources/` |
+| `core/…/ToolSafety.kt` | Tool classes (read/reversible/destructive), «План → Подтвердить» card, `SafetySnapshot` + rollback, reachability/profile messages |
 | `core/src/sim/` | A simulated FM-1, for tests and for debug builds on an Android emulator |
 | `emu/` | Rust: fm1-emu behind a small JNI API |
 | `app/…/CrateViewModel.kt` | All state |
@@ -66,6 +69,16 @@ If the phone's video encoder fails, the WAV is still kept. Leaving the preview o
 
 The audio thread owns the emulated machine and paces it. Input and the picture have their own locks, so the UI never waits for it.
 `cd emu && cargo run --release --example bench -- file.fwsc 120` reports how much faster than real time a firmware runs.
+
+## Assistant manuals and safe control
+
+- Manuals are data, not code: edit the sources, run `python3 tools/manuals/build_manuals.py`, commit the generated `app/src/main/assets/manuals/` with the sources. Bump `version` in `index.json` and the file's front-matter whenever the text changes; the app only accepts a remote manual that is not older than the bundled one.
+- `section_id`s are a public contract (`[LOOM-8 guide → MIDI]` links, `manual_read` calls). Renaming a heading needs an alias in the generated front-matter so old ids keep resolving; `ManualWikiTest` fails on duplicate ids or dangling aliases.
+- Never put full manual sections into the system prompt: only the compact outline (`ManualPrompt`). Sections are fetched with the tools, and the offline citation check (`ManualCitations`) marks an answer «нет опоры в мануале» when a quoted phrase is not literally in the cited section.
+- A new tool that changes FM-1 state must be declared `DESTRUCTIVE` (and handled in `ToolSafety.wouldMutate`/`targets`) or shown non-mutating: `ToolSafetyTest` requires the destructive set to equal the tools that are held behind the confirm card, so an unclassified mutating tool fails the tests. Read/reversible tools run immediately.
+- On a destructive call the gate takes a `SafetySnapshot` (transport/tempo/scene/selection/patterns/params) before anything changes; rollback re-applies it and must say honestly what it cannot restore (pattern step data, the bank, `.loom8` slot contents). Do not claim a restore the protocol cannot do.
+- Add new tool names to the registry expectations in `AssistantManualTest` (count) and `AssistantToolsTest`/`AssistantAgentTest` lists; add manual eval questions to `core/src/jvmTest/resources/manuals/eval.json` (they must cite an existing section and contain their keywords).
+- Stand runbook: `docs/EMULATOR_TESTING.md` (Cuttlefish + BLE-MIDI bridge + `fm1-live`). Host-emulator e2e against the firmware's own C code: `FM1_HOST_EMU=/home/spark/Projects/fm1-host-scenarios/loom_host_serve ./gradlew :core:jvmTest --tests 'fm1.core.Stage1HostE2eTest'` (report in `build/stage1-e2e-run/report.txt`).
 
 ## Check a change
 

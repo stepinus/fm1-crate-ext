@@ -1,0 +1,366 @@
+{
+  "schema": 1,
+  "note": "Stage 1 manual eval: every question is answered only from the cited manual section. The test checks the section exists, all keywords occur in it, and a cited answer passes the offline citation check while a fabricated quote does not.",
+  "items": [
+    {
+      "id": "loom8-tempo",
+      "manual": "loom8",
+      "question": "Как задать темп в LOOM-8?",
+      "section": "midi",
+      "keywords": [
+        "knob 1",
+        "tempo"
+      ]
+    },
+    {
+      "id": "loom8-pattern-len",
+      "manual": "loom8",
+      "question": "Какая максимальная длина паттерна?",
+      "section": "midi",
+      "keywords": [
+        "256"
+      ]
+    },
+    {
+      "id": "loom8-undo",
+      "manual": "loom8",
+      "question": "Как сделать undo в LOOM-8?",
+      "section": "cheat-sheet",
+      "keywords": [
+        "home",
+        "rec",
+        "undo"
+      ]
+    },
+    {
+      "id": "loom8-panic",
+      "manual": "loom8",
+      "question": "Как заглушить все звуки сразу?",
+      "section": "cheat-sheet",
+      "keywords": [
+        "sel",
+        "stop every sound"
+      ]
+    },
+    {
+      "id": "loom8-encoders",
+      "manual": "loom8",
+      "question": "Что делают энкодеры ALGORITHM и SELECT?",
+      "section": "encoders",
+      "keywords": [
+        "algorithm",
+        "select"
+      ]
+    },
+    {
+      "id": "loom8-presets-enc",
+      "manual": "loom8",
+      "question": "Что переключает PRESETS?",
+      "section": "encoders",
+      "keywords": [
+        "presets"
+      ]
+    },
+    {
+      "id": "loom8-sel-list",
+      "manual": "loom8",
+      "question": "Как устроен SEL-список (меню)?",
+      "section": "menu",
+      "keywords": [
+        "sel",
+        "rows"
+      ]
+    },
+    {
+      "id": "loom8-bank",
+      "manual": "loom8",
+      "question": "Сколько сэмплов в банке LOOM-8?",
+      "section": "bank-kit",
+      "keywords": [
+        "32"
+      ]
+    },
+    {
+      "id": "loom8-kits",
+      "manual": "loom8",
+      "question": "Сколько звуков в ките и чем они играются?",
+      "section": "bank-kit",
+      "keywords": [
+        "11 sounds",
+        "black keys"
+      ]
+    },
+    {
+      "id": "loom8-slices",
+      "manual": "loom8",
+      "question": "Что делает slice engine и какие SLICES?",
+      "section": "slices",
+      "keywords": [
+        "slice engine",
+        "slices"
+      ]
+    },
+    {
+      "id": "loom8-lcp-tempo",
+      "manual": "loom8",
+      "question": "Какой LCP-эквивалент смены темпа?",
+      "section": "lcp",
+      "keywords": [
+        "tempo_set"
+      ]
+    },
+    {
+      "id": "loom8-scenes-count",
+      "manual": "loom8",
+      "question": "Сколько сцен в проекте LOOM-8?",
+      "section": "the-basics",
+      "keywords": [
+        "32 scenes"
+      ]
+    },
+    {
+      "id": "loom8-pc-scenes",
+      "manual": "loom8",
+      "question": "Как выбрать сцену по MIDI?",
+      "section": "midi",
+      "keywords": [
+        "program change",
+        "channel 11"
+      ]
+    },
+    {
+      "id": "loom8-midi-channels",
+      "manual": "loom8",
+      "question": "Какие MIDI-каналы у треков?",
+      "section": "midi",
+      "keywords": [
+        "channels 12"
+      ]
+    },
+    {
+      "id": "loom8-clock",
+      "manual": "loom8",
+      "question": "Что с MIDI clock у LOOM-8?",
+      "section": "midi",
+      "keywords": [
+        "clock"
+      ]
+    },
+    {
+      "id": "loom8-throws-midi",
+      "manual": "loom8",
+      "question": "Какими нотами играть throws по MIDI?",
+      "section": "connect-gear",
+      "keywords": [
+        "72 to 83",
+        "84 to 95"
+      ]
+    },
+    {
+      "id": "loom8-engines",
+      "manual": "loom8",
+      "question": "Сколько синтез-движков в LOOM-8?",
+      "section": "sounds",
+      "keywords": [
+        "nine synth engines"
+      ]
+    },
+    {
+      "id": "loom8-projects",
+      "manual": "loom8",
+      "question": "Сколько проектов хранит LOOM-8?",
+      "section": "saving",
+      "keywords": [
+        "three projects"
+      ]
+    },
+    {
+      "id": "loom8-bt-midi",
+      "manual": "loom8",
+      "question": "Как FM-1 виден по Bluetooth MIDI?",
+      "section": "connect-gear",
+      "keywords": [
+        "bluetooth midi",
+        "fm-1"
+      ]
+    },
+    {
+      "id": "loom8-samples-cap",
+      "manual": "loom8",
+      "question": "Сколько своих сэмплов влезает в LOOM-8?",
+      "section": "samples",
+      "keywords": [
+        "32"
+      ]
+    },
+    {
+      "id": "loom8-screen-reader",
+      "manual": "loom8",
+      "question": "Что умеет screen reader LOOM-8?",
+      "section": "screen-reader",
+      "keywords": [
+        "speak"
+      ]
+    },
+    {
+      "id": "fm1-keys",
+      "manual": "fm1",
+      "question": "Как называются клавиши и энкодеры FM-1?",
+      "section": "controls",
+      "keywords": [
+        "white keys 1 16"
+      ]
+    },
+    {
+      "id": "fm1-midi",
+      "manual": "fm1",
+      "question": "Что работает по USB, а что по BLE-MIDI?",
+      "section": "midi-usb",
+      "keywords": [
+        "ble midi",
+        "usb"
+      ]
+    },
+    {
+      "id": "fm1-stock",
+      "manual": "fm1",
+      "question": "Почему стоковая прошивка не отвечает LCP?",
+      "section": "stock-firmware",
+      "keywords": [
+        "does not answer"
+      ]
+    },
+    {
+      "id": "fm1-flash",
+      "manual": "fm1",
+      "question": "Что нужно перед обновлением прошивки FM-1?",
+      "section": "firmware-update",
+      "keywords": [
+        "m bootloader",
+        "backup"
+      ]
+    },
+    {
+      "id": "fm1-restore",
+      "manual": "fm1",
+      "question": "Что такое бэкап LM8B v2?",
+      "section": "backup-recovery",
+      "keywords": [
+        "lm8b v2",
+        "24 objects"
+      ]
+    },
+    {
+      "id": "shrub-cc",
+      "manual": "shrub",
+      "question": "Какие factory MIDI CC у SHRUB?",
+      "section": "appendix-c-cc-map",
+      "keywords": [
+        "cutoff",
+        "reverb",
+        "macro"
+      ]
+    },
+    {
+      "id": "shrub-drums",
+      "manual": "shrub",
+      "question": "Сколько голосов у драм-машины SHRUB?",
+      "section": "drums",
+      "keywords": [
+        "12"
+      ]
+    },
+    {
+      "id": "shrub-midi",
+      "manual": "shrub",
+      "question": "Что SHRUB умеет по MIDI и USB?",
+      "section": "midi-usb",
+      "keywords": [
+        "nrpn",
+        "usb"
+      ]
+    },
+    {
+      "id": "shrub-lfo",
+      "manual": "shrub",
+      "question": "Про LFO-матрицу и chaos в SHRUB",
+      "section": "lfo",
+      "keywords": [
+        "matrix",
+        "chaos"
+      ]
+    },
+    {
+      "id": "shrub-welcome",
+      "manual": "shrub",
+      "question": "На чём основан SHRUB?",
+      "section": "welcome",
+      "keywords": [
+        "serum"
+      ]
+    },
+    {
+      "id": "shrub-scales",
+      "manual": "shrub",
+      "question": "Что делают SEL: scales в SHRUB?",
+      "section": "sel-scales",
+      "keywords": [
+        "scales"
+      ]
+    },
+    {
+      "id": "shrub-seq",
+      "manual": "shrub",
+      "question": "Что такое SEQ: motion sequencer?",
+      "section": "seq",
+      "keywords": [
+        "motion sequencer"
+      ]
+    },
+    {
+      "id": "shrub-arp",
+      "manual": "shrub",
+      "question": "Как работает ARP в SHRUB?",
+      "section": "arp",
+      "keywords": [
+        "arpeggiator"
+      ]
+    },
+    {
+      "id": "shrub-fx",
+      "manual": "shrub",
+      "question": "Как устроен FX-рэк SHRUB?",
+      "section": "fx",
+      "keywords": [
+        "effects"
+      ]
+    },
+    {
+      "id": "shrub-env",
+      "manual": "shrub",
+      "question": "Что за конверты ENV в SHRUB?",
+      "section": "env",
+      "keywords": [
+        "envelope"
+      ]
+    },
+    {
+      "id": "shrub-glo",
+      "manual": "shrub",
+      "question": "Что такое GLO: voicing?",
+      "section": "glo",
+      "keywords": [
+        "voicing"
+      ]
+    },
+    {
+      "id": "shrub-recovery",
+      "manual": "shrub",
+      "question": "Как восстановить SHRUB при проблемах?",
+      "section": "appendix-b-recovery",
+      "keywords": [
+        "recovery"
+      ]
+    }
+  ]
+}

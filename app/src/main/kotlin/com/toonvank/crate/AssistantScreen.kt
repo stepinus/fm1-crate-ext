@@ -30,6 +30,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import fm1.core.AssistantSettings
 import fm1.core.ChatMessage
+import fm1.core.DestructiveCard
+import fm1.core.ManualCitations
+import fm1.core.ManualLibrary
+import fm1.core.Reachability
 import fm1.core.ChatSession
 import fm1.core.DeviceSnapshot
 import fm1.core.Fm1Firmware
@@ -78,6 +82,7 @@ fun AssistantScreen(vm: CrateViewModel) {
         }
 
         DeviceChip(vm, device)
+        ManualsLine(st)
 
         if (!st.configured) {
             Text(
@@ -134,11 +139,17 @@ fun AssistantScreen(vm: CrateViewModel) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(vertical = 6.dp),
             ) {
-                itemsIndexed(messages) { _, m -> MessageBubble(m) }
+                itemsIndexed(messages) { _, m -> MessageBubble(m, vm.assistant.manuals) }
                 if (st.busy) {
                     item { BusyLine("Думает / управляет FM-1…", Modifier.padding(6.dp)) }
                 }
             }
+        }
+
+        // Stage 1: destructive call held by the safety gate — «План → Подтвердить» card.
+        st.pendingCard?.let { card -> PendingCard(card, st, vm) }
+        if (st.rollbackAvailable || st.safetyMessage != null || st.safetyError != null || st.safetyBusy) {
+            SafetyRow(st, vm)
         }
 
         // Composer
@@ -208,6 +219,7 @@ fun DeviceChip(vm: CrateViewModel, d: DeviceSnapshot) {
                         Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
                     }
                 }
+                Text(Reachability.profileLine(d), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
             }
             if (connected) OutlinedButton({ vm.assistant.disconnectDevice() }) { Text("Disconnect") }
             else Button({ vm.assistant.connectDevice() }) { Text("Connect") }
@@ -215,8 +227,65 @@ fun DeviceChip(vm: CrateViewModel, d: DeviceSnapshot) {
     }
 }
 
+/** One line under the device chip: which manuals are loaded and from where (remote/cache/APK). */
 @Composable
-private fun MessageBubble(m: ChatMessage) {
+private fun ManualsLine(st: AssistantUiState) {
+    val line = st.manualsLine.ifBlank { "мануалы загружаются…" }
+    Text(
+        "Мануалы: $line" + (st.manualsNote?.let { " · $it" } ?: ""),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 2,
+        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+    )
+}
+
+/** «План → Подтвердить» card for a destructive tool call: diff/targets, auto-snapshot, confirm/cancel. */
+@Composable
+private fun PendingCard(card: DestructiveCard, st: AssistantUiState, vm: CrateViewModel) {
+    Surface(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text("План → Подтвердить · ${card.tool}", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onTertiaryContainer)
+            Text(card.summary, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onTertiaryContainer, maxLines = 3)
+            for (t in card.targets) {
+                Text("• $t", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onTertiaryContainer)
+            }
+            card.snapshot?.summary()?.takeIf { it.isNotBlank() }?.let {
+                Text("Снимок для отката: $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onTertiaryContainer, maxLines = 2)
+            }
+            Text("На FM-1 ничего не записано, пока не нажата «Подтвердить».", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onTertiaryContainer)
+            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button({ vm.assistant.confirmDestructive() }, enabled = !st.safetyBusy) { Text("Подтвердить") }
+                OutlinedButton({ vm.assistant.dismissDestructive() }, enabled = !st.safetyBusy) { Text("Отмена") }
+            }
+        }
+    }
+}
+
+/** «Откатить» button + result line of the last confirm/rollback. */
+@Composable
+private fun SafetyRow(st: AssistantUiState, vm: CrateViewModel) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (st.rollbackAvailable) {
+            OutlinedButton({ vm.assistant.rollbackDestructive() }, enabled = !st.safetyBusy) { Text("Откатить") }
+        }
+        Column(Modifier.weight(1f)) {
+            st.safetyMessage?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3) }
+            st.safetyError?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, maxLines = 3) }
+        }
+    }
+}
+
+@Composable
+private fun MessageBubble(m: ChatMessage, manuals: ManualLibrary?) {
     val user = m.role == "user"
     Box(Modifier.fillMaxWidth(), contentAlignment = if (user) Alignment.CenterEnd else Alignment.CenterStart) {
         Surface(
@@ -226,6 +295,23 @@ private fun MessageBubble(m: ChatMessage) {
         ) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(m.content, style = MaterialTheme.typography.bodyMedium, color = if (user) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+                if (!user) {
+                    val report = remember(m.content, manuals) { ManualCitations.check(m.content, manuals) }
+                    if (report.cited) {
+                        Text(
+                            "Источники: ${report.sources.ifBlank { "—" }}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (!report.ok) {
+                            Text(
+                                "⚠ ${report.note}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                }
                 if (m.traces.isNotEmpty()) {
                     for (t in m.traces) {
                         Text(

@@ -60,6 +60,7 @@ class AssistantToolsTest {
         val set = AssistantToolSet(FakeDevice())
         assertEquals(
             listOf(
+                "fm1_manual_outline", "fm1_manual_read", "fm1_manual_search",
                 "fm1_connect", "fm1_disconnect", "fm1_status", "fm1_events", "fm1_button", "fm1_turn", "fm1_note",
                 "fm1_play", "fm1_stop", "fm1_master", "fm1_release_all", "fm1_wait",
                 "fm1_lcp_status", "fm1_lcp_get_state", "fm1_lcp_menu", "fm1_lcp_menu_action", "fm1_lcp_confirm", "fm1_lcp_ui_nav",

@@ -18,8 +18,17 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.addJsonObject
 
-/** What one user turn produced: the assistant's answer and the FM-1 tool calls made to get there. */
-data class AssistantTurn(val answer: String, val traces: List<ToolTrace> = emptyList())
+/** What one user turn produced: the answer, the FM-1 tool calls, and the offline citation check. */
+data class AssistantTurn(
+    val answer: String,
+    val traces: List<ToolTrace> = emptyList(),
+    /** Citation check over `[LOOM-8 guide → MIDI]` references and quoted phrases (empty = no citations). */
+    val citations: CitationReport = CitationReport(),
+    /** A destructive call held by the gate («План → Подтвердить»); [tools] runs it on confirm. */
+    val pending: DestructiveCard? = null,
+    /** The per-turn tool set: the UI calls [AssistantToolSet.confirmPending] / [AssistantToolSet.rollbackLast] on it. */
+    val tools: AssistantToolSet? = null,
+)
 
 /**
  * The FM-1 assistant: one Koog agent per user turn with the [AssistantToolSet] tools, running ONLY
@@ -76,10 +85,11 @@ object AssistantAgent {
      * System prompt actually sent: owner's prompt (or the built-in one), the LOOM-8 wiki manual
      * (always present, even with a custom owner's prompt) and the session summary when present.
      */
-    fun systemPrompt(settings: AssistantSettings, session: ChatSession): String = buildString {
+    fun systemPrompt(settings: AssistantSettings, session: ChatSession, manuals: ManualLibrary? = null): String = buildString {
         append(settings.systemPrompt.trim().ifBlank { DEFAULT_SYSTEM })
         append("\n\n")
         append(AssistantManual.PROMPT)
+        append(ManualPrompt.build(manuals))
         val summary = session.summary.trim()
         if (summary.isNotEmpty()) {
             append("\n\nКраткое содержание предыдущей части разговора:\n")
@@ -110,6 +120,8 @@ object AssistantAgent {
         textureGenerator: TextureGenerator? = null,
         textureLocalReady: Boolean = textureGenerator != null,
         sfxBackend: SfxBackend? = null,
+        manuals: ManualLibrary? = null,
+        manualCache: ManualReadCache = ManualReadCache(),
     ): AssistantTurn {
         val resolved = settings.resolved()
         val audio = AudioAnalysisConfig(
@@ -120,13 +132,13 @@ object AssistantAgent {
             recordings = recordingsDir,
             review = reviewDir,
         )
-        val toolSet = AssistantToolSet(device, bankInbox = bankInbox, recordingsDir = recordingsDir, reviewDir = reviewDir, audio = audio, audioPost = audioPost, templates = templates, sampleGenerator = sampleGenerator, patternGenerator = patternGenerator, patternStore = patternStore, textureGenerator = textureGenerator, textureLocalReady = textureLocalReady, sfxBackend = sfxBackend)
+        val toolSet = AssistantToolSet(device, bankInbox = bankInbox, recordingsDir = recordingsDir, reviewDir = reviewDir, audio = audio, audioPost = audioPost, templates = templates, sampleGenerator = sampleGenerator, patternGenerator = patternGenerator, patternStore = patternStore, textureGenerator = textureGenerator, textureLocalReady = textureLocalReady, sfxBackend = sfxBackend, manuals = manuals, manualCache = manualCache, gated = true)
         val llm = TutorAgent.model(resolved.model)
         val msgs = session.messages
         val from = session.summarizedUpTo.coerceIn(0, msgs.size)
         val until = (msgs.size - 1).coerceAtLeast(from)
         val history = msgs.subList(from, until)
-        val systemText = systemPrompt(resolved, session)
+        val systemText = systemPrompt(resolved, session, manuals)
         val p = prompt("assistant-${session.id}") {
             system(systemText)
             for (m in history) {
@@ -147,13 +159,13 @@ object AssistantAgent {
             val answer = runCatching { agent.run(userText) }
             val text = answer.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
             when {
-                text != null -> AssistantTurn(text, toolSet.traces)
-                else -> AssistantTurn(failureAnswer(answer.exceptionOrNull(), maxIterations), toolSet.traces)
+                text != null -> AssistantTurn(text, toolSet.traces, ManualCitations.check(text, manuals), toolSet.pending, toolSet)
+                else -> AssistantTurn(failureAnswer(answer.exceptionOrNull(), maxIterations), toolSet.traces, pending = toolSet.pending, tools = toolSet)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            AssistantTurn(failureAnswer(e, maxIterations), toolSet.traces)
+            AssistantTurn(failureAnswer(e, maxIterations), toolSet.traces, pending = toolSet.pending, tools = toolSet)
         } finally {
             if (promptExecutor == null) runCatching { executor.close() }
         }
