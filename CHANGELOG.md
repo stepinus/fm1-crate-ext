@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0-beta.5 (2 January 2027)
 
 - **Renamed the app to `fm1-assistant`.** The launcher label (`@string/app_name` in
   `res/values/strings.xml`), Discover header, About/settings screens, notification channels and
@@ -54,6 +54,7 @@
   `tooLong` на форсированном rate, summary/facts, свежий `load()` после смены банка, `reset` сохраняет дефолт;
   `AssistantUiContractTest` — контракт новых UI/Manager-точек. `SamplesParityTest` обновлён под ранний отказ
   невалидных срезов в `patchSlot`. Итого 562 теста (`:core:jvmTest`).
+- **Проверено**: `./gradlew :core:jvmTest :core:compileKotlinJs :app:assembleDebug` — 562 теста, 0 fail.
 
 ## 0.8.0-beta.4 (1 January 2027)
 
