@@ -1,10 +1,13 @@
 package fm1.core
 
 /**
- * LOOM-8 AI v1 wire protocol (stage 5): `F0 7D 4C 41 01 <msg/op> <req> [body...] F7`.
+ * LOOM-8 AI wire protocol (stage 5/6/7): `F0 7D 4C 41 01 <msg/op> <req> [body...] F7`.
  *
- * Requests: 0x01 CAPS, 0x02 APPEND (chunked), 0x03 UNDO LAST, 0x04 TRACK INFO, 0x05 GET PHRASE (chunked).
- * Replies:  0x41 CAPS, 0x42 APPEND, 0x43 UNDO, 0x44 TRACK INFO, 0x45 PHRASE, 0x7F ERROR.
+ * v1 requests: 0x01 CAPS, 0x02 APPEND (chunked), 0x03 UNDO LAST, 0x04 TRACK INFO, 0x05 GET PHRASE (chunked).
+ * v2 (build 3, stage 7 live-assist) adds: 0x06 ASSIST ON/OFF, 0x07 FEED PHRASE (chunked, staged for a
+ * future bar), 0x08 CLOCK/STATE, 0x09 STOP (soft), 0x0A UNDO batch.
+ * Replies:  0x41 CAPS, 0x42 APPEND, 0x43 UNDO, 0x44 TRACK INFO, 0x45 PHRASE, 0x46 ASSIST, 0x47 FEED,
+ *           0x48 CLOCK, 0x49 STOP, 0x4A UNDO_BATCH, 0x7F ERROR.
  * Spec: docs/ai-protocol-v1.md.
  */
 object AiProtocol {
@@ -18,12 +21,22 @@ object AiProtocol {
     const val OP_UNDO = 0x03
     const val OP_INFO = 0x04
     const val OP_GET_PHRASE = 0x05
+    const val OP_ASSIST = 0x06
+    const val OP_FEED = 0x07
+    const val OP_CLOCK = 0x08
+    const val OP_STOP = 0x09
+    const val OP_UNDO_BATCH = 0x0A
 
     const val MSG_CAPS = 0x41
     const val MSG_APPEND = 0x42
     const val MSG_UNDO = 0x43
     const val MSG_INFO = 0x44
     const val MSG_PHRASE = 0x45
+    const val MSG_ASSIST = 0x46
+    const val MSG_FEED = 0x47
+    const val MSG_CLOCK = 0x48
+    const val MSG_STOP = 0x49
+    const val MSG_UNDO_BATCH = 0x4A
     const val MSG_ERROR = 0x7F
 
     const val ERR_OK = 0
@@ -40,12 +53,28 @@ object AiProtocol {
     const val OPBIT_UNDO = 4
     const val OPBIT_INFO = 8
     const val OPBIT_GET_PHRASE = 16
+    const val OPBIT_ASSIST = 32
+    const val OPBIT_FEED = 64
+    const val OPBIT_CLOCK = 128
+    const val OPBIT_STOP = 256
+    const val OPBIT_UNDO_BATCH = 512
 
     const val MAX_CHUNK_DEFAULT = 16
     const val MAX_EVENTS_DEFAULT = 128
     const val MAX_BARS_DEFAULT = 16
     /** GET PHRASE: most events the firmware returns in one reply (16-byte header + 9*4 = 52 bytes). */
     const val MAX_READ_DEFAULT = 9
+    /** AI v2: phrases the firmware can hold staged ahead (ring of slots 0..3). */
+    const val MAX_ASSIST_SLOTS = 4
+    /** AI v2: most events one staged (FEED PHRASE) phrase may carry. */
+    const val MAX_ASSIST_EVENTS = 96
+    /** UNDO stack depth (shared with APPEND PHRASE; the cap of one UNDO BATCH). */
+    const val MAX_UNDO_DEFAULT = 8
+
+    /** LIVE ASSIST policy: the phrase becomes the track's pattern (the track plays only what the model sends). */
+    const val POLICY_REPLACE = 0
+    /** LIVE ASSIST policy: the phrase is appended after the pattern's own content (accumulates). */
+    const val POLICY_QUEUE = 1
 
     fun errName(code: Int): String = when (code) {
         ERR_OK -> "ok"
@@ -80,6 +109,13 @@ object AiProtocol {
         val hasUndo: Boolean get() = (ops and OPBIT_UNDO) != 0
         val hasInfo: Boolean get() = (ops and OPBIT_INFO) != 0
         val hasGetPhrase: Boolean get() = (ops and OPBIT_GET_PHRASE) != 0
+        val hasAssist: Boolean get() = (ops and OPBIT_ASSIST) != 0
+        val hasFeed: Boolean get() = (ops and OPBIT_FEED) != 0
+        val hasClock: Boolean get() = (ops and OPBIT_CLOCK) != 0
+        val hasStop: Boolean get() = (ops and OPBIT_STOP) != 0
+        val hasUndoBatch: Boolean get() = (ops and OPBIT_UNDO_BATCH) != 0
+        /** True when the firmware has the whole AI v2 live-assist set (ASSIST/FEED/CLOCK/STOP). */
+        val hasLiveAssist: Boolean get() = hasAssist && hasFeed && hasClock && hasStop
         val buildLabel: String get() = "AI v$version build $build (LOOM-8 $fwMajor.$fwMinor$build)"
         fun versionLabel(): String = "AI v$version / build $build (LOOM-8 $fwMajor.$fwMinor)"
     }
@@ -154,6 +190,93 @@ object AiProtocol {
         val scaleName: String get() = listOf("major", "minor", "dorian", "mixo", "lydian", "phrygian", "harm_minor", "penta", "penta_min", "chromatic").getOrElse(scale) { "major" }
     }
 
+    /** One ASSIST reply (0x46): the live-assist state of the track. */
+    data class AssistReply(
+        val ok: Boolean,
+        val status: Int = ERR_OK,
+        val trk: Int = -1,
+        val on: Boolean = false,
+        val policy: Int = 0,
+        val bars: Int = 0,
+        val staged: Int = 0,
+        val flags: Int = 0,
+        val bar: Int = 0,
+        val length: Int = 0,
+        val error: String? = null,
+    ) {
+        val playing: Boolean get() = (flags and 1) != 0
+        val assistOn: Boolean get() = (flags and 2) != 0
+        /** a pattern boundary arrived with nothing staged; the phrase already playing stays */
+        val starved: Boolean get() = (flags and 4) != 0
+        val missed: Boolean get() = (flags and 8) != 0
+        val feeding: Boolean get() = (flags and 16) != 0
+    }
+
+    /** One FEED PHRASE reply (0x47). [done] marks the last chunk (the phrase is staged). */
+    data class FeedReply(
+        val ok: Boolean,
+        val status: Int = ERR_OK,
+        val slot: Int = 0,
+        val done: Boolean = false,
+        val atBar: Int = 0,
+        val staged: Int = 0,
+        val missed: Int = 0,
+        val chunkIndex: Int = 0,
+        val error: String? = null,
+    )
+
+    /** CLOCK/STATE reply (0x48): transport position and the live-assist state in one round trip. */
+    data class ClockReply(
+        val ok: Boolean,
+        val status: Int = ERR_OK,
+        val flags: Int = 0,
+        val playing: Boolean = false,
+        val bar: Int = 0,
+        val six: Int = 0,
+        val barSix: Int = 16,
+        val bpm: Int = 0,
+        val pos: Int = 0,
+        val len: Int = 0,
+        val assistTrk: Int = -1,
+        val staged: Int = 0,
+        val missed: Int = 0,
+        val appliedSlot: Int = -1,
+        val appliedBar: Int = 0,
+        val keyScale: Int = 0,
+        val phrases: Int = 0,
+        val error: String? = null,
+    ) {
+        val assistOn: Boolean get() = (flags and 2) != 0
+        val starved: Boolean get() = (flags and 4) != 0
+        val feeding: Boolean get() = (flags and 16) != 0
+        val key: Int get() = (keyScale shr 4) and 0x0F
+        val scale: Int get() = keyScale and 0x0F
+    }
+
+    /** STOP reply (0x49): the assist is off, the track keeps the last phrase it was given. */
+    data class StopReply(
+        val ok: Boolean,
+        val status: Int = ERR_OK,
+        val trk: Int = -1,
+        val wasOn: Boolean = false,
+        val staged: Int = 0,
+        val phrases: Int = 0,
+        val length: Int = 0,
+        val error: String? = null,
+    )
+
+    /** UNDO batch reply (0x4A): [undone] entries popped from the firmware's undo stack. */
+    data class UndoBatchReply(
+        val ok: Boolean,
+        val status: Int = ERR_OK,
+        val undone: Int = 0,
+        val trk: Int = 0,
+        val pat: Int = 0,
+        val oldLength: Int = 0,
+        val phrases: Int = 0,
+        val error: String? = null,
+    )
+
     fun encode(op: Int, req: Int, payload: List<Int> = emptyList()): ByteArray {
         val out = ArrayList<Int>(8 + payload.size)
         out += 0xF0; out += HDR0; out += HDR1; out += HDR2; out += VERSION
@@ -211,6 +334,59 @@ object AiProtocol {
         }
         return encode(OP_APPEND, req, payload)
     }
+
+    /** AI v2 ASSIST ON/OFF: [trk] 0..7 or 0x7F (active track), [on] 0/1, [policy] 0 replace / 1 queue, [bars] 1..8. */
+    fun assistRequest(req: Int, trk: Int, on: Boolean, policy: Int = POLICY_REPLACE, bars: Int = 2): ByteArray =
+        encode(
+            OP_ASSIST, req,
+            listOf(trk and 0x7F, if (on) 1 else 0, policy.coerceIn(0, 1) and 0x7F, bars.coerceIn(0, 8) and 0x7F),
+        )
+
+    /**
+     * AI v2 FEED PHRASE chunk frame: one phrase staged for the future bar [atBar] (the transport's
+     * bar index from CLOCK). The payload is relative to the phrase start (0..bars*16-1); [totalEvents]
+     * is the phrase's full event count on every chunk; [chunkEvents] carries 16 events except the last.
+     */
+    fun feedFrame(
+        req: Int,
+        trk: Int,
+        slot: Int,
+        atBar: Int,
+        policy: Int,
+        bars: Int,
+        totalEvents: Int,
+        chunkIndex: Int,
+        chunkEvents: List<AiEvent>,
+    ): ByteArray {
+        val bar = atBar.coerceIn(0, 0x3FFF)
+        val payload = ArrayList<Int>(10 + chunkEvents.size * 4)
+        payload += trk and 0x7F
+        payload += slot.coerceIn(0, MAX_ASSIST_SLOTS - 1) and 0x7F
+        payload += bar and 0x7F
+        payload += (bar ushr 7) and 0x7F
+        payload += policy.coerceIn(0, 1) and 0x7F
+        payload += bars.coerceIn(1, MAX_BARS_DEFAULT) and 0x7F
+        payload += totalEvents and 0x7F
+        payload += (totalEvents ushr 7) and 0x7F
+        payload += chunkIndex and 0x7F
+        payload += chunkEvents.size and 0x7F
+        for (e in chunkEvents) {
+            val pos = e.step.coerceIn(0, 0x3FFF)
+            payload += pos and 0x7F
+            payload += (pos ushr 7) and 0x7F
+            payload += e.note and 0x7F
+            payload += e.velocity.coerceIn(0, 127) and 0x7F
+        }
+        return encode(OP_FEED, req, payload)
+    }
+
+    fun clockRequest(req: Int): ByteArray = encode(OP_CLOCK, req)
+
+    /** AI v2 STOP: soft end of the live assist (the track keeps the last phrase). */
+    fun stopRequest(req: Int, trk: Int = 0x7F): ByteArray = encode(OP_STOP, req, listOf(trk and 0x7F))
+
+    /** AI v2 UNDO batch: pop up to [count] undo entries (0 = all). */
+    fun undoBatchRequest(req: Int, count: Int = 0): ByteArray = encode(OP_UNDO_BATCH, req, listOf(count.coerceIn(0, 8) and 0x7F))
 
     fun parseReply(frame: ByteArray): AiReply? {
         if (frame.size < 8) return null
@@ -289,4 +465,66 @@ object AiProtocol {
 
     /** Status code of an ERROR frame (`req, op, status` body), or null when the reply is not an error frame. */
     fun errorStatus(reply: AiReply): Int? = if (reply.msg == MSG_ERROR && reply.body.size >= 3) reply.body[2] else null
+
+    fun assistOf(reply: AiReply): AssistReply? {
+        if (reply.msg != MSG_ASSIST || reply.body.size < 10) return null
+        val b = reply.body
+        val status = b[1]
+        return AssistReply(
+            ok = status == ERR_OK, status = status,
+            trk = if (b[2] == 0x7F) -1 else b[2], on = b[3] != 0,
+            policy = b[4], bars = b[5], staged = b[6], flags = b[7],
+            bar = b[8] or (b[9] shl 7), length = if (b.size >= 12) b[10] or (b[11] shl 7) else 0,
+            error = if (status == ERR_OK) null else errName(status),
+        )
+    }
+
+    fun feedOf(reply: AiReply): FeedReply? {
+        if (reply.msg != MSG_FEED || reply.body.size < 9) return null
+        val b = reply.body
+        val status = b[1]
+        return FeedReply(
+            ok = status == ERR_OK, status = status, slot = b[2], done = b[3] != 0,
+            atBar = b[4] or (b[5] shl 7), staged = b[6], missed = b[7], chunkIndex = b[8],
+            error = if (status == ERR_OK) null else errName(status),
+        )
+    }
+
+    fun clockOf(reply: AiReply): ClockReply? {
+        if (reply.msg != MSG_CLOCK || reply.body.size < 22) return null
+        val b = reply.body
+        val status = b[1]
+        return ClockReply(
+            ok = status == ERR_OK, status = status, flags = b[2], playing = b[3] != 0,
+            bar = b[4] or (b[5] shl 7), six = b[6], barSix = if (b[7] > 0) b[7] else 16,
+            bpm = b[8] or (b[9] shl 7), pos = b[10] or (b[11] shl 7), len = b[12] or (b[13] shl 7),
+            assistTrk = if (b[14] == 0x7F) -1 else b[14], staged = b[15], missed = b[16],
+            appliedSlot = if (b[17] == 0x7F) -1 else b[17], appliedBar = b[18] or (b[19] shl 7),
+            keyScale = b[20], phrases = b[21],
+            error = if (status == ERR_OK) null else errName(status),
+        )
+    }
+
+    fun stopOf(reply: AiReply): StopReply? {
+        if (reply.msg != MSG_STOP || reply.body.size < 8) return null
+        val b = reply.body
+        val status = b[1]
+        return StopReply(
+            ok = status == ERR_OK, status = status,
+            trk = if (b[2] == 0x7F) -1 else b[2], wasOn = b[3] != 0, staged = b[4],
+            phrases = b[5], length = b[6] or (b[7] shl 7),
+            error = if (status == ERR_OK) null else errName(status),
+        )
+    }
+
+    fun undoBatchOf(reply: AiReply): UndoBatchReply? {
+        if (reply.msg != MSG_UNDO_BATCH || reply.body.size < 8) return null
+        val b = reply.body
+        val status = b[1]
+        return UndoBatchReply(
+            ok = status == ERR_OK, status = status, undone = b[2], trk = b[3], pat = b[4],
+            oldLength = b[5] or (b[6] shl 7), phrases = b[7],
+            error = if (status == ERR_OK) null else errName(status),
+        )
+    }
 }

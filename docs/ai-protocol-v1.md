@@ -1,5 +1,11 @@
 # AI v1 protocol (LOOM-8 stage 5/6, beta.12 / beta.13)
 
+> **build 3 (beta.14) = AI v2 live-assist.** The same namespace now carries a second operation
+> set for live assist (`ASSIST ON/OFF`, `FEED PHRASE`, `CLOCK/STATE`, `STOP`, `UNDO BATCH`) —
+> see `docs/ai-protocol-v2.md` in this repo (and `loom8-fw-build`). `CAPS` answers
+> `ops=0x03FF build=3`; the operations below (`APPEND PHRASE`, `UNDO LAST`, `TRACK INFO`,
+> `GET PHRASE`, `CAPS`) are byte-for-byte the same, so build 1/2/3 all speak this file.
+
 Minimal LOOM-8 fork protocol that lets the FM1 Assistant append a generated phrase to the
 active track over **USB-MIDI** without rewriting the project. It is intentionally a separate
 SysEx namespace, not an extension of the LCP (`7D 4C 50`) or the sample bank (`7D 46 4C`):

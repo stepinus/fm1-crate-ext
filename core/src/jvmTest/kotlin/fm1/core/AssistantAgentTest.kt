@@ -182,7 +182,7 @@ class AssistantAgentTest {
             "shrub_cc", "shrub_nrpn", "shrub_program", "shrub_transport", "shrub_seq_select",
             "shrub_drum_pattern", "shrub_macro", "shrub_clock", "shrub_listen", "shrub_arrangement",
             "fm1_ai_append", "fm1_ai_undo", "fm1_ai_track_info",
-            "fm1_ai_get_phrase", "fm1_ai_develop", "fm1_ai_ab_diff",
+            "fm1_ai_get_phrase", "fm1_ai_develop", "fm1_ai_ab_diff", "fm1_ai_assist",
         )
         assertEquals(expectedTools, fake.toolNames.first().toSet())
         val first = promptText(fake.prompts.first())

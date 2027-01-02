@@ -275,6 +275,7 @@ fun MidiLoopsSection(vm: CrateViewModel) {
         // ---- Stage 6 (beta.13): develop a phrase (continuation / variation) + A/B ----
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         Stage6DevelopPanel(vm)
+        Stage7LiveAssistPanel(vm)
 
         // ---- Local library ----
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -487,6 +488,148 @@ private fun Stage6DevelopPanel(vm: CrateViewModel) {
             }
         }
     }
+}
+
+/**
+ * Stage 7 (beta.14): live AI-assist of one track (AI v2). ON/OFF, manual model, look-ahead
+ * phrases ahead, buffer/queue state, an honest «модель не успевает» flag and a safe STOP/UNDO.
+ */
+@Composable
+private fun Stage7LiveAssistPanel(vm: CrateViewModel) {
+    val st by vm.assistant.state.collectAsState()
+    val mgr = vm.assistant
+    val a = st.liveAssist
+    val busy = st.liveAssistBusy
+    val on = a.on
+
+    Text("Live AI-assist дорожки (этап 7, AI v2): фразы вперёд по тактам", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp))
+    Text(
+        "Модель на телефоне заранее генерирует следующие фразы и держит их в слотах FM-1; FM-1 сама подменяет паттерн на границе такта " +
+            "(AI v2: ASSIST ON + FEED PHRASE + CLOCK + STOP). Модель — только вручную. Если телефон пропал, FM-1 играет последнюю валидную фразу. " +
+            "Нужен AI-форк (build 3) по USB.",
+        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
+    Text("Дорожка", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (t in 0..7) {
+            FilterChip(
+                selected = st.liveAssistTrk == t,
+                onClick = { mgr.setLiveAssistTrk(t) },
+                enabled = !on && !busy,
+                label = { Text("T${t + 1}", style = MaterialTheme.typography.labelSmall) },
+            )
+        }
+    }
+
+    Text("Модель (выбери вручную, автовыбора нет)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (card in MidiLoopCatalog.CARDS) {
+            val notReady = card.id == MidiLoopModels.MIDIMUS_V2 && !st.midiMusModelReady
+            FilterChip(
+                selected = st.liveAssistModel == card.id,
+                onClick = { mgr.setLiveAssistModel(card.id) },
+                enabled = !notReady,
+                label = { Text(card.title + (if (notReady) " (не скачана)" else ""), style = MaterialTheme.typography.labelSmall) },
+            )
+        }
+    }
+
+    Text("Фраз впереди (буфер)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (n in 1..3) {
+            FilterChip(
+                selected = st.liveAssistAhead == n,
+                onClick = { mgr.setLiveAssistAhead(n) },
+                enabled = !on && !busy,
+                label = { Text("$n × ${st.liveAssistBars} т. = ${n * st.liveAssistBars} такта", style = MaterialTheme.typography.labelSmall) },
+            )
+        }
+    }
+    Text("Длина фразы и политика", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        for (b in 2..4) {
+            FilterChip(
+                selected = st.liveAssistBars == b,
+                onClick = { mgr.setLiveAssistBars(b) },
+                enabled = !on && !busy,
+                label = { Text("$b такта", style = MaterialTheme.typography.labelSmall) },
+            )
+        }
+        FilterChip(
+            selected = st.liveAssistPolicy == "replace",
+            onClick = { mgr.setLiveAssistPolicy("replace") },
+            enabled = !on && !busy,
+            label = { Text("REPLACE", style = MaterialTheme.typography.labelSmall) },
+        )
+        FilterChip(
+            selected = st.liveAssistPolicy == "queue",
+            onClick = { mgr.setLiveAssistPolicy("queue") },
+            enabled = !on && !busy,
+            label = { Text("QUEUE", style = MaterialTheme.typography.labelSmall) },
+        )
+    }
+
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+        if (!on) {
+            Button(onClick = { mgr.startLiveAssist() }, enabled = !busy) {
+                Text("▶ Включить live-assist T${st.liveAssistTrk + 1}", style = MaterialTheme.typography.labelMedium)
+            }
+        } else {
+            Button(onClick = { mgr.stopLiveAssist() }, enabled = !busy) {
+                Text("■ STOP (мягко)", style = MaterialTheme.typography.labelMedium)
+            }
+            OutlinedButton(
+                onClick = { mgr.changeLiveAssistModel(if (st.liveAssistModel == MidiLoopModels.DRUMS_EDGE) MidiLoopModels.MIDIMUS_V2 else MidiLoopModels.DRUMS_EDGE) },
+                enabled = !busy && (st.liveAssistModel != MidiLoopModels.DRUMS_EDGE || st.midiMusModelReady),
+            ) { Text("Заменить модель → ${if (st.liveAssistModel == MidiLoopModels.DRUMS_EDGE) "MidiMus-GPT v2" else "Drums Edge"}", style = MaterialTheme.typography.labelSmall) }
+        }
+        OutlinedButton(onClick = { mgr.undoLiveAssistPhrases(0) }, enabled = !busy) {
+            Text("UNDO AI-фраз", style = MaterialTheme.typography.labelSmall)
+        }
+    }
+    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 4.dp))
+
+    if (on || a.generated > 0) {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(8.dp)) {
+                Text(
+                    if (on) "Live-assist: T${a.trk + 1} · ${a.modelId} · ${a.bars} такта · впереди ${a.ahead} (буфер ${a.bufferBars} такта)"
+                    else "Live-assist выключен · T${a.trk + 1} · ${a.modelId}",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Text(
+                    "такт ${a.bar}${if (a.playing) "" else " (стоп)"} · в очереди ${a.queued} · в слотах FM-1 ${a.staged} · " +
+                        "сгенерировано ${a.generated} · сыграно фраз ${a.phrases}",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "последняя применённая: слот ${if (a.appliedSlot >= 0) a.appliedSlot.toString() else "—"} на такте ${a.appliedBar} · " +
+                        "следующая на такте ${a.nextBar} · пропущено ${a.missed}",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (a.lag) {
+                    Text(
+                        "Модель не успевает: на границе такта не было готовой фразы — FM-1 доигрывает последнюю (задержек в цифрах не показываем, это честный факт от FM-1).",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+                if (a.dropped > 0) {
+                    Text("Сброшено фраз генератора: ${a.dropped} (FEED не принят — проверь USB)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+    }
+    st.liveAssistMessage?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 2.dp)) }
+    st.liveAssistError?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 2.dp)) }
+    Text(
+        "STOP безопасен: слоты сбрасываются, паттерн остаётся с последней фразой. UNDO убирает последние AI-фразы пачкой (REPLACE-фраза откатывает весь паттерн). " +
+            "Выключение приложения/устройства замирает assist — дорожка остаётся с последней валидной фразой. Сохранение проекта — как обычно (.loom8).",
+        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
+    )
 }
 
 /** Simple piano-roll / step-grid of the loop: bars, 16-step grid per bar and note blocks per part. */

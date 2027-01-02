@@ -44,12 +44,12 @@ class Stage6HostE2eTest {
             assertTrue(snap.connected && snap.lcp, "host emulator connected: $snap")
             val set = AssistantToolSet(dev, gated = true, maxOps = 400, loopLibrary = lib)
 
-            // 1. CAPS: build 2 with the GET PHRASE bit (ops 0x1F).
+            // 1. CAPS: build 3 with the live-assist bits (ops 0x3FF, v1 bits kept).
             val info0 = obj(set.aiTrackInfo.execute(Fm1AiTrackInfoArgs(trk = 0)))
             assertTrue(info0["ok"]!!.jsonPrimitive.boolean, info0.toString())
             val caps = info0["caps"]!!.jsonObject
-            assertEquals(2, caps["build"]!!.jsonPrimitive.int, info0.toString())
-            assertEquals(31, caps["ops"]!!.jsonPrimitive.int, info0.toString())
+            assertEquals(3, caps["build"]!!.jsonPrimitive.int, info0.toString())
+            assertEquals(0x3FF, caps["ops"]!!.jsonPrimitive.int, info0.toString())
             assertEquals(16, info0["length"]!!.jsonPrimitive.int)
             report("caps", "build=${caps["build"]}, ops=${caps["ops"]}, length=${info0["length"]}, phrases=${info0["phrases"]}")
 

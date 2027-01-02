@@ -61,6 +61,8 @@ class AssistantToolSet(
     val shrubDir: java.io.File? = null,
     /** Stage 4: SHRUB channel setup (IN CH, DRUM CH, BASS CH, OUT CH); default 1 / 10 / 2 / 1. */
     var shrubChannels: ShrubChannels = ShrubChannels(),
+    /** Stage 7: the app's persistent live-assist service (one session per track); null = a local one is made. */
+    val liveAssist: LiveAssistService? = null,
 ) {
     /** Stage 4: what we know about SHRUB right now (preset/seq/drum/transport/BPM) from calls and MIDI IN. */
     val shrubState = ShrubStateTracker()
@@ -259,6 +261,13 @@ class AssistantToolSet(
     val aiDevelop = Fm1AiDevelopTool(this)
     val aiAbDiff = Fm1AiAbDiffTool(this)
 
+    // Stage 7 (beta.14): live assist (AI v2 ASSIST ON/OFF, FEED PHRASE, CLOCK, STOP, UNDO batch).
+    // The app hands in its own persistent [LiveAssistService] (so the assist survives a chat turn);
+    // a toolset built directly (tests) gets a local one bound to the same device.
+    val liveAssistService: LiveAssistService = liveAssist
+        ?: LiveAssistService(device, DefaultLiveAssistGenerator { midiLoopGenerator })
+    val aiAssist = Fm1AiAssistTool(this)
+
     // Stage 1: wiki manuals (outline/read/search + citation check, no embeddings).
     val manualOutline = Fm1ManualOutlineTool(this)
     val manualRead = Fm1ManualReadTool(this)
@@ -286,6 +295,7 @@ class AssistantToolSet(
         shrubCc, shrubNrpn, shrubProgram, shrubTransport, shrubSeqSelect, shrubDrumPattern, shrubMacro, shrubClock, shrubListen, shrubArrangement,
         aiAppend, aiUndo, aiTrackInfo,
         aiGetPhrase, aiDevelop, aiAbDiff,
+        aiAssist,
     )
 
     fun registry(): ToolRegistry = ToolRegistry { for (t in tools) tool(t) }

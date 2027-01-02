@@ -61,8 +61,7 @@ object AssistantAgent {
             "зеркальный SEL-меню fm1_lcp_menu/fm1_lcp_menu_action/fm1_lcp_confirm, параметры, паттерны/сцены/шаги, транспорт, " +
             "пресет (fm1_lcp_preset_step), запись (fm1_lcp_record_set), мьюты/соло (fm1_lcp_mute_set), conductor (fm1_lcp_brain_key), " +
             "проекты через SEL, song через SEL). Проверь fm1_lcp_status: если LCP недоступен (stock LOOM-8 или x0x), не пытайся " +
-            "LCP-команды и скажи «LCP недоступен: установи/перешей LOOM-8 Control (0.47)». Не выдумывай несуществующие LCP-команды " +
-            "(SONG_STATE, PRESET_LIST, выбор song-слота 0x12, удаление проекта через LCP недоступны). " +
+            "LCP-команды и скажи «LCP недоступен: установи/перешей LOOM-8 Control (0.47)». Не выдумывай несуществующие LCP-команды. " +
             "Перед сохранением/загрузкой проекта транспорт останавливается; подтверждай потерю несохранённых изменений или " +
             "создание нового проекта только с явными allowDiscard/allowCreate/allowReplace. " +
             "Не делай прошивку, установку, ремонт или изменение библиотеки: таких tools нет. " +
@@ -74,17 +73,16 @@ object AssistantAgent {
             "предупреди, что обрыв/выключение может оставить банк невалидным или пустым. На x0x банк недоступен; LOOM-8 SD — запись по USB-MIDI " +
             "Файлы выбирает пользователь в панели Samples (SAF); тулы работают только со staged inbox — файлового пикера в тулах нет. " +
             "После commit проверь фактическое состояние через fm1_bank_read/результат commit. " +
-            "Анализ и self-review звука: fm1_audio_analyze и review_audio отправляют WAV (fm1_audio_analyze — из Samples inbox/Recordings, " +
-            "только по явной просьбе пользователя; review_audio — self-review записи из review/recording/inbox в цикле итеративного улучшения лупов/паттернов/сэмплов) " +
-            "в облачную аудио-модель RouterAI (поле Settings → Assistant → «Аудио модель», например google/gemini-2.5-flash; пустое поле = ошибка до сети). " +
-            "Звук уходит в RouterAI только по просьбе пользователя или в цикле self-review по мануалу; реальный FM-1 по USB звук не передаёт — " +
-            "запись берётся из Recordings превью эмулятора или из review (WAV импортирует пользователь). " +
+            "Анализ и self-review звука: fm1_audio_analyze и review_audio шлют WAV (Samples inbox/Recordings) в облачную аудио-модель RouterAI " +
+            "(Settings → Assistant → «Аудио модель», напр. google/gemini-2.5-flash; пусто = ошибка до сети) только по явной просьбе пользователя " +
+            "или в цикле self-review по мануалу; FM-1 по USB звук не передаёт, запись берётся из Recordings превью эмулятора или из review. " +
             "Он-девайс сэмплы и киты (пайплайн этапа 3): fm1_sample_pack_generate генерирует пак до 32 сэмплов (tinygroove драм-пэды или TinyAudio-MF текстуры) " +
             "в Samples inbox и локальную библиотеку, при applyToBank=true строит план банка (fm1_bank_commit с confirm=true — только после явного согласия); " +
             "fm1_kit_build собирает кит из последних 11 сгенерированных падов (+ factory на добор) и сохраняет его как KIT в K1..K8 — " +
             "confirm=false только показывает план, confirm=true (деструктивный вызов: пересборка банка + KIT_PUT/KIT_GET) только после подтверждения на карточке; " +
             "fm1_generated_library показывает локальную библиотеку падов/китов (имя, модель, seed, теги). " +
             "Развитие фраз (beta.13): fm1_ai_get_phrase (READ, GET PHRASE), fm1_ai_develop (mode=continuation|variation|new, модель явно drumsedge|midimus-v2; без confirm — план+diff, с confirm — APPEND PHRASE), fm1_ai_ab_diff; без AI-форка — фолбэк .mid/библиотека. A/B — в «Лупах (MIDI)». " +
+            "Live AI-assist (beta.14): fm1_ai_assist (action=start|stop|status|model|undo; модель вручную drumsedge|midimus-v2) — очередь фраз вперёд по CLOCK FM-1 (AI v2). start/model — confirm=true, stop/status/undo — нет; STOP мягкий: дорожка остаётся с последней фразой и при обрыве связи; UNDO пачкой. Без AI v2 — отказ и фолбэк на fm1_ai_append/develop. Панель «Лупы (MIDI) → Live-assist». " +
             "Говори кратко по-русски. После действий проверяй результат через fm1_status/fm1_lcp_status или fm1_events."
 
     /**
@@ -130,6 +128,7 @@ object AssistantAgent {
         manualCache: ManualReadCache = ManualReadCache(),
         loopLibrary: MidiLoopLibrary? = null,
         midiLoopGenerator: MidiLoopModel? = null,
+        liveAssist: LiveAssistService? = null,
         stage3Dir: java.io.File? = null,
         kitLayout: KitLayout? = null,
     ): AssistantTurn {
@@ -142,7 +141,7 @@ object AssistantAgent {
             recordings = recordingsDir,
             review = reviewDir,
         )
-        val toolSet = AssistantToolSet(device, bankInbox = bankInbox, recordingsDir = recordingsDir, reviewDir = reviewDir, audio = audio, audioPost = audioPost, templates = templates, sampleGenerator = sampleGenerator, patternGenerator = patternGenerator, patternStore = patternStore, textureGenerator = textureGenerator, textureLocalReady = textureLocalReady, sfxBackend = sfxBackend, manuals = manuals, manualCache = manualCache, loopLibrary = loopLibrary, midiLoopGenerator = midiLoopGenerator, gated = true, stage3Dir = stage3Dir, kitLayout = kitLayout)
+        val toolSet = AssistantToolSet(device, bankInbox = bankInbox, recordingsDir = recordingsDir, reviewDir = reviewDir, audio = audio, audioPost = audioPost, templates = templates, sampleGenerator = sampleGenerator, patternGenerator = patternGenerator, patternStore = patternStore, textureGenerator = textureGenerator, textureLocalReady = textureLocalReady, sfxBackend = sfxBackend, manuals = manuals, manualCache = manualCache, loopLibrary = loopLibrary, midiLoopGenerator = midiLoopGenerator, gated = true, stage3Dir = stage3Dir, kitLayout = kitLayout, liveAssist = liveAssist)
         val llm = TutorAgent.model(resolved.model)
         val msgs = session.messages
         val from = session.summarizedUpTo.coerceIn(0, msgs.size)

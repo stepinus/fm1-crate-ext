@@ -45,7 +45,7 @@ class AssistantManualTest {
         val unknown = mentioned - registry
         assertTrue(unknown.isEmpty(), "manual names tools that do not exist: $unknown")
         // And the tool surface is still the expected 68 tools (12 base + 36 LCP + 8 bank + 2 audio + 3 templates + 4 raw MIDI + 1 sample gen + 1 pattern gen + 1 texture gen).
-        assertEquals(93, registry.size, "tool registry changed: ${registry.sorted()}") // + manual tools (beta.8), + midi loop tools (beta.9), + sample pack/kit/library (beta.10), + 10 SHRUB tools (beta.11), + 3 AI v1 tools (beta.12: fm1_ai_append/undo/track_info), + 3 stage 6 tools (beta.13: fm1_ai_get_phrase/develop/ab_diff)
+        assertEquals(94, registry.size, "tool registry changed: ${registry.sorted()}") // + manual tools (beta.8), + midi loop tools (beta.9), + sample pack/kit/library (beta.10), + 10 SHRUB tools (beta.11), + 3 AI v1 tools (beta.12: fm1_ai_append/undo/track_info), + 3 stage 6 tools (beta.13: fm1_ai_get_phrase/develop/ab_diff), + 1 stage 7 tool (beta.14: fm1_ai_assist)
     }
 
     @Test fun manualJsonExamplesDecodeAgainstRealArgsWithValidRanges() {

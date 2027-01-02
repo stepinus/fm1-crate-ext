@@ -75,6 +75,9 @@ object ToolSafety {
         "fm1_ai_append",
         // stage 6: develop writes the continuation/variation into the track via APPEND PHRASE (confirm=true, target=device)
         "fm1_ai_develop",
+        // stage 7: live assist replaces the track's pattern at every bar boundary while it runs
+        // (start/model need confirm=true; stop/status/undo are not mutating and go straight through)
+        "fm1_ai_assist",
     )
 
     fun classOf(tool: String): ToolClass = when (tool) {
@@ -115,6 +118,13 @@ object ToolSafety {
             "fm1_ai_append" -> o.bool("confirm") == true
             // stage 6: develop is a plan/A-B diff until confirm=true; target=library only saves locally
             "fm1_ai_develop" -> o.bool("confirm") == true && (o.str("target") ?: "device").trim().lowercase() != "library"
+            // stage 7: live assist — start/model change the track's pattern at every bar boundary and
+            // need confirm=true; stop is the safe soft end; status/undo never extend the mutation.
+            "fm1_ai_assist" -> when ((o.str("action") ?: "status").trim().lowercase()) {
+                "stop", "status", "undo" -> false
+                "start", "model" -> o.bool("confirm") == true
+                else -> true
+            }
             else -> true
         }
     }
@@ -182,6 +192,25 @@ object ToolSafety {
                         "Длина паттерна увеличивается; исходная фраза остаётся, A/B-пара сохраняется в библиотеке",
                         "Запись через AI v1 APPEND PHRASE (USB-MIDI); без AI-форка/SHRUB — только .mid + библиотека; откат — UNDO LAST (fm1_ai_undo / «Откатить»)",
                     )
+                }
+            }
+            "fm1_ai_assist" -> {
+                val act = (o.str("action") ?: "status").trim().lowercase()
+                val model = o.str("model") ?: "drumsedge"
+                val bars = o.int("bars") ?: 2
+                val ahead = o.int("ahead") ?: 2
+                val trk = trkLabel(o.int("trk") ?: -1)
+                when (act) {
+                    "start" -> listOf(
+                        "Live AI-assist на треке $trk: модель $model (выбрана вручную) будет заменять паттерн каждые $bars такта",
+                        "Впереди держится $ahead фраз(ы) (буфер ${ahead * bars} такта); предыдущее содержимое паттерна при замене перезаписывается",
+                        "AI v2 (ASSIST ON + FEED PHRASE): USB-MIDI; выключение — безопасное (fm1_ai_assist action=stop), откат — action=undo пачкой",
+                    )
+                    "model" -> listOf(
+                        "Смена модели live-assist на $model: assist перезапускается на том же треке ($trk)",
+                        "Фразы в слотах сбрасываются; последняя сыгранная фраза остаётся в паттерне",
+                    )
+                    else -> listOf("fm1_ai_assist $act")
                 }
             }
             else -> listOf(tool)

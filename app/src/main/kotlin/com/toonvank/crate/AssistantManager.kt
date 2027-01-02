@@ -46,6 +46,10 @@ import fm1.core.savePair
 import fm1.core.toLoop
 import fm1.core.AiClient
 import fm1.core.AiProtocol
+import fm1.core.DefaultLiveAssistGenerator
+import fm1.core.LiveAssistConfig
+import fm1.core.LiveAssistService
+import fm1.core.LiveAssistStatus
 import fm1.core.AiPhraseMapper
 import fm1.core.MidiLoopGenerateRequest
 import fm1.core.MidiLoopJson
@@ -319,6 +323,17 @@ data class AssistantUiState(
     val midiDevAb: String = "A",
     /** True when the source phrase came from the local library/.mid instead of GET PHRASE. */
     val midiDevFallback: Boolean = false,
+    // ---- Stage 7 (beta.14): live AI-assist of a track (AI v2) ----
+    /** Live state pushed by the assist loop: buffer/queue, applied slot, lag ("модель не успевает"). */
+    val liveAssist: LiveAssistStatus = LiveAssistStatus(),
+    val liveAssistTrk: Int = 0,
+    val liveAssistModel: String = MidiLoopModels.DRUMS_EDGE,
+    val liveAssistAhead: Int = 2,
+    val liveAssistBars: Int = 2,
+    val liveAssistPolicy: String = "replace",
+    val liveAssistBusy: Boolean = false,
+    val liveAssistMessage: String? = null,
+    val liveAssistError: String? = null,
 )
 
 /** One pad of the generated pack as shown in the UI (file name inside the Samples inbox). */
@@ -433,6 +448,19 @@ class AssistantManager(
 
     /** Tool-facing device facet: blocks USB-only restore/bank with an honest error on BLE. */
     private val deviceFacade: UsbOnlyGuard = UsbOnlyGuard(controller)
+    /**
+     * Stage 7 (beta.14): persistent live-assist service (one session at a time, survives chat
+     * turns). It lives on the [work] scope and pushes its state into [AssistantState.liveAssist].
+     */
+    val liveAssist: LiveAssistService = LiveAssistService(
+        device = deviceFacade,
+        generator = DefaultLiveAssistGenerator { id -> if (id == MidiLoopModels.MIDIMUS_V2) midiMusGenerator else null },
+        scope = work,
+    ).also { svc ->
+        svc.onUpdate = { st ->
+            _state.update { it.copy(liveAssist = st) }
+        }
+    }
 
     private val _state = MutableStateFlow(AssistantUiState(configured = configured(loadSettings()), bleSaved = ble.savedTarget()))
     val state: StateFlow<AssistantUiState> = _state.asStateFlow()
@@ -663,6 +691,7 @@ class AssistantManager(
                         sfxBackend = buildSfxBackend(settings),
                         manuals = manuals, manualCache = manualReadCache,
                         loopLibrary = midiLoopLibrary, midiLoopGenerator = midiMusGenerator,
+                        liveAssist = liveAssist,
                         stage3Dir = stage3Dir, kitLayout = runCatching { loadKitLayoutBlocking() }.getOrNull(),
                     )
                 } catch (e: CancellationException) {
@@ -3362,6 +3391,126 @@ class AssistantManager(
         midiLoopSendJob = null
     }
 
+    // ---- Stage 7 (beta.14): live AI-assist of a track (AI v2 ASSIST ON/OFF, FEED PHRASE, CLOCK, STOP, UNDO) ----
+
+    fun setLiveAssistTrk(trk: Int) {
+        _state.update { it.copy(liveAssistTrk = trk.coerceIn(0, 7), liveAssistError = null) }
+    }
+
+    /** Manual model choice for the assist — never automatic. */
+    fun setLiveAssistModel(modelId: String) {
+        val id = modelId.trim().lowercase().replace("_", "-")
+        if (id != MidiLoopModels.DRUMS_EDGE && id != MidiLoopModels.MIDIMUS_V2) return
+        _state.update { it.copy(liveAssistModel = id, liveAssistError = null) }
+    }
+
+    /** How many phrases are kept staged ahead (1..3) = the buffer of 2..6 bars. */
+    fun setLiveAssistAhead(n: Int) {
+        _state.update { it.copy(liveAssistAhead = n.coerceIn(1, AiProtocol.MAX_ASSIST_SLOTS - 1)) }
+    }
+
+    fun setLiveAssistBars(bars: Int) {
+        _state.update { it.copy(liveAssistBars = bars.coerceIn(2, 4)) }
+    }
+
+    fun setLiveAssistPolicy(policy: String) {
+        _state.update { it.copy(liveAssistPolicy = if (policy.equals("queue", true)) "queue" else "replace") }
+    }
+
+    private fun liveAssistConfig(s: AssistantUiState = _state.value): LiveAssistConfig = LiveAssistConfig(
+        trk = s.liveAssistTrk,
+        modelId = s.liveAssistModel,
+        mode = LoopMode.CONTINUATION,
+        bars = s.liveAssistBars,
+        policy = if (s.liveAssistPolicy == "queue") AiProtocol.POLICY_QUEUE else AiProtocol.POLICY_REPLACE,
+        ahead = s.liveAssistAhead,
+        style = "rock",
+        bpm = 120,
+    )
+
+    /** Chat-equivalent of «включи live-assist на дорожке N»: AI v2 ASSIST ON + первые фразы вперёд. */
+    fun startLiveAssist() {
+        val s = _state.value
+        if (s.liveAssistBusy || s.liveAssist.on) return
+        if (s.liveAssistModel == MidiLoopModels.MIDIMUS_V2 && !s.midiMusModelReady) {
+            _state.update { it.copy(liveAssistError = "MidiMus-GPT v2 не скачана — скачай модель в разделе «Модель» выше") }
+            return
+        }
+        _state.update { it.copy(liveAssistBusy = true, liveAssistError = null, liveAssistMessage = "Включаю live-assist: T${s.liveAssistTrk + 1}…") }
+        work.launch {
+            val r = runCatching { liveAssist.start(liveAssistConfig()) }.getOrElse { e ->
+                fm1.core.LiveAssistResult(false, error = (e.message ?: "ошибка").take(200))
+            }
+            _state.update {
+                it.copy(
+                    liveAssistBusy = false, liveAssist = r.status,
+                    liveAssistMessage = if (r.ok) r.message else null,
+                    liveAssistError = if (r.ok) null else r.error,
+                )
+            }
+        }
+    }
+
+    /** Safe soft stop: staged phrases are dropped, the track keeps the last phrase. */
+    fun stopLiveAssist() {
+        val s = _state.value
+        if (s.liveAssistBusy) return
+        _state.update { it.copy(liveAssistBusy = true, liveAssistError = null) }
+        work.launch {
+            val r = runCatching { liveAssist.stop() }.getOrElse { e ->
+                fm1.core.LiveAssistResult(false, error = (e.message ?: "ошибка").take(200))
+            }
+            _state.update {
+                it.copy(
+                    liveAssistBusy = false, liveAssist = r.status,
+                    liveAssistMessage = if (r.ok) r.message else it.liveAssistMessage,
+                    liveAssistError = if (r.ok) null else r.error,
+                )
+            }
+        }
+    }
+
+    /** «Замени модель» on the fly: assist restarts on the same track with the manually chosen model. */
+    fun changeLiveAssistModel(modelId: String) {
+        val id = modelId.trim().lowercase().replace("_", "-")
+        if (id != MidiLoopModels.DRUMS_EDGE && id != MidiLoopModels.MIDIMUS_V2) return
+        if (id == MidiLoopModels.MIDIMUS_V2 && !_state.value.midiMusModelReady) {
+            _state.update { it.copy(liveAssistError = "MidiMus-GPT v2 не скачана — скачай модель в разделе «Модель» выше") }
+            return
+        }
+        if (_state.value.liveAssistBusy) return
+        _state.update { it.copy(liveAssistModel = id, liveAssistBusy = true, liveAssistError = null) }
+        val cfg = liveAssistConfig(_state.value.copy(liveAssistModel = id))
+        work.launch {
+            val r = runCatching { liveAssist.setModel(cfg) }.getOrElse { e ->
+                fm1.core.LiveAssistResult(false, error = (e.message ?: "ошибка").take(200))
+            }
+            _state.update {
+                it.copy(
+                    liveAssistBusy = false, liveAssist = r.status,
+                    liveAssistMessage = if (r.ok) r.message else it.liveAssistMessage,
+                    liveAssistError = if (r.ok) null else r.error,
+                )
+            }
+        }
+    }
+
+    /** UNDO пачкой: откатить последние сыгранные AI-фразы (count = 0 → все, до 8). */
+    fun undoLiveAssistPhrases(count: Int = 0) {
+        if (_state.value.liveAssistBusy) return
+        _state.update { it.copy(liveAssistBusy = true, liveAssistError = null) }
+        work.launch {
+            val r = runCatching { liveAssist.undoBatch(count.coerceIn(0, 8)) }.getOrNull()
+            _state.update {
+                it.copy(
+                    liveAssistBusy = false,
+                    liveAssistMessage = if (r != null && r.ok) "Откачено AI-фраз: ${r.undone}, длина ${r.oldLength} шагов" else it.liveAssistMessage,
+                    liveAssistError = if (r != null && r.ok) null else (r?.error ?: "UNDO не выполнен"),
+                )
+            }
+        }
+    }
+
     // ---- Stage 6 (beta.13): continuation / variation of a phrase, A/B listening, library pair ----
 
     fun setMidiDevMode(mode: String) {
@@ -3692,6 +3841,10 @@ class AssistantManager(
         runCatching { tinyGroove.close() }
         runCatching { magentaEngine.close() }
         runCatching { tinyAudioEngine.close() }
+        // Stage 7: freeze the live assist with the app; the FM-1 keeps the last valid phrase.
+        if (runCatching { liveAssist.status.on }.getOrDefault(false)) {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { runCatching { liveAssist.stop() } }
+        }
         // Cleanup on a fresh scope so the disconnect is not cancelled with `work`.
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { runCatching { controller.disconnect() } }
         work.cancel()

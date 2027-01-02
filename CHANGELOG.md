@@ -1,6 +1,82 @@
 # Changelog
 
 
+## 0.8.0-beta.14 (2 January 2027)
+
+- **Этап 7: Live AI-assist дорожек (LOOM-8 AI v2 build 3, USB-MIDI).** Тот же SysEx-неймспейс
+  `F0 7D 4C 41 <ver=01> <op> <req> … F7`; AI v1 (`CAPS`/`APPEND`/`UNDO`/`TRACK INFO`/`GET PHRASE`)
+  не изменён — `CAPS` теперь `ops=0x03FF build=3`, старые форки работают как раньше. Новые
+  операции: `ASSIST ON/OFF` (`0x06` → `0x46`: `trk, on, policy, bars`; `REPLACE`/`QUEUE`),
+  `FEED PHRASE` (`0x07` → `0x47`: заранее сгенерированная фраза на N баров вперёд — слот
+  0..3, `at_bar`, политика, `bars`, события чанками по 16, 96 событий на фразу),
+  `CLOCK/STATE` (`0x08` → `0x48`: флаги playing/assist/starved/missed, такт и позиция
+  транспорта, BPM, `assist_trk`, `staged`, `missed`, `applied_slot`, `applied_bar`, лад,
+  счётчик AI-фраз), `STOP` (`0x09` → `0x49`, мягко: слоты сбрасываются, паттерн остаётся) и
+  `UNDO BATCH` (`0x0A` → `0x4A`: пачка 1..8 последних AI-фраз, `0` = все; откатывает и
+  REPLACE-фразы по `replace` в UNDO-записи). На бар-границе (`ai_poll()` в `app_frame`)
+  применяется ближайший готовый слот; слотов нет → `starved=1`, `missed++`, последняя
+  валидная фраза продолжает играть — пропажа/таймаут телефона FM-1 не вешает. Исправлен
+  двойной boundary после конца паттерна (`at_end`: граница на `pos==len-1` и fallback на
+  `pos==0` больше не считаются двумя). Спецификация `docs/ai-protocol-v2.md` (оба репо).
+- **Прошивка `loom8-fw-build`** (`feat/ai-v1`, `app/ai.c`, `app/app.c`): `AI_BUILD 3`,
+  `AI_OPS 0x03FF`, опкоды `0x06..0x0A`/`0x46..0x4A`, `AI_ASSIST_SLOTS 4`,
+  `AI_ASSIST_EVENTS 96`; сборки `0.47-ai1` (FM-1, build `A4DEA9B1`, 723 732 Б, sha256
+  `eab0dd75297b20db6f12bca27c0095f16e714efc01fa24821007973202c8e2f9`) и `0.47-ai1emu`
+  (эмулятор, build `DFDB0FFF`, sha256 `4946f3ae001eb3954d71aebfa44c3f0e8770112f0757a1c14e45ca7c8fd0580e`).
+- **Приложение: буфер вперёд и живой контекст (`LiveAssist.kt`).** Долгоживущий сервис
+  (`LiveAssistService` в `AssistantManager`, scope `work`): слоты фраз («впереди»
+  1..3, бары 1..4 → буфер 2..4 такта), очередь сгенерированных фраз, пополнение по `CLOCK`
+  FM-1 (такт/позиция от устройства), фолбэк-фразы при сбое генерации (фраза-копия последней
+  с тем же контекстом, `dropped`), устойчивость к джиттеру (повтор FEED в тот же слот, если
+  устройство не подтвердило), live-контекст модели: последняя сыгранная фраза (ноты/лад/
+  длина/seed/стиль) и `fingerprint`-окно последних N фраз «не повторяться», вызов
+  continuation/вариации по кругу с переменным seed; модель — только вручную
+  (`drumsedge` | `midimus-v2`), без автовыбора и бенчмарков. Честный флаг
+  `lag`/`lag_count`/`missed` — «модель не успевает» (без цифр latency), мягкий `STOP`
+  оставляет последнюю фразу, `UNDO` пачкой, `close()`/выключение приложения замораживают
+  assist (дорожка остаётся с последней валидной фразой). `AiProtocol.kt`/`AiClient.kt`:
+  v2-кодек, `AssistReply`/`FeedReply`/`ClockReply`/`StopReply`/`UndoBatchReply`,
+  `assist/feed/clock/stop/undoBatch`, `AiCaps.hasAssist/hasFeed/hasClock/hasStop/hasUndoBatch/
+  hasLiveAssist`; `MAX_UNDO_DEFAULT = 8` (глубина UNDO-стека и потолок одного UNDO BATCH).
+- **Инструмент (реестр 93 → 94): `fm1_ai_assist`.** DESTRUCTIVE (`ToolSafety.wouldMutate`/
+  `targets`): `action=start|model` требуют `confirm=true` — план без записи → карточка
+  «Подтвердить» (`Трек · фраза на N такта · впереди K · буфер · политика · модель вручную`),
+  `action=stop` и `action=undo` безопасны без подтверждения (STOP мягкий, UNDO — пачкой),
+  `action=status` (READ-статус: caps/live_assist, буфер, очередь, lag). Сценарии чата:
+  «включи live-assist на дорожке 2 Drums Edge», «выключи», «замени модель» — в
+  `AssistantAgent.DEFAULT_SYSTEM` и `AssistantManual.PROMPT`; `AssistantToolSet/AssistantAgent`
+  прокидывают `liveAssist`-сервис, чтобы сессия пережила ход. Существующие 93 инструмента не
+  тронуты.
+- **UI «Лупы (MIDI) → Live-assist»** (`Stage7LiveAssistPanel` в `MidiLoopsSection.kt`):
+  на дорожку T1..T8 переключатель ON/OFF, ручной выбор модели, «впереди фраз» 1..3, длина
+  фразы 1..4 такта, политика REPLACE/QUEUE, кнопка STOP, индикатор «модель не успевает»
+  (lag/missed, без цифр), состояние буфера/очереди (`staged`/`queued`/`generated`/`applied`),
+  UNDO пачкой, выбранный трек/модель сохраняются в состоянии приложения.
+- **Безопасность и фолбэк.** Обрыв/убийство приложения → assist замирает, дорожка остаётся с
+  последней валидной фразой (fm1 продолжает играть паттерн, `starved`/`missed` в `CLOCK`);
+  `UNDO` убирает последние AI-фразы пачкой (1..8 или все 0); сохранение проекта/`.loom8` —
+  через обычные `PROJECT SAVE`/автосейв (паттерн — обычные данные трека); без live-assist
+  дорожка просто останавливается на последней фразе; BLE → `BLE_AI_UNAVAILABLE`, сток —
+  фолбэк `fm1_ai_develop`/`fm1_midi_loop_play` без записи.
+- **Тесты: 690 JVM-тестов** (`:core:cleanJvmTest :core:jvmTest :app:assembleDebug
+  :core:compileKotlinJs` зелёные). Новый `Stage7LiveAssistTest` (9 тестов на фейковой
+  прошивке v2: ASSIST/policy/bars, 4-слотовая очередь и boundary-swap, буфер 32 бара без
+  переполнения, джиттер/повтор FEED, dropout → `starved` и последняя фраза играет, STOP
+  мягкий, UNDO пачкой (8 и 1), смена модели на ходу, «модель не успевает», фолбэк
+  генерации), `Stage7HostE2eTest` на хосте (`loom_host` с `app/ai.c` build 3: план →
+  карточка → confirm → живой сервис → FEED PHRASE → применение на границе (длина 16→32,
+  `phrases=1`) → STOP), `Stage6HostE2eTest` обновлён на build 3/`ops=0x3FF`,
+  `AssistantToolsTest`/`AssistantAgentTest`/`AssistantManualTest`/`ToolSafetyTest` — новые
+  ожидания реестра (94) и DESTRUCTIVE-инструмента.
+- **E2E:** `fm1-live` (`0.47-ai1emu`): `ai-v1-smoke.py` PASS (регресс v1), `ai-v2-smoke.py`
+  16 PASS (CAPS 0x3FF/build 3, ASSIST, FEED, CLOCK, применение на границе len 32, TRACK INFO,
+  STOP, UNDO BATCH len 16), `ai-v2-live-e2e.py` — 16-барный прогон (8 фраз, `missed=0`,
+  `staged` до 1), обрыв связи (следующая граница `starved`, `missed+1`, len 32 — играет
+  последняя), STOP, UNDO BATCH (все/1), смена политики и модели на ходу; host-эмулятор
+  `loom_host_serve_stage7` — Stage6 и Stage7 e2e. Нагрузочный отчёт (CPU/память эмулятора и
+  хоста) — в `docs/` (не в UI). На физическом FM-1/S23 не проверялось (долг); MidiMus-GPT 2b
+  и Ravel-адаптер — долги.
+
 ## 0.8.0-beta.13 (2 January 2027)
 
 - **Этап 6: Continuation / развитие фраз (LOOM-8 AI v1 build 2, USB-MIDI).** Протокол AI v1

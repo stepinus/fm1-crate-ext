@@ -49,8 +49,9 @@ def main():
         print(("PASS " if cond else "FAIL ") + msg)
         ok = ok and cond
     caps_r = [b for b in replies if len(b) > 6 and b[5] == 0x41]
-    check(len(caps_r) == 1 and caps_r[0][7] == 1 and caps_r[0][8] == 0x1F and caps_r[0][9] == 0x00 and caps_r[0][10] == 0 and caps_r[0][11] == 0x2F and caps_r[0][12] == 2,
-          f"CAPS {caps_r[0].hex() if caps_r else 'missing'} (ver/ops=0x1F/fw/build=2)")
+    # AI v2 firmware (build 3) still advertises every v1 op (bits 0..4) and now also ops 0x3E0.
+    check(len(caps_r) == 1 and caps_r[0][7] == 1 and (caps_r[0][8] | (caps_r[0][9] << 7)) == 0x3FF and (caps_r[0][8] & 0x1F) == 0x1F and caps_r[0][10] == 0 and caps_r[0][11] == 0x2F and caps_r[0][12] == 3,
+          f"CAPS {caps_r[0].hex() if caps_r else 'missing'} (ver/ops=0x3FF, v1 bits 0x1F kept/fw/build=3)")
     infos = [b for b in replies if len(b) > 13 and b[5] == 0x44]
     lens = [(b[11] | (b[12] << 7)) for b in infos]
     check(len(infos) == 3 and lens == [16, 32, 16], f"TRACK INFO lengths {lens}")
