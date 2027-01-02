@@ -41,7 +41,17 @@
   изоляция от LOOM-8, ToolSafety, отсутствие SysEx/форка) + починен флейк beta.10
   `SourcesTest.repositoryCachesEachSourceSeparatelyAndSurvivesFailures` (счётчик вызовов —
   `ConcurrentHashMap.merge`: источники грузятся параллельно; добавлены тесты параллельной загрузки
-  и конкурентных `load`).
+  и конкурентных `load`). Всего 650 JVM-тестов.
+- **Wire-e2e (e2e без железа, но по настоящим байтам).** `scripts/shrub_midi_bridge.py` —
+  виртуальный SHRUB на MIDI-шине (ALSA `Midi Through` + hex-строчный TCP-мост) с состоянием и
+  трейсом; `ShrubWireE2eTest` прогоняет инструменты по шине: PC 42, CC 14/15/16, REC вкл/выкл,
+  2-тактная запись drums (DRUM CH gl10, GM-карта) + bass (BASS CH) + chords (IN CH), clock-leader
+  48 тиков, 0 SysEx. Запуск: `shrub_midi_bridge.py --state … --tcp-port 47130` +
+  `SHRUB_WIRE=1 SHRUB_WIRE_TCP=47130 SHRUB_WIRE_STATE=… ./gradlew :core:jvmTest --tests 'fm1.core.ShrubWireE2eTest'`
+  (без переменных тест пропускается). На Cuttlefish поставлен и запущен APK beta.11
+  (`versionCode 21`), в «My FM1 → Режимы → Подключение» видна панель «MIDI-профиль устройства» с
+  кнопками «Профиль SHRUB» / «Вернуть LOOM-8» и лимитами SHRUB; полный прогон чата на устройстве
+  (нужен LLM-ключ и реальный/виртуальный SHRUB на USB-MIDI) не выполнялся.
 - **Долг этапа:** MidiMus-GPT 2b (`fm1_midi_loop_generate model=midimus-v2`) остаётся отложенным —
   в beta.11 не входит; на физическом FM-1/SHRUB не проверялось (проверка на Cuttlefish + виртуальном
   бридже).

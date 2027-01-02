@@ -146,3 +146,12 @@ Its key is in `~/.config/fm1-crate/fdroid` and is another one than the APK's. Ne
 The Desktop workflow builds for Windows, Linux and macOS and starts each once. Run it by hand to only try. On a tag `vX.Y.Z` it also adds the files and
 `SHA256SUMS-desktop` to that GitHub release, or to a new draft when there is none. The version in `desktop/package.json` and `app/build.gradle.kts` must be the tag's.
 The APK is not made there: its key stays on the maker's computer.
+
+### SHRUB wire-level e2e (host, real MIDI bytes)
+
+`scripts/shrub_midi_bridge.py` is a virtual SHRUB on an ALSA loopback (`Midi Through`) with a
+hex-line TCP bridge; `core/src/jvmTest/kotlin/fm1/core/ShrubWireE2eTest.kt` drives the tools over it
+(PC, CC 14/15/16, REC on/off, a 2-bar drums+bass+chords record pass on ch 10/2/1, clock-leader
+48 ticks, asserts zero SysEx). Without `SHRUB_WIRE=1` the test skips. JDK 17 on Linux has no
+javax.sound.midi ALSA provider, so the wire is a TCP socket to the Python bridge (which talks to the
+real ALSA port); the bridge state file (`--state`) is the assertion surface.
