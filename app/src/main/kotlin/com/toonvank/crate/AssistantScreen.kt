@@ -87,7 +87,7 @@ fun AssistantScreen(vm: CrateViewModel) {
         if (!st.configured) {
             Text(
                 "AI-часть требует Endpoint и API key (RouterAI: https://routerai.ru/api/v1, модель ~deepseek/deepseek-v4-flash-latest). " +
-                    "Открой настройки — по умолчанию берутся настройки Tutor. Ключ хранится только на этом телефоне и не попадает в бэкап.",
+                    "Открой настройки (шестерёнка) и заполни поля Assistant. Ключ хранится только на этом телефоне и не попадает в бэкап.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
@@ -346,7 +346,7 @@ private fun ChatHistorySheet(vm: CrateViewModel, sessions: List<SessionMeta>, cu
 
 /**
  * Settings → Assistant: the OpenAI-compatible endpoint, API key (password field, never logged),
- * model and optional system prompt. Blanks fall back to the Tutor settings and RouterAI defaults.
+ * model and optional system prompt. Blanks fall back to RouterAI defaults.
  */
 @Composable
 fun AssistantSettingsPanel(vm: CrateViewModel, onSaved: (() -> Unit)? = null) {
@@ -377,7 +377,7 @@ fun AssistantSettingsPanel(vm: CrateViewModel, onSaved: (() -> Unit)? = null) {
         Text("Assistant", style = MaterialTheme.typography.titleLarge)
         Text(
             "fm1-assistant работает только через OpenAI-совместимый endpoint (по умолчанию RouterAI: ${defaults.endpoint}, модель ${defaults.model}). " +
-                "Пустые поля берут значения из настроек Tutor, а если и там пусто — RouterAI по умолчанию. Ключ хранится только на этом телефоне и не попадает в резервную копию.",
+                "Пустые поля берут значения RouterAI по умолчанию. Ключ хранится только на этом телефоне и не попадает в резервную копию.",
             style = MaterialTheme.typography.bodyMedium,
         )
         OutlinedTextField(url, { url = it; saved = false }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(18.dp), label = { Text("Assistant endpoint") }, placeholder = { Text(defaults.endpoint) })

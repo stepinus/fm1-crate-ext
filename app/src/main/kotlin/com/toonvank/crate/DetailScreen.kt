@@ -109,14 +109,16 @@ fun DetailScreen(vm: CrateViewModel, id: String) {
                 ToggleButton(m.wish, { vm.toggleWish(canon.id) }, Modifier.weight(1f)) { Label(if (m.wish) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, "Wishlist") }
                 if (e.installable) ToggleButton(m.queue != null, { vm.toggleQueue(e) }, Modifier.weight(1f)) { Label(if (m.queue != null) Icons.AutoMirrored.Rounded.PlaylistAddCheck else Icons.AutoMirrored.Rounded.PlaylistAdd, "Download") }
             }
-            if (Tutor.supports(canon)) {
-                OutlinedButton({ vm.openTutor(canon) }, Modifier.fillMaxWidth().height(52.dp)) {
-                    Icon(Icons.Rounded.School, null, Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(Tutor.tutorLabel(canon))
+            if (TUTOR_ENABLED) {
+                if (Tutor.supports(canon)) {
+                    OutlinedButton({ vm.openTutor(canon) }, Modifier.fillMaxWidth().height(52.dp)) {
+                        Icon(Icons.Rounded.School, null, Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(Tutor.tutorLabel(canon))
+                    }
+                } else {
+                    Text(Tutor.X0X_ONLY, Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-            } else {
-                Text(Tutor.X0X_ONLY, Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             val readmeOffline = vm.readmeFor(e) != null || vm.readmeFor(readmeSource) != null
             if (readmeSource.repo != null || readmeOffline) {

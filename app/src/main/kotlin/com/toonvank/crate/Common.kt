@@ -38,6 +38,14 @@ import java.time.temporal.ChronoUnit
 
 private val broken = HashSet<String>()
 
+/**
+ * Master switch for the Tutor feature in the UI. Tutor is deferred indefinitely (parked at the
+ * very end of the backlog): all code, bundled lessons and stored data stay in place, but no
+ * screen shows a Tutor entry or opens [Screen.Tutor] while this is false. Flip to true to bring
+ * the UI entries back.
+ */
+const val TUTOR_ENABLED = false
+
 /** The firmware's picture: from its maker's repository, else the hub's thumbnail, else its initials. */
 @Composable
 fun Cover(e: CatalogEntry?, modifier: Modifier = Modifier, name: String = e?.name ?: "?", contentScale: ContentScale = ContentScale.Crop) {

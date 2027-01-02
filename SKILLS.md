@@ -24,6 +24,11 @@ description: Work on FM-1 Crate, the native Android app that browses, previews a
 | `core/…/Install.kt` | The whole install as states, for every platform. The app side is an `InstallHost` |
 | `web/` | The web version: Kotlin with Compose HTML. `State.kt` has all state, `WebMidi.kt` the port |
 | `desktop/` | Electron around the web version. `main.js` does what a page may not: GitHub, the hub's account, the sync file |
+| `/home/spark/Projects/fm1-assistant-vision.md` | Внешний (не в git) документ: целевое видение fm1-assistant (LOOM-8/Ravel/SHRUB, ограничения) |
+| `/home/spark/Projects/fm1-assistant-roadmap.md` | Внешний (не в git) документ: аджайл-роадмап по бета-этапам |
+
+Отдельного `AGENTS.md` в репозитории нет: его запись заблокирована защитой
+agent-instruction файлов; краткие правила — здесь и в README.
 
 ## Rules that protect someone's synth
 

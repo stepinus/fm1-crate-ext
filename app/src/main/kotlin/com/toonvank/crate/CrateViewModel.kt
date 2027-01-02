@@ -525,6 +525,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
      * the detected firmware is applied; if not, the physical stage shows the connect button.
      */
     fun startPhysicalTutor(e: CatalogEntry? = tutorEntry) {
+        if (!TUTOR_ENABLED) return
         if (e != null && Tutor.supports(e) && (tutorEntry?.id != e.id || tutor == null)) loadBundledTutor(e)
         useTutorPhysical(true)
     }
@@ -642,6 +643,7 @@ class CrateViewModel(private val app: Application) : AndroidViewModel(app) {
     private fun localEndpoint(url: String): Boolean = runCatching { java.net.URI(url.trim()).host?.let { it == "localhost" || it == "127.0.0.1" || it == "10.0.2.2" || it.startsWith("192.168.") || it.startsWith("10.") } == true }.getOrDefault(false)
 
     fun openTutor(e: CatalogEntry) {
+        if (!TUTOR_ENABLED) return
         tutorEntry = e
         tutorError = null
         tutorLoading = false; tutorProgress = null

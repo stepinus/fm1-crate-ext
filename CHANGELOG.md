@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.8.0-beta.6 (2 January 2027)
+
+- **Tutor скрыт из интерфейса и отложен на неопределённый срок (в самый конец бэклога).**
+  Добавлен флаг `TUTOR_ENABLED = false` (`app/.../Common.kt`); через условный рендер убраны
+  все UI-входы: кнопка «Tutor» в карточке прошивки (`DetailScreen.kt`), панель
+  `TutorHardwarePanel` в «My FM-1» и `TutorSettingsPanel` в Settings (`UnitScreens.kt`),
+  маршрут `Screen.Tutor` (`MainActivity.kt`); `CrateViewModel.openTutor`/`startPhysicalTutor`
+  сразу выходят при выключенном флаге. Код, уроки (bundled JSON) и сохранённые данные
+  оставлены — включение обратно = `TUTOR_ENABLED = true`. Убраны упоминания настроек Tutor
+  из подсказок Assistant. README обновлён.
+- **Ссылки на внешние доки в `SKILLS.md`** — добавлены vision (`fm1-assistant-vision.md`) и
+  roadmap (`fm1-assistant-roadmap.md`) в раздел «Where things are». Отдельный `AGENTS.md`
+  в этом релизе не создан (запись защищённого файла заблокирована).
+- **Тесты:** новый `TutorHiddenTest` — контракт исходников: флаг `TUTOR_ENABLED = false`,
+  все UI-входы Tutor под условием флага, `Screen.Tutor` и `openTutor` не открываются, в
+  UI-строках Assistant нет упоминаний настроек Tutor. Итого 568 тестов (`:core:jvmTest`).
+- **Проверено:** `./gradlew :core:cleanJvmTest :core:jvmTest :app:assembleDebug :core:compileKotlinJs` — 568 тестов, 0 fail.
+
 ## 0.8.0-beta.5 (2 January 2027)
 
 - **Renamed the app to `fm1-assistant`.** The launcher label (`@string/app_name` in

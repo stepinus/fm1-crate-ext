@@ -93,7 +93,7 @@ fun UnitScreen(vm: CrateViewModel) {
             for (l in Recovery.forProbe(p, false, left != null)) Text(l, style = MaterialTheme.typography.bodyMedium)
             TextButton({ c.web("$HUB_URL/tools/rescue/") }) { Text("Rescue guide") }
         }
-        TutorHardwarePanel(vm, e)
+        if (TUTOR_ENABLED) TutorHardwarePanel(vm, e)
         if (vm.romBusy) Panel(color = MaterialTheme.colorScheme.tertiaryContainer) {
             Text(vm.romStatus ?: "Working…", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onTertiaryContainer)
             val frac = vm.romProgress
@@ -369,7 +369,7 @@ fun SettingsScreen(vm: CrateViewModel) {
         HubPanel(vm)
         BackupPanel(vm)
         SourcesPanel(vm)
-        TutorSettingsPanel(vm)
+        if (TUTOR_ENABLED) TutorSettingsPanel(vm)
         AssistantSettingsPanel(vm)
         Panel {
             Text("Sync between devices", style = MaterialTheme.typography.titleLarge)
