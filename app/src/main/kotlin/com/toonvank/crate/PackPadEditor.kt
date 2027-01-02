@@ -89,12 +89,13 @@ fun PackPadEditor(pad: GeneratedPad, playing: String?, assistant: AssistantManag
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
             ) { Text("без слайсов", style = MaterialTheme.typography.labelSmall) }
         }
-        if (cuts.size >= 2) {
+        val total = cuts.size
+        if (total > 0) {
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                for (i in 0 until cuts.size - 1) {
+                for (i in 0 until total) {
                     val key = "slice:${pad.id}:$i"
                     val padding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                     if (playing == key) {

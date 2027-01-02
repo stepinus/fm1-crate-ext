@@ -859,7 +859,7 @@ fun SamplesScreen(vm: CrateViewModel, embedded: Boolean = false) {
                         if (libPad != null) {
                             val meta = buildString {
                                 append(if (libPad.loop != null) "loop ${libPad.loopStart}..${libPad.loopEnd}" else "loop нет")
-                                if (libPad.slices.size >= 2) append(" · слайсов ${libPad.slices.size - 1}")
+                                if (libPad.slices.size >= 2) append(" · слайсов ${libPad.slices.size}")
                             }
                             Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                         }
