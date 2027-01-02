@@ -81,14 +81,17 @@ class AssistantToolsTest {
                 "fm1_texture_generate",
                 "fm1_midi_loop_generate", "fm1_midi_loop_play", "fm1_midi_loop_stop",
                 "fm1_sample_pack_generate", "fm1_kit_build", "fm1_generated_library",
+                "shrub_cc", "shrub_nrpn", "shrub_program", "shrub_transport", "shrub_seq_select",
+                "shrub_drum_pattern", "shrub_macro", "shrub_clock", "shrub_listen", "shrub_arrangement",
             ),
             set.tools.map { it.name },
         )
         assertEquals(set.tools.map { it.name }.toSet(), set.registry().tools.map { it.name }.toSet())
         assertTrue(set.tools.all { it.description.isNotBlank() }, "every tool is described for the model")
         // There are no flashing/flashing-adjacent/shell/file/network tools. review_audio is the one
-        // non-fm1_ name (the required self-review audio tool); everything else is fm1_*.
-        for (name in set.tools.map { it.name }) assertTrue(name.startsWith("fm1_") || name == "review_audio", name)
+        // non-fm1_ name (the required self-review audio tool); everything else is fm1_* or shrub_*
+        // (stage 4: the SHRUB MIDI-profile tools, gated on the SHRUB profile at call time).
+        for (name in set.tools.map { it.name }) assertTrue(name.startsWith("fm1_") || name.startsWith("shrub_") || name == "review_audio", name)
     }
 
     @Test fun buttonMapsNameToIdHoldsAndReleases() = runBlocking {

@@ -112,9 +112,19 @@ class DeviceProfileTest {
             assertFalse(DeviceMatcher.capabilities(x0x).canWriteKit)
             assertFalse(DeviceMatcher.capabilities(x0x).canUseLcp)
 
+            // Stage 4 (beta.11): a port that names itself SHRUB is the SHRUB MIDI profile — never LOOM-8,
+            // and only SHRUB MIDI features (no bank/LCP/assistant-on-device) are allowed.
             val shrub = FirmwareObservation(connected = true, transport = t, usbName = "SHRUB-1")
-            assertEquals(FirmwareFamily.OTHER, DeviceMatcher.match(shrub).family)
+            assertEquals(FirmwareFamily.SHRUB, DeviceMatcher.match(shrub).family)
+            assertFalse(DeviceMatcher.match(shrub).supported)
             assertFalse(DeviceMatcher.capabilities(shrub).canWriteBank)
+            assertTrue(DeviceMatcher.capabilities(shrub).canUseShrub)
+            assertFalse(DeviceMatcher.capabilities(shrub).canUseLcp)
+            assertTrue(DeviceMatcher.capabilities(shrub).statusLine.startsWith("Подключён · ${t.label} · SHRUB"), "SHRUB status line, not «не поддерживается»")
+            // LOOM-8 never gets the SHRUB profile by accident.
+            val loom = FirmwareObservation(connected = true, transport = t, usbName = "LOOM-8 v0.46")
+            assertFalse(DeviceMatcher.capabilities(loom).canUseShrub)
+            assertFalse(DeviceMatcher.capabilities(x0x).canUseShrub)
 
             val unknown = FirmwareObservation(connected = true, transport = t, usbName = "FM-1")
             assertEquals(FirmwareFamily.UNKNOWN, DeviceMatcher.match(unknown).family)

@@ -31,11 +31,18 @@ object ToolSafety {
         "fm1_audio_analyze", "review_audio",
         "fm1_generated_library",
         "fm1_manual_outline", "fm1_manual_read", "fm1_manual_search",
+        // stage 4: SHRUB listen only reads what came in over MIDI IN
+        "shrub_listen",
     )
 
     /** Live MIDI loop playback and local loop generation: no stored FM-1 data changes. */
     val REVERSIBLE: Set<String> = linkedSetOf(
         "fm1_midi_loop_generate", "fm1_midi_loop_play", "fm1_midi_loop_stop",
+        // stage 4 (beta.11): SHRUB live control (CC, NRPN, PC, transport, SEQ/DRUM/macros, clock, playing notes).
+        // None of these writes stored data: transport/REC only matter when notes are recorded, and the
+        // recording path is `shrub_arrangement action=record` (DESTRUCTIVE, needs confirm=true).
+        "shrub_cc", "shrub_nrpn", "shrub_program", "shrub_transport",
+        "shrub_seq_select", "shrub_drum_pattern", "shrub_macro", "shrub_clock",
     )
 
     val DESTRUCTIVE: Set<String> = linkedSetOf(
@@ -55,6 +62,8 @@ object ToolSafety {
         "fm1_midi_record_steps",
         // stage 3: bank commit + KIT_PUT (kit K1..K8 overwritten) from generated pads
         "fm1_kit_build",
+        // stage 4: recording a SHRUB arrangement into a track (REC CC 9 → notes → REC off) overwrites that track
+        "shrub_arrangement",
     )
 
     fun classOf(tool: String): ToolClass = when (tool) {
@@ -89,6 +98,8 @@ object ToolSafety {
             "fm1_lcp_project_load" -> o.bool("allowDiscard") == true || o.bool("allowCreate") == true
             "fm1_lcp_pattern_clone" -> o.bool("overwrite") == true
             "fm1_lcp_confirm" -> o.bool("yes") == true
+            // SHRUB: only recording into a track mutates device data; build/play/export are local/live.
+            "shrub_arrangement" -> o.str("action")?.trim()?.lowercase() == "record" && o.bool("confirm") == true
             else -> true
         }
     }
@@ -128,6 +139,11 @@ object ToolSafety {
             "fm1_midi_loop_generate" -> listOf("Локальный MIDI-луп: ${o.str("model") ?: "модель?"} (${o.int("bars") ?: 4} такта, seed ${o.int("seed") ?: 0}) — FM-1 не меняется")
             "fm1_midi_loop_play" -> listOf("Живые MIDI-ноты на FM-1 (канал ${o.int("channel") ?: 13}) — данные FM-1 не меняются")
             "fm1_midi_loop_stop" -> listOf("Остановка отправки нот (note-off)")
+            "shrub_arrangement" -> listOf(
+                "SHRUB: запись в выбранную дорожку через REC (CC 9) — нота за нотой, поверх текущего содержимого дорожки",
+                "Прежние ноты дорожки SHRUB не восстанавливаются (откат LCP тут не работает; спасает только сохранённый пресет/проект на SHRUB)",
+                "Требуется REC NOTES = ON на устройстве; дорожка: ${o.str("track")?.takeIf { it.isNotBlank() } ?: "активная"}",
+            )
             else -> listOf(tool)
         }
     }

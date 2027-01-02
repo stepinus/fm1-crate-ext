@@ -38,6 +38,8 @@ data class DeviceSnapshot(
 ) {
     val isX0x: Boolean get() = firmware == Fm1Firmware.X0X.id
     val isLoom8: Boolean get() = firmware == Fm1Firmware.LOOM8.id
+    /** SHRUB MIDI profile is active (explicit selection or a port that names itself SHRUB). */
+    val isShrub: Boolean get() = ShrubProfile.isShrub(this)
 }
 
 /** One short line in the device event journal (screen text, panel input, connection changes). */

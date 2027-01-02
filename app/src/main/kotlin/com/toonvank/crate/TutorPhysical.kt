@@ -70,7 +70,8 @@ class PhysicalMidiTransport(
     val firmware: Fm1Firmware = Fm1Firmware.X0X,
 ) : Fm1Transport {
     private val bytes = MidiByteLink { b -> link.send(b) }
-    private val x0x = if (firmware == Fm1Firmware.X0X) PhysicalFm1Transport(bytes, channel = channel) else null
+    // SHRUB (MIDI-only profile) uses plain raw MIDI like x0x: notes, CC, clock/start/stop, no LC/SR.
+    private val x0x = if (firmware != Fm1Firmware.LOOM8) PhysicalFm1Transport(bytes, channel = channel) else null
     private val loom = if (firmware == Fm1Firmware.LOOM8) Loom8Fm1Transport(bytes) else null
 
     override val target: Fm1Target get() = x0x?.target ?: Fm1Target.PHYSICAL

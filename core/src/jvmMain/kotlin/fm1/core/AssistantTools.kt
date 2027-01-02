@@ -57,7 +57,13 @@ class AssistantToolSet(
     val stage3Dir: java.io.File? = null,
     /** Stage 3: kit layout parsed from assets/samples/kitdata.json; null = fm1_kit_build is unavailable. */
     val kitLayout: KitLayout? = null,
+    /** Stage 4: directory for `shrub_arrangement action=export` (.mid for SHRUB IMPORT SEQ); null -> system temp. */
+    val shrubDir: java.io.File? = null,
+    /** Stage 4: SHRUB channel setup (IN CH, DRUM CH, BASS CH, OUT CH); default 1 / 10 / 2 / 1. */
+    var shrubChannels: ShrubChannels = ShrubChannels(),
 ) {
+    /** Stage 4: what we know about SHRUB right now (preset/seq/drum/transport/BPM) from calls and MIDI IN. */
+    val shrubState = ShrubStateTracker()
     val bank = BankSession(device, bankInbox)
     /** On-device drum sample generator (app TinyGrooveEngine); null when not wired (honest tool error). */
     val sampleGenerator: SampleGenerator? = sampleGenerator
@@ -85,16 +91,16 @@ class AssistantToolSet(
             }
         }
     }
-    private val loopSequencers = ArrayList<MidiLoopSequencer>()
+    private val loopSequencers = ArrayList<MidiLoopSource>()
 
     fun rememberedLoop(id: String): MidiLoop? = synchronized(recentLoops) { recentLoops[id] }
 
     /** Registers an active sequencer so `fm1_midi_loop_stop` can release its held notes. */
-    fun registerSounding(seq: MidiLoopSequencer) {
+    fun registerSounding(seq: MidiLoopSource) {
         synchronized(loopSequencers) { if (loopSequencers.none { it === seq }) loopSequencers += seq }
     }
 
-    fun unregisterSounding(seq: MidiLoopSequencer) {
+    fun unregisterSounding(seq: MidiLoopSource) {
         synchronized(loopSequencers) { loopSequencers.removeAll { it === seq } }
     }
 
@@ -221,6 +227,18 @@ class AssistantToolSet(
     val kitBuild = Fm1KitBuildTool(this)
     val generatedLibrary = Fm1GeneratedLibraryTool(this)
 
+    // Stage 4 (beta.11): SHRUB MIDI profile (Appendix C CC map, NRPN, PC, transport, seq/drum, macros, clock, listen, arrangement).
+    val shrubCc = ShrubCcTool(this)
+    val shrubNrpn = ShrubNrpnTool(this)
+    val shrubProgram = ShrubProgramTool(this)
+    val shrubTransport = ShrubTransportTool(this)
+    val shrubSeqSelect = ShrubSeqSelectTool(this)
+    val shrubDrumPattern = ShrubDrumPatternTool(this)
+    val shrubMacro = ShrubMacroTool(this)
+    val shrubClock = ShrubClockTool(this)
+    val shrubListen = ShrubListenTool(this)
+    val shrubArrangement = ShrubArrangementTool(this)
+
     // Stage 1: wiki manuals (outline/read/search + citation check, no embeddings).
     val manualOutline = Fm1ManualOutlineTool(this)
     val manualRead = Fm1ManualReadTool(this)
@@ -245,6 +263,7 @@ class AssistantToolSet(
         textureGenerate,
         midiLoopGenerate, midiLoopPlay, midiLoopStop,
         samplePackGenerate, kitBuild, generatedLibrary,
+        shrubCc, shrubNrpn, shrubProgram, shrubTransport, shrubSeqSelect, shrubDrumPattern, shrubMacro, shrubClock, shrubListen, shrubArrangement,
     )
 
     fun registry(): ToolRegistry = ToolRegistry { for (t in tools) tool(t) }

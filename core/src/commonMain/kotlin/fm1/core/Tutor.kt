@@ -185,6 +185,7 @@ object Tutor {
     fun tutorLabel(firmware: Fm1Firmware): String = when (firmware) {
         Fm1Firmware.LOOM8 -> "Тутор LOOM-8"
         Fm1Firmware.X0X -> "Тутор x0x"
+        Fm1Firmware.SHRUB -> "Тутор FM-1"
     }
 
     /** Label of the Tutor button from catalog entry names (id/name/repo); null names give the generic label. */
@@ -201,6 +202,7 @@ object Tutor {
     fun physicalLabel(firmware: Fm1Firmware): String = when (firmware) {
         Fm1Firmware.LOOM8 -> "Тутор на FM-1 · LOOM-8"
         Fm1Firmware.X0X -> "Тутор на FM-1 · x0x"
+        Fm1Firmware.SHRUB -> "Тутор на FM-1 · FM-1"
     }
 
     /** How a model may spell a control: "button:PLAY", "knob 1", "OCT−", "oct-", "key:PLAY". */

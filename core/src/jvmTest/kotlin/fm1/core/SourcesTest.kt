@@ -185,11 +185,13 @@ class SourcesTest {
     @Test fun repositoryCachesEachSourceSeparatelyAndSurvivesFailures() = runBlocking {
         val dir = kotlin.io.path.createTempDirectory("sources").toFile()
         var t = 1_000_000_000L
-        val calls = HashMap<String, Int>()
+        // Sources are fetched in parallel (async), so the counter must be thread-safe: a plain HashMap
+        // lost increments under load and made this test flaky in CI.
+        val calls = java.util.concurrent.ConcurrentHashMap<String, Int>()
         var failAwesome = true
         var failMutant = false
         val repo = MultiCatalogRepository(dir, fetch = { s ->
-            calls[s.id] = (calls[s.id] ?: 0) + 1
+            calls.merge(s.id, 1) { a, b -> a + b }
             when (s.id) {
                 HUB_SOURCE_ID -> SourceParsers.parse(s, hubJson)
                 "awesome-fm1" -> if (failAwesome) error("Awesome is down") else SourceParsers.parse(s, res("awesome.json"))
@@ -300,5 +302,69 @@ class SourcesTest {
         // The other presets are real, enabled and point at fixed HTTPS hosts.
         assertTrue(FirmwareSource.presets.filter { it.id != HUB_SOURCE_ID }.all { it.enabled && it.url.startsWith("https://") })
         assertTrue(FirmwareSource.presets.map { it.id }.toSet() == setOf("firmwarehub", "awesome-fm1", "mutant-cloud", "mvave-open", "awesome-third-party"))
+    }
+
+    /**
+     * Regression for the beta.10 CI flake: sources are fetched in parallel (async on Dispatchers.IO),
+     * so counting fetches in a plain HashMap lost increments under load. The repository itself must
+     * call every due source exactly once per load and merge the results deterministically.
+     */
+    @Test fun parallelLoadCallsEveryDueSourceExactlyOnce() = runBlocking {
+        val dir = kotlin.io.path.createTempDirectory("sources-par").toFile()
+        val sources = (1..12).map { i ->
+            FirmwareSource("src-$i", "Src $i", "https://example.test/$i/catalog.json", SourceKind.GITHUB_RELEASES, "GitHub", builtin = false, minAgeMs = 0)
+        }
+        val calls = java.util.concurrent.ConcurrentHashMap<String, Int>()
+        val repo = MultiCatalogRepository(dir, fetch = { s ->
+            calls.merge(s.id, 1) { a, b -> a + b }
+            Thread.sleep(5) // widen the race window: without thread-safe counting the old HashMap lost increments here
+            ParsedCatalog(emptyList(), "Src ${s.id}", "")
+        }, now = { 5_000_000L })
+        val cat = repo.load(sources)!!
+        assertEquals(12, cat.sources.size)
+        for (s in sources) assertEquals(1, calls[s.id], "source ${s.id} must be fetched exactly once per load")
+        // A second load inside the cache interval must not fetch any enabled source again.
+        repo.load(sources)!!
+        for (s in sources) assertEquals(1, calls[s.id], "cached source ${s.id} must not be refetched")
+        dir.deleteRecursively()
+    }
+
+    /** While the load is in flight the repository exposes a consistent copy-on-write snapshot. */
+    @Test fun concurrentLoadsDoNotBreakTheSharedCatalog() = runBlocking {
+        val dir = kotlin.io.path.createTempDirectory("sources-co").toFile()
+        val sources = (1..6).map { i ->
+            FirmwareSource("par-$i", "Par $i", "https://example.test/$i/catalog.json", SourceKind.GITHUB_RELEASES, "GitHub", builtin = false, minAgeMs = 0)
+        }
+        val calls = java.util.concurrent.ConcurrentHashMap<String, Int>()
+        val repo = MultiCatalogRepository(dir, fetch = { s ->
+            calls.merge(s.id, 1) { a, b -> a + b }
+            Thread.sleep(2)
+            ParsedCatalog(emptyList(), "Src ${s.id}", "")
+        }, now = { 7_000_000L })
+        // Two concurrent loads: neither may throw (ConcurrentModificationException) and both finish.
+        val results = arrayOfNulls<Catalog?>(2)
+        val errors = arrayOfNulls<Throwable>(2)
+        val threads = (0..1).map { i ->
+            Thread {
+                try {
+                    results[i] = kotlinx.coroutines.runBlocking { repo.load(sources) }
+                } catch (t: Throwable) {
+                    errors[i] = t
+                }
+            }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+        for (i in 0..1) errors[i]?.let { throw it }
+        val first = results[0]
+        val second = results[1]
+        assertEquals(6, first!!.sources.size)
+        assertEquals(6, second!!.sources.size)
+        for (s in sources) {
+            val n = calls[s.id] ?: 0
+            assertTrue(n in 1..2, "source ${s.id} fetched $n times (must be 1..2, never lost)")
+        }
+        assertTrue(java.io.File(dir, "sources").listFiles()!!.size == 6, "one cache file per source")
+        dir.deleteRecursively()
     }
 }

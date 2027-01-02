@@ -1,6 +1,51 @@
 # Changelog
 
 
+## 0.8.0-beta.11 (2 January 2027)
+
+- **Этап 4: SHRUB MIDI-профиль — интеграция только через MIDI-каналы, без форка SHRUB.**
+- **Профиль SHRUB как данные.** `ShrubProfile` (core, commonMain): карта Appendix C (70 CC: 5 GLIDE,
+  7 LEVEL, 8 PLAY/STOP, 9 REC, 12/13 BASS LVL/GLD, 14 SEQ select, 15 DRUM pattern, 16–19 MACRO,
+  20–31 OSC/filter, 70–87 ENV/LFO, 89 BASS WAVE, 90 HYPER MIX, 91–95 FX, 102–110, 111–112 EQ,
+  113–119 ARP/BASS, 64/120/121/123), NRPN (411 параметров, 14 бит, generic-помощник по номеру),
+  Program Change 1..128, clock/транспорт, GM-карта DRUM CH (kick 36/35, snare 38/40, clap 39,
+  toms 41–48/50, hats 42/44/46, ride 51/53/59…), каналы IN CH=1, DRUM CH=10, BASS CH=2, OUT CH=1
+  и лимиты (пресет 1 КБ, нет сэмпл-плеера, нет пользовательского SysEx). Никаких SysEx и форка —
+  только документированные MIDI-входы.
+- **Явный выбор профиля.** SHRUB определяется портом с именем SHRUB (`FirmwareDetect`,
+  `FirmwareFamily.SHRUB`, `canUseShrub`) или выбирается вручную в «My FM1 → Режимы →
+  Подключение → MIDI-профиль устройства» («Профиль SHRUB» / «Вернуть LOOM-8»). LOOM-8 на SHRUB
+  сам не переключается; на LOOM-8/x0x инструменты `shrub_*` отвечают `wrong_profile`, не шлют ни
+  одного CC-байта и не меняют состояние (тест на реестре). SHRUB работает как raw MIDI (как x0x):
+  play/stop через 0xFA/0xFC, x0x-транспорт создаётся для `fw != LOOM8`.
+- **10 инструментов ассистента (реестр 77 → 87):** `shrub_cc`, `shrub_nrpn`, `shrub_program`,
+  `shrub_transport` (CC 8/9), `shrub_seq_select` (CC 14), `shrub_drum_pattern` (CC 15),
+  `shrub_macro` (CC 16–19), `shrub_clock` (follow/leader; `SYNC DELAY` — только напоминание),
+  `shrub_listen` (пресет/SEQ/DRUM/BPM по PROGRAM/CC на MIDI IN) и `shrub_arrangement`
+  (build/play/record/export). ToolSafety: `shrub_listen` — READ, CC/PC/clock/макросы — REVERSIBLE,
+  `shrub_arrangement` — DESTRUCTIVE и требует `confirm:true` только на записи (`action=record`).
+- **Раскладка генерации под SHRUB.** Единый `ShrubArrangement`: Drums Edge → DRUM CH с GM-картой,
+  бас-модель → BASS CH (перекрытие нот = слайд, velocity > 100 = акцент), аккорды в нужном ладу →
+  IN CH (SCALE-снап на устройстве), проверка конфликтов каналов (DRUM CH ≠ BASS CH ≠ IN CH),
+  фраза всегда кратна тактам; `fromLoop` перекладывает готовый луп на каналы SHRUB; детерминизм по
+  seed. В пустом чате при активном профиле SHRUB — кнопки «Собрать 4-барный луп для SHRUB» и «Что
+  сейчас на SHRUB».
+- **«Записать в SHRUB».** `shrub_arrangement action=record confirm=true`: REC (CC 9) → партии нотами в
+  выбранную дорожку → REC off; подсказка «REC NOTES = ON» на устройстве; офлайн-альтернатива —
+  `action=export` пишет `.mid` для `IMPORT SEQ`; темп — clock-follow или clock-leader.
+- **Виртуальный SHRUB-бридж** (`VirtualShrubBridge`, core/jvmMain): эмулятор SHRUB по тому же
+  `AssistantDevice` — ведёт состояние (CC-карта, NRPN 411, PC, REC/PLAY, clock, GM-карта DRUM CH),
+  логирует SysEx как ошибку; пригоден для тестов и e2e без железа.
+- **Тесты:** новый `ShrubStage4Test` (14 тестов: карта Appendix C, каналы и конфликты, GM-карта,
+  4-барная раскладка, fromLoop, все 10 инструментов против бриджа, REC вкл/выкл, экспорт `.mid`,
+  изоляция от LOOM-8, ToolSafety, отсутствие SysEx/форка) + починен флейк beta.10
+  `SourcesTest.repositoryCachesEachSourceSeparatelyAndSurvivesFailures` (счётчик вызовов —
+  `ConcurrentHashMap.merge`: источники грузятся параллельно; добавлены тесты параллельной загрузки
+  и конкурентных `load`).
+- **Долг этапа:** MidiMus-GPT 2b (`fm1_midi_loop_generate model=midimus-v2`) остаётся отложенным —
+  в beta.11 не входит; на физическом FM-1/SHRUB не проверялось (проверка на Cuttlefish + виртуальном
+  бридже).
+
 ## 0.8.0-beta.10 (2 January 2027)
 
 - **Этап 3: on-device сэмплы и киты в LOOM-8 — пайплайн «сгенерировать → отредактировать → залить».**

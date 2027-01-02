@@ -70,6 +70,8 @@ object Fm1FirmwareDetector {
                 FirmwareDetection(Fm1Firmware.LOOM8, version, name.ifBlank { null }, FirmwareDetectSource.USB_NAME)
             lower.contains("x0x") ->
                 FirmwareDetection(Fm1Firmware.X0X, version, name.ifBlank { null }, FirmwareDetectSource.USB_NAME)
+            lower.contains("shrub") ->
+                FirmwareDetection(Fm1Firmware.SHRUB, version, name.ifBlank { null }, FirmwareDetectSource.USB_NAME)
             else -> FirmwareDetection(null, version, name.ifBlank { null }, FirmwareDetectSource.NONE)
         }
     }

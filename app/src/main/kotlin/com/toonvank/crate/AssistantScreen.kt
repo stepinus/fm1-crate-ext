@@ -124,11 +124,27 @@ fun AssistantScreen(vm: CrateViewModel) {
                 Text(
                     "Ассистент управляет подключённым FM-1: LOOM-8 — кнопки, энкодеры, MASTER, PLAY/STOP и текст экрана (SR); " +
                         "x0x — только ноты и Start/Stop. Прошивку, установку и библиотеку он не трогает. " +
-                        "Подключи FM-1 кнопкой ниже или позволь ассистенту сделать это самому (fm1_connect).",
+                        if (device.isShrub) {
+                            "Профиль SHRUB активен: доступны только MIDI-инструменты SHRUB (CC, NRPN, программа, " +
+                                "транспорт, секвенция, DRUM-паттерн, макросы, clock и раскладка drums/bass/chords). " +
+                                "LOOM-8-инструменты на SHRUB не работают; пресет 1 КБ, сэмпл-плеера нет."
+                        } else {
+                            "Подключи FM-1 кнопкой ниже или позволь ассистенту сделать это самому (fm1_connect)."
+                        },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                for (hint in listOf("Что сейчас на экране FM-1?", "Нажми PLAY и проверь состояние", "Поверни K1 на 3", "Сыграй C4")) {
+                val hints = buildList {
+                    add("Что сейчас на экране FM-1?")
+                    add("Нажми PLAY и проверь состояние")
+                    add("Поверни K1 на 3")
+                    add("Сыграй C4")
+                    if (device.isShrub) {
+                        add("Собрать 4-барный луп для SHRUB")
+                        add("Что сейчас на SHRUB: пресет, SEQ, DRUM, темп?")
+                    }
+                }
+                for (hint in hints) {
                     OutlinedButton(onClick = { vm.assistant.send(hint) }, modifier = Modifier.fillMaxWidth(), enabled = !st.busy && st.configured) { Text(hint) }
                 }
             }

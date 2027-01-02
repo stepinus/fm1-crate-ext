@@ -29,12 +29,17 @@ data class MidiLoopPlayStats(
  * or the UI's device facade; both implement `midiNote(list, channel, on)`. Every sounding note is
  * tracked so a stop/cancel always sends note-off (and never leaves a hung note on the FM-1).
  */
+/** Anything that can play notes in real time and release what it holds (loops, SHRUB arrangements). */
+interface MidiLoopSource {
+    suspend fun releaseSounding(channelFilter: Int? = null): Int
+}
+
 class MidiLoopSequencer(
     private val loop: MidiLoop,
     /** Channel used for every event (default 13 = selected track in LOOM-8 Control). */
     private val channel: Int,
     private val send: suspend (List<MidiNoteSpec>, Int, Boolean) -> DeviceResult,
-) {
+) : MidiLoopSource {
     class Sounding(val channel: Int, val notes: List<MidiNoteSpec>, var released: Boolean = false)
 
     private val sounding: MutableList<Sounding> = ArrayList()
@@ -97,7 +102,7 @@ class MidiLoopSequencer(
     }
 
     /** Sends note-off for every sounding note; returns how many notes were released. */
-    suspend fun releaseSounding(channelFilter: Int? = null): Int {
+    override suspend fun releaseSounding(channelFilter: Int?): Int {
         val toRelease = synchronized(sounding) {
             val list = sounding.filter { !it.released && (channelFilter == null || it.channel == channelFilter) }
             list.forEach { it.released = true }

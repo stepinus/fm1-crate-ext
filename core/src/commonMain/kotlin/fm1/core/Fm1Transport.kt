@@ -19,15 +19,18 @@ enum class Fm1Target(val id: String, val title: String) {
 
 /** Which firmware family runs on the target: x0x (notes + clock over MIDI) or LOOM-8 (LC remote + SR text). */
 @Serializable
+/** Firmware family on the FM-1: stock x0x, LOOM-8, or the SHRUB wavetable firmware (MIDI-only profile). */
 enum class Fm1Firmware(val id: String, val title: String) {
     X0X("x0x", "x0x"),
-    LOOM8("loom8", "LOOM-8");
+    LOOM8("loom8", "LOOM-8"),
+    SHRUB("shrub", "SHRUB");
 
     companion object {
         fun parse(raw: String?): Fm1Firmware {
             val compact = raw?.trim()?.lowercase().orEmpty().replace("-", "").replace(" ", "").replace("_", "")
             return when {
                 "loom8" in compact || "fm1loom" in compact || compact == "loom" -> LOOM8
+                "shrub" in compact -> SHRUB
                 else -> X0X
             }
         }

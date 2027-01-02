@@ -327,7 +327,7 @@ class AssistantDeviceController(
     override suspend fun play(): Boolean = cmd.withLock {
         val p = phys ?: return@withLock false
         val play = PhysicalFm1Transport.PLAY_BUTTON
-        if (fw == Fm1Firmware.X0X) {
+        if (fw != Fm1Firmware.LOOM8) {
             if (p.playing) return@withLock true
             val ok = p.press(play, true)
             p.press(play, false)
@@ -342,7 +342,7 @@ class AssistantDeviceController(
     override suspend fun stop(): Boolean = cmd.withLock {
         val p = phys ?: return@withLock false
         val play = PhysicalFm1Transport.PLAY_BUTTON
-        if (fw == Fm1Firmware.X0X) {
+        if (fw != Fm1Firmware.LOOM8) {
             if (!p.playing) return@withLock true
             val ok = p.press(play, true)
             p.press(play, false)

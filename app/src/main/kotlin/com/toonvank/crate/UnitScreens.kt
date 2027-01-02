@@ -239,6 +239,34 @@ private fun MyFm1Modes(vm: CrateViewModel) {
             else -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                 DeviceChip(vm, st.device)
                 BleMidiSection(vm, st)
+                // Stage 4: SHRUB is an explicit MIDI profile — chosen here or by the port name that
+                // announces itself as SHRUB. A LOOM-8 is never switched to SHRUB automatically.
+                Panel {
+                    Text("MIDI-профиль устройства", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        if (st.device.isShrub) {
+                            "Активен профиль SHRUB: drums/bass/chords идут по каналам IN/DRUM/BASS, CC — по Appendix C. " +
+                                "LOOM-8-инструменты (LCP, банк, restore) на SHRUB недоступны."
+                        } else {
+                            "Профиль SHRUB включается явно (кнопка ниже) или портом с именем SHRUB. LOOM-8 сам на SHRUB не переключается."
+                        },
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "SHRUB: пресет 1 КБ, сэмпл-плеера нет, пользовательского SysEx нет — только MIDI (CC/NRPN/PC/clock/ноты).",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { vm.assistant.setFirmware(fm1.core.Fm1Firmware.SHRUB) },
+                            enabled = st.device.connected && !st.device.isShrub,
+                        ) { Text("Профиль SHRUB") }
+                        OutlinedButton(
+                            onClick = { vm.assistant.setFirmware(fm1.core.Fm1Firmware.LOOM8) },
+                            enabled = !st.device.isX0x && st.device.firmware == fm1.core.Fm1Firmware.SHRUB.id,
+                        ) { Text("Вернуть LOOM-8") }
+                    }
+                }
                 Text(
                     "USB: подключение кнопкой Connect выше (USB-MIDI). BLE: кнопка «Найти FM-1 по Bluetooth». По BLE — LCP, ноты, CC, паттерны; restore .loom8, банк сэмплов, киты и прошивка — только USB.",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,

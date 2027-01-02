@@ -13,6 +13,7 @@ package fm1.core
 enum class FirmwareFamily(val label: String) {
     LOOM8("LOOM-8"),
     STOCK("Stock"),
+    SHRUB("SHRUB"),
     OTHER("Другая прошивка"),
     UNKNOWN("Не распознана"),
 }
@@ -57,6 +58,7 @@ data class FirmwareProfile(
     /** Short line for the device card: `LOOM-8 v0.46`, `Stock`, `Не распознана`. */
     val title: String get() = when {
         family == FirmwareFamily.LOOM8 -> listOfNotNull("LOOM-8", version).joinToString(" ")
+        family == FirmwareFamily.SHRUB -> listOfNotNull("SHRUB", version).joinToString(" ")
         else -> family.label
     }
 }
@@ -85,6 +87,8 @@ data class DeviceCapabilities(
     val canUseAssistantOnDevice: Boolean = false,
     /** LOOM Control Protocol (control, buttons, transport, patterns) — works over USB and BLE. */
     val canUseLcp: Boolean = false,
+    /** SHRUB MIDI profile: notes/CC/NRPN/PC/clock over USB or BLE MIDI. Never mixes with LOOM-8 features. */
+    val canUseShrub: Boolean = false,
 ) {
     /** Why no device feature works at all; null when some do (a BLE link still allows LCP/assistant). */
     val reason: String?
@@ -110,6 +114,7 @@ data class DeviceCapabilities(
         get() = when {
             !connected -> "Не подключён"
             firmware.supported -> "Подключён · ${transport.label} · ${firmware.title}"
+            firmware.family == FirmwareFamily.SHRUB -> "Подключён · ${transport.label} · ${firmware.title} · MIDI-профиль SHRUB"
             firmware.family == FirmwareFamily.UNKNOWN -> "Подключён · ${transport.label} · прошивка не распознана"
             else -> "Подключён · ${transport.label} · ${firmware.title} (не поддерживается)"
         }
@@ -150,7 +155,8 @@ object DeviceMatcher {
             if (LOOM8_IDENTITY.containsMatchIn(id)) return FirmwareProfile(FirmwareFamily.LOOM8, versionOf(id, o.version), "identity")
             return FirmwareProfile(FirmwareFamily.OTHER, versionOf(id, o.version), "identity")
         }
-        if (lower.contains("x0x") || lower.contains("shrub")) return FirmwareProfile(FirmwareFamily.OTHER, versionOf(name, o.version), "usb-name")
+        if (lower.contains("x0x")) return FirmwareProfile(FirmwareFamily.OTHER, versionOf(name, o.version), "usb-name")
+        if (lower.contains("shrub")) return FirmwareProfile(FirmwareFamily.SHRUB, versionOf(name, o.version), "usb-name")
         if (o.inUpdateMode) return FirmwareProfile(FirmwareFamily.OTHER, null, "none")
         return FirmwareProfile(FirmwareFamily.UNKNOWN, null, "none")
     }
@@ -177,6 +183,7 @@ object DeviceMatcher {
             canScreenMirror = usb,
             canUseAssistantOnDevice = loom,
             canUseLcp = loom && o.lcpAvailable,
+            canUseShrub = o.connected && profile.family == FirmwareFamily.SHRUB && o.transport != DeviceTransport.NONE,
         )
     }
 }
